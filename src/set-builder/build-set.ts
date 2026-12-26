@@ -264,8 +264,8 @@ function withPlannedFlags(placed: PlacedSong[], orders: SongOrders): { placed: P
 }
 
 // An edit's untouched song, whose locators Live saved: of its planned flags, only those of the sections from its Ending on,
-// when the edit takes away the overlap that had cut them (LocatorCarry's uncut), and otherwise none. So a locator that was
-// moved or deleted in Live, whose place the new build fills again, brings no planned loop, skip or jump back.
+// when the edit takes away the overlap that had cut them (LocatorCarry's uncut), and otherwise none. The set takes every
+// other section of the song as Live saved it, whatever its order says.
 function withUncutFlags(placed: PlacedSong, uncut: ReadonlySet<number>): PlacedSong {
   const { flags, ...rest } = placed;
   const ending = findEnding(placed.song);

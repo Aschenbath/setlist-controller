@@ -242,3 +242,75 @@ describe('build-set edit --cues', { timeout: 30_000 }, () => {
     expect([both.code, both.stderr.split('\n')[0]]).toEqual([2, 'Give one edit action per command: --swap, --add, --drop, --key, or --cues.']);
   });
 });
+
+// The song before the edited position takes its End from the new build when the way it hands off can change, as before a
+// pad. Everything else of it stays as Live saved it, and so do its spoken cues, which are made from its locators.
+describe('build-set edit of the song next to one changed in Live', { timeout: 30_000 }, () => {
+  const songOne = (root: XmlElement) => locatorList(root).filter(({ name }) => name.startsWith('1 - ')).toSorted((a, b) => a.time - b.time);
+  const lessEnd = (locators: { name: string; time: number }[]) => locators.filter(({ name }) => name !== '1 - End');
+  const timeOf = (xml: string, name: string, occurrence = 0) => {
+    const times = [...xml.matchAll(LOCATOR)].flatMap(([block]) => (nameOf(block) === name ? [Number(/<Time Value="([^"]*)"/.exec(block)![1])] : [])).toSorted((a, b) => a - b);
+    return times[occurrence]!;
+  };
+  const drag = (xml: string, name: string, time: number) => changeLocator(xml, name, (block) => block.replace(/<Time Value="[^"]*"/, `<Time Value="${time}"`));
+  const songOneCues = (root: XmlElement) => cueNames(root).filter((name) => name.startsWith('1 - '));
+
+  it('leaves a Bridge dragged past the next one where Live has it, so a jump to the second Bridge lands on the second', async () => {
+    const workspace = await createWorkspace();
+    await addCuesTrack(workspace);
+    await addPadTrack(workspace);
+    await addPad(workspace, 'A', 120);
+    await addPad(workspace, 'D', 120);
+    await build(workspace, [GOODNESS, GRACE], { transitions: { 1: { type: 'pad' } } });
+    let bridges: number[] = [];
+    await saveInLive(workspace, (xml) => {
+      const second = timeOf(xml, '1 - Bridge', 1);
+      bridges = [second, second + 8];
+      return drag(xml, '1 - Bridge', second + 8);
+    });
+    const saved = songOne(await readSet(setPath(workspace)));
+
+    const swapped = await editSet({ folder: projectFolder(workspace), action: { kind: 'swap', song: '2', replacement: 'trust' }, voice });
+
+    expect(swapped.ok).toBe(true);
+    const root = await readSet(setPath(workspace));
+    expect(lessEnd(songOne(root))).toEqual(lessEnd(saved));
+    const [song] = parseSet(locatorList(root)).songs;
+    expect(song!.sections.filter(({ name }) => name === 'Bridge').map(({ time }) => time)).toEqual(bridges);
+    expect(mismatch(root)).toEqual(MATCH);
+  });
+
+  it('brings no section deleted or dragged in Live back, and keeps one added there, with a spoken cue for each section Live saved', async () => {
+    const workspace = await createWorkspace();
+    await addCuesTrack(workspace);
+    await addPadTrack(workspace);
+    await addPad(workspace, 'A', 120);
+    await addPad(workspace, 'D', 120);
+    await build(workspace, [GOODNESS, GRACE], { transitions: { 1: { type: 'pad' } } });
+    await saveInLive(workspace, (xml) => add(drag(remove(xml, '1 - Vamp'), '1 - Tag', timeOf(xml, '1 - Tag') + 4), '1 - Intro', '1 - Band Hold', 100));
+    const saved = songOne(await readSet(setPath(workspace)));
+
+    const swapped = await editSet({ folder: projectFolder(workspace), action: { kind: 'swap', song: '2', replacement: 'trust' }, voice });
+
+    expect(swapped.ok).toBe(true);
+    const root = await readSet(setPath(workspace));
+    expect(lessEnd(songOne(root))).toEqual(lessEnd(saved));
+    expect(songOneCues(root)).toEqual(['Intro', 'Verse 1', 'Chorus', 'Band Hold', 'Verse 2', 'Bridge', 'Interlude', 'Tag', 'Ending'].map((name) => `1 - ${name}`));
+  });
+
+  it('gives a song back only the sections its overlap had cut, once the song after it is dropped', async () => {
+    const workspace = await createWorkspace();
+    await addCuesTrack(workspace);
+    await build(workspace, [GOODNESS, GRACE], { transitions: { 1: { type: 'overlap' } } });
+    await saveInLive(workspace, (xml) => add(drag(remove(xml, '1 - Vamp'), '1 - Tag', timeOf(xml, '1 - Tag') + 4), '1 - Intro', '1 - Band Hold', 100));
+    const saved = songOne(await readSet(setPath(workspace)));
+    const cut = saved.find(({ name }) => name === '1 - End')!.time;
+
+    const dropped = await editSet({ folder: projectFolder(workspace), action: { kind: 'drop', song: '2' }, voice });
+
+    expect(dropped.ok).toBe(true);
+    const root = await readSet(setPath(workspace));
+    expect(lessEnd(songOne(root))).toEqual([...lessEnd(saved), { name: '1 - Ending', time: cut }]);
+    expect(mismatch(root)).toEqual(MATCH);
+  });
+});

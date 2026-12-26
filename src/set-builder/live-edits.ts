@@ -1,6 +1,6 @@
 import { byTime, child, childElements, replaceListItems, setValue, valueOf, type AlsDocument, type Element } from './als.ts';
 import { PAD_TRACK } from './template.ts';
-import type { PlacedSong } from './timeline.ts';
+import { findEnding, type PlacedSong } from './timeline.ts';
 import { numbered } from './write-set.ts';
 
 // Keeps the rehearsal work saved in an existing Live set (.als) when `build-set edit` re-materializes the set:
@@ -98,10 +98,11 @@ export function applyLiveEdits(document: AlsDocument, edits: LiveEdits, carry: L
 }
 
 // The new set's locators: the new build's for a touched song and for an untouched song the old set holds none of; the
-// old set's, moved and renumbered, for every other untouched song. On a boundary song, each of the new build's locators
-// but its End and Pad Out takes the place of an old one at the same local time, when there is one, and every other old
-// one before the new End comes along too; the old End and Pad Out never do.
-function carriedLocators(built: Element[], old: Map<number, Element[]>, { untouched, boundary, oldStarts, placed }: LocatorCarry): Element[] {
+// old set's, moved and renumbered, for every other untouched song. A boundary song takes its End and Pad Out from the new
+// build and every other locator before that End from the old set, so a section dragged or deleted in Live never comes
+// back where the library has it. Only the sections the old set never held, an uncut song's from its Ending on, come from
+// the new build too, each unless Live saved a locator at its place.
+function carriedLocators(built: Element[], old: Map<number, Element[]>, { untouched, boundary, uncut, oldStarts, placed }: LocatorCarry): Element[] {
   const fresh = new Map<number, Element[]>();
   const unnumbered: Element[] = [];
   for (const locator of built) {
@@ -110,7 +111,7 @@ function carriedLocators(built: Element[], old: Map<number, Element[]>, { untouc
     else fresh.set(number, [...(fresh.get(number) ?? []), locator]);
   }
   const result = [...unnumbered];
-  for (const { number, offset } of placed) {
+  for (const { number, offset, song } of placed) {
     const own = fresh.get(number) ?? [];
     const oldNumber = untouched.get(number);
     const kept = oldNumber === undefined ? undefined : old.get(oldNumber);
@@ -125,15 +126,15 @@ function carriedLocators(built: Element[], old: Map<number, Element[]>, { untouc
       result.push(...kept.map(carried));
       continue;
     }
-    const unused = kept.filter((locator) => !isEndRegion(locator));
     const newEnd = own.find((locator) => section(locator) === END);
     const endAt = newEnd === undefined ? Infinity : localTime(newEnd, offset);
-    for (const locator of own) {
+    const saved = kept.filter((locator) => !isEndRegion(locator) && localTime(locator, oldStart) < endAt - EPS);
+    const cutFrom = (uncut.has(number) ? findEnding(song) : undefined) ?? Infinity;
+    const comesBack = (locator: Element) => {
       const at = localTime(locator, offset);
-      const match = isEndRegion(locator) ? -1 : unused.findIndex((candidate) => Math.abs(localTime(candidate, oldStart) - at) < EPS);
-      result.push(match === -1 ? locator : carried(unused.splice(match, 1)[0]!));
-    }
-    result.push(...unused.filter((locator) => localTime(locator, oldStart) < endAt - EPS).map(carried));
+      return at >= cutFrom - EPS && !saved.some((candidate) => Math.abs(localTime(candidate, oldStart) - at) < EPS);
+    };
+    result.push(...saved.map(carried), ...own.filter((locator) => isEndRegion(locator) || comesBack(locator)));
   }
   return result;
 }
