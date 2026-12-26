@@ -285,6 +285,31 @@ test('picking the first Mac again asks when another producer page moved the ligh
   await expect(mac).toHaveValue('Production Mac');
 });
 
+// While Live plays, the page draws the row again many times before a key held as a person holds it is up.
+test('picking the iMac again asks while Live plays, when another producer page moved the lights just after the last key', async ({ page, context }) => {
+  const { proxied, row, mac } = await lightsOnTwoMacs(page);
+  const { live } = proxied.rig;
+  const other = await openLights(await context.newPage(), proxied);
+  await other.mac.selectOption('Production Mac');
+  await expect(other.question).toBeVisible();
+  await page.bringToFront();
+  live.setPlaying(true);
+  const playhead = setInterval(() => live.advance(12), 12);
+  try {
+    await mac.focus();
+    await page.keyboard.press('i', { delay: 80 });
+    await moveIn(other.question).click();
+    await expect(mac).toHaveValue('Production Mac');
+
+    await page.keyboard.press('i', { delay: 80 });
+
+    await expect(backToIMac(row)).toBeVisible();
+    await expect(mac).toHaveValue('Production Mac');
+  } finally {
+    clearInterval(playhead);
+  }
+});
+
 test("the ProPresenter row's playlist pick still sends at once, with no question, and its menu keeps the focus", async ({ page }) => {
   pro = await startFakeProPresenter();
   const iMac = await startFakeEos();

@@ -196,8 +196,10 @@ function PickField({
   // focus, or the last one chosen in it. While it is not the place of the pick, a choice made there is lost
   // (refocus). A playlist is sent as its name is typed, and the rest of the name would go nowhere while the
   // focus is away, so the menu keeps it until a second after the last key or choice. A key that chooses in that
-  // time leaves its choice in the menu when Safari says nothing of it, and the key's release sends it.
+  // time leaves its choice in the menu when Safari says nothing of it, and it is sent as soon as the key has done
+  // its work: the page draws the row again many times a second while Live plays, which puts the pick back.
   const compared = useRef(-1);
+  const drawn = useRef('');
   const [uses, setUses] = useState(0);
   useEffect(() => {
     if (uses === 0) return;
@@ -205,6 +207,7 @@ function PickField({
     return () => clearTimeout(over);
   }, [uses]);
   useLayoutEffect(() => {
+    drawn.current = picked?.id ?? '';
     if (uses === 0 && select.current?.selectedIndex !== compared.current) refocus(select.current);
   });
   const noun = label.toLowerCase();
@@ -228,9 +231,12 @@ function PickField({
             compared.current = event.target.selectedIndex;
             setUses(0);
           }}
-          onKeyDown={() => setUses((before) => before + 1)}
-          onKeyUp={(event) => {
-            if (event.currentTarget.value !== (picked?.id ?? '')) choose(event.currentTarget.value);
+          onKeyDown={(event) => {
+            const menu = event.currentTarget;
+            setUses((before) => before + 1);
+            setTimeout(() => {
+              if (menu.value !== drawn.current) choose(menu.value);
+            });
           }}
           onChange={(event) => {
             compared.current = event.target.selectedIndex;

@@ -69,7 +69,7 @@ async function playlistOnTwoPages(page: Page) {
   };
   const other = await open(await page.context().newPage());
   await page.bringToFront();
-  return { ...(await open(page)), other };
+  return { ...(await open(page)), other, live: rig.rig.live };
 }
 
 // The picks here are made with keys on the menu as it stands: selectOption sets the value and sends the change
@@ -108,24 +108,36 @@ test('a playlist is still picked by its name, letter by letter, when another pro
 });
 
 // "Ser" picks August 30, the next one after September 16. Once the other page is back on September 16, "Seri" is
-// August 30 again, the choice Safari already holds.
-test('a name that comes back to the same playlist sends it again when another producer page changed it on the way', async ({ page }) => {
-  const { playlist, followed, other } = await playlistOnTwoPages(page);
-  const september16 = async () => {
-    await other.playlist.selectOption((await other.playlist.locator('option', { hasText: 'September 16, 2026' }).last().getAttribute('value'))!);
-    await expect(followed).toHaveText('Playlist: September 16, 2026');
-  };
-  await september16();
-  await playlist.focus();
+// August 30 again, the choice Safari already holds. While Live plays, the server sends the playhead up to every 50 ms,
+// so the page draws the row again before a key held as a person holds it is up.
+for (const playing of [false, true]) {
+  test(`a name that comes back to the same playlist sends it again when another producer page changed it on the way, with Live ${playing ? 'playing' : 'stopped'}`, async ({ page }) => {
+    const { playlist, followed, other, live } = await playlistOnTwoPages(page);
+    const september16 = async () => {
+      await other.playlist.selectOption((await other.playlist.locator('option', { hasText: 'September 16, 2026' }).last().getAttribute('value'))!);
+      await expect(followed).toHaveText('Playlist: September 16, 2026');
+    };
+    const type = async (letters: string) => {
+      for (const letter of letters) await page.keyboard.press(letter, { delay: 80 });
+    };
+    if (playing) live.setPlaying(true);
+    const playhead = setInterval(() => playing && live.advance(12), 12);
+    try {
+      await september16();
+      await playlist.focus();
 
-  await page.keyboard.type('Ser');
-  await expect(followed).toHaveText('Playlist: Series One - August 30, 2026');
-  await september16();
-  await page.keyboard.type('ies');
+      await type('Ser');
+      await expect(followed).toHaveText('Playlist: Series One - August 30, 2026');
+      await september16();
+      await type('ies');
 
-  await expect(followed).toHaveText('Playlist: Series One - August 30, 2026');
-  await expect(playlist.locator('option:checked')).toHaveText('Series One - August 30, 2026');
-});
+      await expect(followed).toHaveText('Playlist: Series One - August 30, 2026');
+      await expect(playlist.locator('option:checked')).toHaveText('Series One - August 30, 2026');
+    } finally {
+      clearInterval(playhead);
+    }
+  });
+}
 
 test("the producer page shows ProPresenter's current and next slide text on its row", async ({ page }) => {
   pro = await startFakeProPresenter();
