@@ -233,15 +233,24 @@ describe('pnpm build-set --lights, a song cue that runs on into a chain', { time
     expect(pro.requests).toEqual([]);
   });
 
-  it('writes nothing and says so in one line, exit 1, when a set of two songs has a chain that runs on into the third song cue, which no song of the set uses', async () => {
-    const show = chained(CHURCH_SHOW, { '11': { follow: 3000 } });
+  it.each<{ name: string; chains: Chains; line: string }>([
+    {
+      name: 'the third song cue',
+      chains: { '11': { follow: 3000 } },
+      line: "the chain of cue 1/11 (song 2, Yes and Amen) runs on into cue 1/22, the cue for song 3, which this set does not have. A song's chain has to end before another song's cue.",
+    },
+    {
+      name: "a later cue of the third song cue's chain",
+      chains: { '11': { follow: 3000, link: 23 }, '22': { hang: 2000 } },
+      line: 'the chain of cue 1/22 (song 3, Song 3) runs on into cue 1/23, which is in the chain of cue 1/11 (song 2, Yes and Amen). A cue can be in the chain of one song only.',
+    },
+  ])('writes nothing and says so in one line, exit 1, when a set of two songs has a chain that runs on into $name, which no song of the set uses', async ({ chains, line }) => {
+    const show = chained(churchShowWith({}, [build('23')]), chains);
     const { eos, before, lights } = await onShow(twoPictures, show);
 
     const result = await lights();
 
-    expect(problemLine(result)).toBe(
-      "The lights step is not done: the chain of cue 1/11 (song 2, Yes and Amen) runs on into cue 1/22, the cue for song 3, which this set does not have. A song's chain has to end before another song's cue.",
-    );
+    expect(problemLine(result)).toBe(`The lights step is not done: ${line}`);
     expect(result.code).toBe(1);
     expect(writes(eos)).toEqual([]);
     expect(eos.cues()).toEqual(show);

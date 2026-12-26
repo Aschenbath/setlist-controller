@@ -33,6 +33,31 @@ describe('a chain in a set with fewer songs than song cues', () => {
     });
   });
 
+  it("stops on one that links into a later cue of an unused song's chain, with the line a full set prints, the cue's label in place of the title it does not know", () => {
+    const list = [cue('1', 'Song 1'), cue('11', 'Song 2', { follow: true, link: { cue: '23' } }), cue('22', 'Song 3', { hang: true }), cue('23', ''), cue('35', 'Closing')];
+    const line = (title: string) => ({ problem: `the chain of cue 1/22 (song 3, ${title}) runs on into cue 1/23, which is in the chain of cue 1/11 (song 2, Amen). A cue can be in the chain of one song only.` });
+
+    expect(findSongCues(list, songs('Grace', 'Amen', 'Jesus'), OPTIONS)).toEqual(line('Jesus'));
+    expect(findSongCues(list, songs('Grace', 'Amen'), OPTIONS)).toEqual(line('Song 3'));
+    // The song an edit dropped, whose cue still holds its title.
+    const dropped = list.map((entry) => (entry.number === '22' ? { ...entry, label: 'Jesus' } : entry));
+    expect(findSongCues(dropped, songs('Grace', 'Amen'), { ...OPTIONS, previousTitles: ['Grace', 'Amen', 'Jesus'] })).toEqual(line('Jesus'));
+  });
+
+  it("stops on one that links into the end of an unused song's longer chain", () => {
+    const list = [cue('1', 'Song 1', { follow: true, link: { cue: '24' } }), cue('11', 'Song 2'), cue('22', 'Song 3', { follow: true }), cue('23', '', { hang: true }), cue('24', '')];
+
+    expect(findSongCues(list, songs('Grace', 'Amen'), OPTIONS)).toEqual({
+      problem: 'the chain of cue 1/22 (song 3, Song 3) runs on into cue 1/24, which is in the chain of cue 1/1 (song 1, Grace). A cue can be in the chain of one song only.',
+    });
+  });
+
+  it("leaves an unused song's chain alone when no song of the set runs on into it, wherever it leads", () => {
+    const list = [cue('1', 'Song 1'), cue('11', 'Song 2', { follow: true }), cue('12', ''), cue('22', 'Song 3', { follow: true }), cue('23', '', { follow: true, link: { cue: '99' } }), cue('33', 'Song 4', { follow: true, link: { cue: '11' } }), cue('44', 'Song 5', { hang: true, link: { cue: '45' } }), cue('45', '', { hang: true, link: { cue: '44' } })];
+
+    expect(findSongCues(list, songs('Grace', 'Amen'), OPTIONS)).toMatchObject({ songCues: [{ chain: [] }, { chain: ['12'] }], restore: ['22'] });
+  });
+
   it('keeps a chain that ends before the unused song cue, and gives that cue its own colour back', () => {
     const list = [cue('1', 'Song 1'), cue('11', 'Song 2', { follow: true }), cue('12', ''), cue('22', 'Song 3'), cue('35', 'Closing')];
 

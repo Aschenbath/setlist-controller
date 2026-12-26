@@ -22,7 +22,8 @@ import { SONG_NUMBER } from './lights-config.ts';
 // a cue the song already owns, a link back. A song's cue and its chain are that song's, its owned cues, and a cue is
 // one song's: a chain that runs on into another song's cue of the set, or into a cue of another song's chain, is a
 // problem. So is a chain that runs on into the cue of a song past the set's last, one labelled with the song cue label
-// of a higher number or reset to it: a set with fewer songs leaves that cue as it is (setlist-controller#315). So is a
+// of a higher number or reset to it: a set with fewer songs leaves that cue as it is (setlist-controller#315), and the
+// cues of its chain too, so a chain that runs on into one of those is a problem as well (setlist-controller#344). So is a
 // cue of a chain that runs on by a link to a cue the list does not hold, a cue of another list among them, since what
 // Eos fires from it is not this list's.
 //
@@ -99,13 +100,14 @@ export function findSongCues(
   // The chains. Which song owns each place of the list: every song cue first, so a chain that reaches a song cue is seen
   // whichever of the two songs comes first, then each song's chain, walked from its song cue.
   const owner = new Map<number, SongCue>(songCues.map((songCue, at) => [places[at]!, songCue]));
-  const named = ({ song, cue }: SongCue) => `cue ${cueList}/${cue} (song ${song.position}, ${song.title})`;
+  const named = ({ song, cue }: Pick<SongCue, 'song' | 'cue'>) => `cue ${cueList}/${cue} (song ${song.position}, ${song.title})`;
+  const inChainOf = (held: SongCue) => `which is in the chain of ${named(held)}. A cue can be in the chain of one song only.`;
   for (const [at, songCue] of songCues.entries()) {
     let place = places[at]!;
     for (;;) {
-      const { number, link, follow, hang } = cues[place]!;
-      if (!follow && !hang) break;
-      const next = link === null ? place + 1 : 'cue' in link ? cues.findIndex((cue) => thousandths(cue.number) === thousandths(link.cue)) : -1;
+      const { number, link } = cues[place]!;
+      const next = runsOnInto(cues, place);
+      if (next === undefined) break;
       if (next < 0) {
         const from = place === places[at] ? named(songCue) : `cue ${cueList}/${number}, in the chain of ${named(songCue)},`;
         return { problem: `${from} runs on by a link to ${link !== null && 'cue' in link ? `cue ${link.cue}` : `"${link?.outside}"`}, which is no cue of cue list ${cueList}.` };
@@ -117,7 +119,7 @@ export function findSongCues(
         const whose =
           cues[next]!.number === held.cue
             ? `the cue of song ${held.song.position}, ${held.song.title}. A song's chain has to end before another song's cue.`
-            : `which is in the chain of ${named(held)}. A cue can be in the chain of one song only.`;
+            : inChainOf(held);
         return { problem: `the chain of ${named(songCue)} runs on into cue ${cueList}/${cues[next]!.number}, ${whose}` };
       }
       const unusedSong = unused.get(next);
@@ -127,6 +129,24 @@ export function findSongCues(
       owner.set(next, songCue);
       songCue.chain.push(cues[next]!.number);
       place = next;
+    }
+  }
+  // The chains of the unused songs' cues, walked last, as a full set walks them: one that runs on into a cue of a song's
+  // chain is a problem, and any other is left as it is, wherever it leads. The set holds no title for the song, so the
+  // problem names it by its cue's label.
+  for (const [start, position] of unused) {
+    const { number, label } = cues[start]!;
+    const walked = new Set([start]);
+    let next = runsOnInto(cues, start);
+    while (next !== undefined && next >= 0 && next < cues.length && !walked.has(next) && !unused.has(next)) {
+      const held = owner.get(next);
+      const reached = cues[next]!.number;
+      if (held?.cue === reached) break;
+      if (held !== undefined) {
+        return { problem: `the chain of ${named({ song: { position, title: label }, cue: number })} runs on into cue ${cueList}/${reached}, ${inChainOf(held)}` };
+      }
+      walked.add(next);
+      next = runsOnInto(cues, next);
     }
   }
   // The copies: each numbered after the source's owned cue that stands last in the list, or the copy before it, and
@@ -150,6 +170,16 @@ export function findSongCues(
   // is one the show already holds, and the cue after the last copy is the cue that followed the owned cue.
   const restore = cues.flatMap(({ number }, place) => (owner.has(place - 1) && !owner.has(place) ? [number] : []));
   return { songCues, restore, reset };
+}
+
+// The place in the list of the cue the one at `place` runs on into: the cue its link names, or -1 when the list holds no
+// such cue, or with no link the next place, which is past the end after the last cue. Undefined for a cue that does not
+// run on.
+function runsOnInto(cues: EosCue[], place: number): number | undefined {
+  const { link, follow, hang } = cues[place]!;
+  if (!follow && !hang) return undefined;
+  if (link === null) return place + 1;
+  return 'cue' in link ? cues.findIndex((cue) => thousandths(cue.number) === thousandths(link.cue)) : -1;
 }
 
 // One past the last cue number Eos takes: cues are numbered from 0.001 to 9999.999 (ETC's Eos Family v3.3.10 online
