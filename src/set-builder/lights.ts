@@ -297,22 +297,25 @@ async function writeSongCues(
     atStart.set(cue, held);
   }
   for (const { cue, copyOf } of copies) atStart.set(cue, atStart.get(copyOf.cue)!);
-  // The template's colour in each cue a song owns, or null where it is not known. On a show no run has labelled,
-  // every cue still holds the template's colour. There every song's cue has its song cue label, and with colours
-  // recorded from an earlier show one of those songs has another title, since a run leaves the cue of an untitled song,
-  // named "Song 1" itself, reading as before. On any other show it is the colour the recipe recorded. A cue the recipe has no colour for, such as one a longer set takes, holds the
-  // template's when its song cue still has its song cue label. Every other cue may hold an earlier song's colour.
+  // The template's colour in each cue a song owns, or null where it is not known. On a show no run has labelled, every
+  // cue still holds the template's colour. There every song's cue has its song cue label, and with colours recorded
+  // from an earlier show one of those songs has another title, since a run leaves the cue of an untitled song, named
+  // "Song 1" itself, reading as before. On any other show it is the colour the recipe recorded. A cue the recipe has no
+  // colour for, such as one a longer set takes, holds the template's when its song cue still has its song cue label,
+  // but not on a show with no colour known: a run may have dropped a song from that cue before colours were recorded.
+  // Every other cue may hold an earlier song's colour.
   const titled = ({ title, position }: BuiltSong) => !namesMatch(title, songCueLabel.replaceAll(SONG_NUMBER, String(position)));
   const fresh =
     reset.length === 0 &&
     labels.every(({ unlabelled, copyOf }) => unlabelled || copyOf !== undefined) &&
     (recorded === undefined || labels.some(({ song, unlabelled }) => unlabelled && titled(song)));
+  const knewOne = Object.values(recorded ?? {}).some((kept) => kept !== null);
   const readAtStart = (cue: string) => Object.fromEntries([...atStart.get(cue)!].map(([channel, { colour }]) => [channel, colour]));
   const colourBefore = (cue: string, untouched: boolean) => {
     if (fresh) return readAtStart(cue);
     const kept = recorded?.[cue];
     if (kept !== undefined) return kept !== null && colourChannels.every((channel) => kept[channel] !== undefined) ? kept : null;
-    return recorded !== undefined && untouched ? readAtStart(cue) : null;
+    return knewOne && untouched ? readAtStart(cue) : null;
   };
   const templateColours: TemplateColours = fresh ? {} : { ...recorded };
   for (const { cue, chain, unlabelled, copyOf } of labels) {

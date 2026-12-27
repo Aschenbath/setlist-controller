@@ -363,4 +363,20 @@ describe("the template's colour on a show an earlier lights run coloured", { tim
 
     expect(colours('11')).toEqual(template);
   });
+
+  it("says so too for a song in a cue dropped before the colours were recorded, after a run in between", async () => {
+    const { eos, colours, template, lights, edit, forget } = await litShow(['trust', 'grace', 'yes and']);
+    await edit('--drop', '3');
+    // As an older version left the show: cue 22 reads "Song 3" and holds the dropped song's colour.
+    const levels = eos.levels();
+    eos.setLevels({ ...levels, '22': { ...levels['22'], ...each(SIX, { intensity: 80, colour: [100, 28, 20] }) } });
+    await forget();
+    await lights();
+
+    const { stdout } = await edit('--add', 'goodness');
+
+    expect(templateLines(stdout)).toEqual([]);
+    expect(stdout).toContain("3. Goodness of God  cue 1/22  colour kept, the template's is not known  no presentation");
+    expect(colours('22')).not.toEqual(template);
+  });
 });
