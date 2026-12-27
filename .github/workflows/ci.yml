@@ -76,11 +76,22 @@ jobs:
       - run: pnpm check:config
       - run: pnpm build
 
+  # One job for each suite, so none waits on another (setlist-controller#396). The contract suite waits on the clock and
+  # the skill suite keeps every CPU busy, so they do not share a runner, and the skill suite's files go over two.
   extra:
-    name: Contract, skill and script tests
+    name: ${{ matrix.suite }} tests
     if: ${{ !github.event.repository.private && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      # A failed suite leaves the others running, so one run reports every failing suite.
+      fail-fast: false
+      matrix:
+        suite: [contract, skill --shard=1/2, skill --shard=2/2, scripts]
+    env:
+      # The skill suite starts the build-set command once for each listing. With the cache, only the first start compiles
+      # the command's source. The other suites run without it.
+      NODE_COMPILE_CACHE: ${{ startsWith(matrix.suite, 'skill') && '/tmp/node-compile-cache' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -91,9 +102,7 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm test:contract
-      - run: pnpm test:skill
-      - run: pnpm test:scripts
+      - run: pnpm test:${{ matrix.suite }}
 
   # The check the ruleset on main requires by this exact name (docs/merge-rules.md). A matrix job reports one check per
   # shard, under the shard's name. A required job that is skipped reports success (GitHub Docs, "Using conditions to

@@ -16,7 +16,7 @@
     "check:config": "node src/check-config/main.ts",
     "typecheck": "tsc",
     "test": "vitest run --exclude 'test/contract-*.test.ts' --exclude 'test/build-set-skill*.test.ts' --exclude 'test/eos-recording-scripts.test.ts' --exclude 'test/install-launcher-scripts.test.ts'",
-    "test:contract": "vitest run test/contract-*.test.ts",
+    "test:contract": "vitest run --maxWorkers=7 test/contract-*.test.ts",
     "test:skill": "vitest run test/build-set-skill*.test.ts",
     "test:scripts": "vitest run test/eos-recording-scripts.test.ts test/install-launcher-scripts.test.ts",
     "test:timings": "pnpm test --reporter=json --outputFile=dist/test-report.json && node scripts/shard-timings.mjs dist/test-report.json",
