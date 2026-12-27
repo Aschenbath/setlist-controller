@@ -10,7 +10,7 @@ import { songPresentation } from '../shared/song-presentation.ts';
 import { readBuiltSet, type BuiltSong } from './built-set.ts';
 import { colourAt, pictureHue } from './colour.ts';
 import { connectEos, EosNotLive, EosRejected, EosSilent, type Eos, type EosAddress, type EosColour, type EosCue, type EosLimits, type EosTime } from './eos.ts';
-import { readLightsConfig, type LightsConfig } from './lights-config.ts';
+import { readLightsConfig, SONG_NUMBER, type LightsConfig } from './lights-config.ts';
 import { decodePng } from './png.ts';
 import { proPresenter, PROPRESENTER_ASKS_AGAIN, PROPRESENTER_PORT, PROPRESENTER_READ_RETRIES, ProPresenterRefused, ProPresenterSilent, type ProPresenter, type ProPresenterAddress } from './propresenter.ts';
 import type { TemplateColours } from './recipe.ts';
@@ -297,11 +297,16 @@ async function writeSongCues(
     atStart.set(cue, held);
   }
   for (const { cue, copyOf } of copies) atStart.set(cue, atStart.get(copyOf.cue)!);
-  // The template's colour in each cue a song owns, or null where it is not known. Song 1's cue has its song cue label
-  // only on a show no run has labelled, and there every cue still holds the template's colour. On any other show it is
-  // the colour the recipe recorded. A cue the recipe has no colour for, such as one a longer set takes, holds the
+  // The template's colour in each cue a song owns, or null where it is not known. On a show no run has labelled,
+  // every cue still holds the template's colour. There every song's cue has its song cue label, and with colours
+  // recorded from an earlier show one of those songs has another title, since a run leaves the cue of an untitled song,
+  // named "Song 1" itself, reading as before. On any other show it is the colour the recipe recorded. A cue the recipe has no colour for, such as one a longer set takes, holds the
   // template's when its song cue still has its song cue label. Every other cue may hold an earlier song's colour.
-  const fresh = labels[0]?.unlabelled === true;
+  const titled = ({ title, position }: BuiltSong) => !namesMatch(title, songCueLabel.replaceAll(SONG_NUMBER, String(position)));
+  const fresh =
+    reset.length === 0 &&
+    labels.every(({ unlabelled, copyOf }) => unlabelled || copyOf !== undefined) &&
+    (recorded === undefined || labels.some(({ song, unlabelled }) => unlabelled && titled(song)));
   const readAtStart = (cue: string) => Object.fromEntries([...atStart.get(cue)!].map(([channel, { colour }]) => [channel, colour]));
   const colourBefore = (cue: string, untouched: boolean) => {
     if (fresh) return readAtStart(cue);

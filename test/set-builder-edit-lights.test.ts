@@ -259,11 +259,14 @@ describe("the template's colour on a show an earlier lights run coloured", { tim
   const LEVELS = { ...TEMPLATE_LEVELS, '12': each(SIX, { intensity: 90 }) };
 
   // A set built and lit once on that show with the template's levels, and the show saved. `colours` gives what
-  // each colour light holds in a cue, `lights` runs the lights step again, and `saved` writes the file Eos's save makes.
-  async function litShow(songs = ['grace', 'yes and', 'trust']) {
+  // each colour light holds in a cue, and `lights` and `edit` run a command on it and save the show again. `inLive`
+  // edits the Live set before the first run, and `forget` takes the template's colours out of the recipe, as a set lit
+  // before they were recorded has none.
+  async function litShow(songs = ['grace', 'yes and', 'trust'], inLive?: (xml: string) => string) {
     const workspace = await createWorkspace();
     await copySongAs(workspace, GREAT_ARE, 'Yes and Amen-Housefires-D-72.00bpm');
     expect((await run([...songs, '--date', DATE_LIT, ...buildPaths(workspace)])).code).toBe(0);
+    if (inLive !== undefined) await mutateAlsXml(join(projectFolder(workspace, DATE_LIT), `${DATE_LIT} Sunday.als`), inLive);
     const eos = await startFakeEos();
     fakes.push(eos);
     const pro = await startFakeProPresenter();
@@ -288,8 +291,13 @@ describe("the template's colour on a show an earlier lights run coloured", { tim
       await writeFile(eos.showPath()!, 'saved-show');
       return result;
     };
+    const forget = async () => {
+      const recipe = await readRecipeJson(folder);
+      delete recipe.lights!.templateColours;
+      await writeFile(recipePath(folder), JSON.stringify(recipe));
+    };
     const lit = await lights();
-    return { workspace, eos, folder, colours, template, lights, edit, lit };
+    return { workspace, eos, colours, template, lights, edit, forget, lit };
   }
 
   it('gives a swapped-in song with no picture the colour of the template, on a later run too, and not the colour of the song it replaced', async () => {
@@ -334,10 +342,8 @@ describe("the template's colour on a show an earlier lights run coloured", { tim
   });
 
   it("says the template's colour is not known, and keeps the cue's colour, when no run recorded it", async () => {
-    const { folder, colours, edit } = await litShow();
-    const recipe = await readRecipeJson(folder);
-    delete recipe.lights!.templateColours;
-    await writeFile(recipePath(folder), JSON.stringify(recipe));
+    const { colours, edit, forget } = await litShow();
+    await forget();
     const before = colours('11');
 
     // The drop leaves cue 22 labelled "Song 3", and the add takes it again: its colour is still not known.
@@ -347,5 +353,14 @@ describe("the template's colour on a show an earlier lights run coloured", { tim
       expect(stdout).toMatch(new RegExp(`cue ${cue}  colour kept, the template's is not known  no presentation`));
     }
     expect(colours('11')).toEqual(before);
+  });
+
+  it("gives a swapped-in song the template's colour when song 1 has no title, so that its cue reads \"Song 1\" after a run too", async () => {
+    const { colours, template, edit } = await litShow(['grace', 'yes and', 'trust'], (xml) => renameLocator(xml, '1 - Count Off (This Is Amazing Grace)', '1 - Count Off'));
+    expect(colours('11')).not.toEqual(template);
+
+    await edit('--swap', '2', 'goodness');
+
+    expect(colours('11')).toEqual(template);
   });
 });
