@@ -148,22 +148,42 @@ function carriedLocators(built: Element[], old: Map<number, Element[]>, { untouc
 type SectionPlace = { name: string; at: number };
 
 // The planned jump of a section that comes back counts its target's `@n` on the library's sections, and Live may have
-// saved fewer or more of that name. It is counted again on the sections the song holds now, both in time order: the one
-// at the target's own beat, or, with as many of the name as the library has, the nth as planned, since the target was
-// only dragged. With the target gone the jump keeps a count past the last one, so it lands on no other section and the
-// set's warnings name it.
+// saved more or fewer of that name, or have them elsewhere. It is counted again on the sections the song holds now. With
+// the target gone, the song holds fewer than the library, and the jump gets the library's count: past the last one, so
+// it lands on no other section and the set's warnings name it.
 function recountJump(locator: Element, library: SectionPlace[], holds: SectionPlace[]): void {
   const written = section(locator) ?? '';
   const { name, jump, ...flags } = readFlags(written);
   if (jump === undefined) return;
   const planned = itemsNamed(library, jump.name);
   const now = itemsNamed(holds, jump.name);
-  const nth = jump.occurrence ?? 1;
-  const target = planned[nth - 1];
-  const found = target === undefined ? -1 : now.findIndex(({ at }) => Math.abs(at - target.at) < EPS);
-  const count = found >= 0 ? found + 1 : now.length < planned.length ? planned.length : nth;
+  const found = whereNow(planned, now, (jump.occurrence ?? 1) - 1);
+  const count = found === undefined ? planned.length : found + 1;
   const occurrence = count === 1 && now.length <= 1 ? null : count;
   setValue(locator, ['Name'], valueOf(locator, 'Name').replace(written, () => withFlags(name, { ...flags, jump: { name: jump.name, occurrence } })));
+}
+
+// Which of the sections a song holds `now` is the library's `planned` section at `index`, all of one name and in time
+// order; undefined when it is gone. A section on its library beat is that section. Of the others, as many now as the
+// library had were dragged, and keep their order; otherwise the two nearest each other are one section, then the next
+// two, until the target has its own or none is left.
+function whereNow(planned: SectionPlace[], now: SectionPlace[], index: number): number | undefined {
+  const same = (a: SectionPlace, b: SectionPlace) => Math.abs(a.at - b.at) < EPS;
+  const target = planned[index];
+  if (target === undefined) return undefined;
+  const still = now.findIndex((place) => same(place, target));
+  if (still >= 0) return still;
+  let lost = planned.filter((place) => !now.some((held) => same(held, place)));
+  let moved = now.filter((held) => !planned.some((place) => same(held, place)));
+  if (lost.length === moved.length) return now.indexOf(moved[lost.indexOf(target)]!);
+  while (moved.length > 0) {
+    const pairs = lost.flatMap((from) => moved.map((to) => ({ from, to, apart: Math.abs(from.at - to.at) })));
+    const nearest = pairs.reduce((best, pair) => (pair.apart < best.apart ? pair : best));
+    if (nearest.from === target) return now.indexOf(nearest.to);
+    lost = lost.filter((place) => place !== nearest.from);
+    moved = moved.filter((place) => place !== nearest.to);
+  }
+  return undefined;
 }
 
 function carriedLocator(locator: Element, number: number, delta: number): Element {

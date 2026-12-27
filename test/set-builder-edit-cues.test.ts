@@ -346,13 +346,29 @@ describe('build-set edit of the song next to one changed in Live', { timeout: 30
       expect(warnings).toEqual([]);
     });
 
-    it('lands on its own Chorus where that one was dragged in Live, and on no other once it is deleted there, which the set warns of', async () => {
-      const dragged = await landing((xml) => nth(xml, LAST, (block) => block.replace(/<Time Value="([^"]*)"/, (_, time: string) => `<Time Value="${Number(time) + 4}"`)));
-      expect(dragged.lands).toBe(dragged.last + 4);
-      expect(dragged.warnings).toEqual([]);
-      const deleted = await landing((xml) => nth(xml, LAST, () => ''));
-      expect(deleted.lands).toBeUndefined();
-      expect(deleted.warnings).toMatchObject([{ kind: 'unknown-jump-target' }]);
+    const move = (beats: number) => (block: string) => block.replace(/<Time Value="([^"]*)"/, (_, time: string) => `<Time Value="${Number(time) + beats}"`);
+    const gone = () => '';
+
+    // The library's Choruses are on beats 72, 138, 212 and 252. Each change is made on the set as the one before it left it.
+    it.each<{ name: string; change: (xml: string) => string; moved: number }>([
+      { name: 'that one was dragged', change: (xml) => nth(xml, LAST, move(4)), moved: 4 },
+      { name: 'that one was dragged and an earlier one deleted', change: (xml) => nth(nth(xml, LAST, move(4)), 0, gone), moved: 4 },
+      { name: 'that one was dragged back and the one before it deleted', change: (xml) => nth(nth(xml, LAST, move(-8)), 2, gone), moved: -8 },
+      { name: 'that one was dragged and one added before it', change: (xml) => add(nth(xml, LAST, move(4)), '1 - Intro', CHORUS, 24), moved: 4 },
+      { name: 'that one and the one before it were dragged far', change: (xml) => nth(nth(xml, LAST, move(30)), 2, move(36)), moved: 30 },
+    ])('lands on its own Chorus where Live has it, once $name', async ({ change, moved }) => {
+      const { last, lands, warnings } = await landing(change);
+      expect(lands).toBe(last + moved);
+      expect(warnings).toEqual([]);
+    });
+
+    it.each<{ name: string; change: (xml: string) => string }>([
+      { name: 'its own', change: (xml) => nth(xml, LAST, gone) },
+      { name: 'its own, with an earlier one dragged', change: (xml) => nth(nth(xml, LAST, gone), 0, move(4)) },
+    ])('lands on no other Chorus once $name is deleted in Live, and the set warns of it', async ({ change }) => {
+      const { lands, warnings } = await landing(change);
+      expect(lands).toBeUndefined();
+      expect(warnings).toMatchObject([{ kind: 'unknown-jump-target' }]);
     });
   });
 });
