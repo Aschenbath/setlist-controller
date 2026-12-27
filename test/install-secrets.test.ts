@@ -304,6 +304,21 @@ describe.skipIf(process.platform !== 'darwin')('the secrets step of the install 
     expect(await homeFiles(setup.rig)).toEqual({ ...before, [leaderFile(setup.rig)]: `${NEW_LEADER}\n` });
   });
 
+  it('counts a file that already held its value among the ones that did not change', async ({ onTestFinished }) => {
+    const setup = await setUp(onTestFinished);
+    await writeSopsFile(setup.envs);
+    expect(step(setup).status).toBe(0);
+    expect(spawnSync('/usr/bin/chflags', ['uchg', producerFile(setup.rig)]).status).toBe(0);
+    onTestFinished(() => void spawnSync('/usr/bin/chflags', ['nouchg', producerFile(setup.rig)]));
+    // Both page secrets change, and the token stays.
+    await writeSopsFile(setup.envs, SOPS_TEXT.replace(LEADER, NEW_LEADER).replace(PRODUCER, NEW_PRODUCER));
+
+    const result = step(setup);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(`Changed: ${leaderFile(setup.rig)}. Not changed: ${producerFile(setup.rig)}, ${tokenFile(setup.rig)}.`);
+  });
+
   it('leaves no temporary file holding a secret when a write fails part way, as on a full disk', async ({ onTestFinished }) => {
     const setup = await setUp(onTestFinished);
     await writeSopsFile(setup.envs);
@@ -316,7 +331,8 @@ describe.skipIf(process.platform !== 'darwin')('the secrets step of the install 
     await writeFile(join(limited, 'sops'), `#!/bin/bash\nulimit -f 1\nexec '${join(setup.sops.bin, 'sops')}' "$@"\n`, { mode: 0o755 });
     await writeSopsFile(setup.envs, newText('s'.repeat(2000)));
 
-    const result = step(setup, { PATH: `${limited}:${setup.env.PATH ?? ''}` });
+    // The fake's own record goes nowhere, since on a long checkout path it passes the limit before the command runs.
+    const result = step(setup, { PATH: `${limited}:${setup.env.PATH ?? ''}`, FAKE_SOPS_RECORD: '/dev/null' });
 
     expect(result.status).toBe(1);
     // By name first, so a temporary file left behind shows as itself.

@@ -53,8 +53,7 @@ try {
     console.log(`Wrote ${current.path}, which changed.`);
   }
 } catch (error) {
-  // Only the second loop places a file, so once one is placed, every file still to change is in `waiting`.
-  const outcome = placed.length === 0 ? 'No secret was written.' : `Changed: ${placed.join(', ')}. Not changed: ${[...waiting.keys()].map(({ path }) => path).join(', ')}.`;
+  const outcome = placed.length === 0 ? 'No secret was written.' : `Changed: ${placed.join(', ')}. Not changed: ${targets.map(({ path }) => path).filter((path) => !placed.includes(path)).join(', ')}.`;
   console.error(`Could not write ${current.path}: ${messageOf(error)}. ${outcome} Nothing else was installed, and the server still runs as it did. Fix that, and run this again.`);
   process.exitCode = 1;
 }

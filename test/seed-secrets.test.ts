@@ -215,6 +215,23 @@ describe('the seed command', () => {
     expect(result.code).toBe(0);
   });
 
+  it('does not claim a second copy when sops wrote none and the folder cannot be entered', async ({ onTestFinished }) => {
+    const setup = await setUp(onTestFinished);
+    const folder = dirname(sopsFile(setup.envs));
+    await mkdir(folder);
+    await chmod(folder, 0o600);
+    onTestFinished(() => chmod(folder, 0o755));
+
+    const result = await seed(setup, await sopsThat(setup, 'echo encrypted 2>/dev/null > "$OUT" || exit 7'));
+
+    await chmod(folder, 0o755);
+    expect(await readdir(folder)).toEqual([]);
+    expect(result.code).toBe(7);
+    expect(result.stderr).toContain(`sops encrypt failed, so ${sopsFile(setup.envs)} was not written.`);
+    expect(result.stderr).toMatch(/Could not delete .*local\.env\.\d+\.[0-9a-f]{8}, which sops may have left: EACCES.*Delete it by hand if it is there\./);
+    expect(result.stderr).not.toContain('a second encrypted copy');
+  });
+
   it.for([['--help'], ['-h'], ['--', '--help']])('prints what it does for %j, runs no sops and writes nothing', async (args, { onTestFinished }) => {
     const setup = await setUp(onTestFinished);
 
@@ -227,7 +244,7 @@ describe('the seed command', () => {
     expect(result.stderr).toBe('');
   });
 
-  it.for([['--dry-run'], ['local.env'], ['--help=no'], [LEADER]])('refuses the argument %j with its usage, runs no sops and writes nothing', async (args, { onTestFinished }) => {
+  it.for([['--dry-run'], ['local.env'], ['--help=no'], [LEADER], ['--', '--']])('refuses the argument %j with its usage, runs no sops and writes nothing', async (args, { onTestFinished }) => {
     const setup = await setUp(onTestFinished);
 
     const result = await seed(setup, {}, args);

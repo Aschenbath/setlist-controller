@@ -28,7 +28,7 @@ function fail(message: string, code = 1): never {
 }
 
 // pnpm hands on the -- that separates its own arguments from the script's.
-const args = process.argv.slice(2).filter((arg) => arg !== '--');
+const args = process.argv.slice(process.argv[2] === '--' ? 3 : 2);
 if (args.includes('--help') || args.includes('-h')) {
   console.log(USAGE);
   process.exit(0);
@@ -85,7 +85,8 @@ const code = await new Promise<number>((resolve) => {
 });
 const linkError = code === 0 ? await link(join(root, encrypted), target).then(() => undefined, (error: NodeJS.ErrnoException) => error) : undefined;
 await rm(join(root, encrypted), { force: true }).catch((error: Error) => {
-  console.error(`Could not delete ${join(root, encrypted)}, a second encrypted copy: ${error.message}. Delete it by hand.`);
+  const [what, remedy] = code === 0 && !linkError ? ['a second encrypted copy', 'Delete it by hand.'] : ['which sops may have left', 'Delete it by hand if it is there.'];
+  console.error(`Could not delete ${join(root, encrypted)}, ${what}: ${error.message}. ${remedy}`);
 });
 if (code !== 0) fail(`sops encrypt failed, so ${target} was not written.`, code);
 if (linkError?.code === 'EEXIST') fail(exists);
