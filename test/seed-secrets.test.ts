@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { chmod, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -43,8 +44,8 @@ describe('the seed command', () => {
     return { rig, sops, envs, env };
   }
 
-  async function seed({ env, rig }: Setup, extra: NodeJS.ProcessEnv = {}) {
-    const result = await runScript('secrets:seed', [], { env: { ...env, ...extra } });
+  async function seed({ env, rig }: Setup, extra: NodeJS.ProcessEnv = {}, args: string[] = []) {
+    const result = await runScript('secrets:seed', args, { env: { ...env, ...extra } });
     const held = [leaderFile(rig), producerFile(rig)].filter((file) => existsSync(file)).map((file) => readFileSync(file, 'utf8').trim()).filter((value) => value.length >= 8);
     for (const value of [...VALUES, ...held]) {
       expect(result.stdout).not.toContain(value);
@@ -78,9 +79,10 @@ describe('the seed command', () => {
     expect(await setup.sops.runs()).toEqual([
       {
         cwd: setup.envs,
-        args: ['encrypt', '--filename-override', 'setlist-controller/local.env', '--input-type', 'dotenv', '--output-type', 'dotenv', '--output', 'setlist-controller/local.env'],
+        args: ['encrypt', '--filename-override', 'setlist-controller/local.env', '--input-type', 'dotenv', '--output-type', 'dotenv', '--output', expect.stringMatching(/^setlist-controller\/local\.env\.\d+\.[0-9a-f]{8}$/)],
       },
     ]);
+    expect(await readdir(dirname(sopsFile(setup.envs)))).toEqual(['local.env']);
     // What the fake copied from its stdin.
     expect(await readFile(sopsFile(setup.envs), 'utf8')).toBe(
       'LEADER_SECRET=0f1e2d3c4b5a69788796a5b4c3d2e1f0\nPRODUCER_SECRET=a1b2c3d4e5f60718293a4b5c6d7e8f90\nPCO_CLIENT_ID=client-id-5e7a9c\nPCO_SECRET=pco-secret-3b8d1f\n',
@@ -148,5 +150,93 @@ describe('the seed command', () => {
       expect(result.stderr).toBe(`There is no secrets repo at ${root}, so nothing was seeded. Clone it there, or set SOPS_ENV_DIR to its folder, and run this again.\n`);
     }
     expect(await setup.sops.runs()).toEqual([]);
+  });
+
+  it('refuses to replace a SOPS file made while sops ran, and leaves no other file', async ({ onTestFinished }) => {
+    const setup = await setUp(onTestFinished);
+    // A sops that makes the SOPS file, as another seed or a hand would, before it encrypts.
+    const racing = join(dirname(setup.rig.home), 'racing-sops');
+    await mkdir(racing);
+    await writeFile(join(racing, 'sops'), `#!/bin/sh\necho 'made in between' > '${sopsFile(setup.envs)}'\nexec '${join(setup.sops.bin, 'sops')}' "$@"\n`, { mode: 0o755 });
+
+    const result = await seed(setup, { PATH: `${racing}:${setup.env.PATH ?? ''}` });
+
+    expect(await readFile(sopsFile(setup.envs), 'utf8')).toBe('made in between\n');
+    expect(await readdir(dirname(sopsFile(setup.envs)))).toEqual(['local.env']);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toBe(`${sopsFile(setup.envs)} exists already, and the seed never replaces it. Change a value with sops edit from ${setup.envs} instead.\n`);
+    expect(result.stdout).toBe('');
+  });
+
+  // A sops of its own, first on PATH, that reads its stdin, then runs `body` with the --output path in $OUT.
+  async function sopsThat(setup: Setup, body: string): Promise<NodeJS.ProcessEnv> {
+    const bin = join(dirname(setup.rig.home), 'other-sops');
+    await mkdir(bin);
+    await writeFile(join(bin, 'sops'), `#!/bin/bash\ncat >/dev/null\nOUT="\${@: -1}"\n${body}\n`, { mode: 0o755 });
+    return { PATH: `${bin}:/usr/bin:/bin` };
+  }
+
+  it('leaves no file behind when sops fails after it began to write', async ({ onTestFinished }) => {
+    const setup = await setUp(onTestFinished);
+
+    const result = await seed(setup, await sopsThat(setup, 'echo part > "$OUT"\nexit 7'));
+
+    expect(result.code).toBe(7);
+    expect(result.stderr).toBe(`sops encrypt failed, so ${sopsFile(setup.envs)} was not written.\n`);
+    expect(await readdir(dirname(sopsFile(setup.envs)))).toEqual([]);
+  });
+
+  it('fails naming the file when what sops wrote cannot be put in place', async ({ onTestFinished }) => {
+    const setup = await setUp(onTestFinished);
+
+    const result = await seed(setup, await sopsThat(setup, 'exit 0'));
+
+    expect(result.code).toBe(1);
+    expect(result.stdout).toBe('');
+    expect(result.stderr.trim().split('\n')).toHaveLength(1);
+    expect(result.stderr).toContain(`Could not write ${sopsFile(setup.envs)}: ENOENT`);
+    expect(result.stderr).toContain('Nothing was seeded.');
+  });
+
+  it.skipIf(process.platform !== 'darwin')('still says it wrote the file when the temporary one cannot be deleted, and names that one', async ({ onTestFinished }) => {
+    const setup = await setUp(onTestFinished);
+    const folder = dirname(sopsFile(setup.envs));
+    // An append-only folder, once sops has written: the link is made in it, and nothing can be deleted from it.
+    onTestFinished(() => void spawnSync('/usr/bin/chflags', ['nouappend', folder]));
+
+    const result = await seed(setup, await sopsThat(setup, `echo encrypted > "$OUT"\n/usr/bin/chflags uappend '${folder}'`));
+
+    const left = (await readdir(folder)).filter((name) => name !== 'local.env');
+    expect(left).toHaveLength(1);
+    expect(await readFile(sopsFile(setup.envs), 'utf8')).toBe('encrypted\n');
+    expect(result.stderr.trim().split('\n')).toHaveLength(1);
+    expect(result.stderr).toContain(`Could not delete ${join(folder, left[0]!)}`);
+    expect(result.stdout).toContain(`Wrote ${sopsFile(setup.envs)}.`);
+    expect(result.code).toBe(0);
+  });
+
+  it.for([['--help'], ['-h'], ['--', '--help']])('prints what it does for %j, runs no sops and writes nothing', async (args, { onTestFinished }) => {
+    const setup = await setUp(onTestFinished);
+
+    const result = await seed(setup, {}, args);
+
+    expect(await setup.sops.runs()).toEqual([]);
+    expect(await readdir(setup.envs)).toEqual([]);
+    expect(result.code).toBe(0);
+    expect(result.stdout).toContain('Usage: pnpm secrets:seed');
+    expect(result.stderr).toBe('');
+  });
+
+  it.for([['--dry-run'], ['local.env'], ['--help=no'], [LEADER]])('refuses the argument %j with its usage, runs no sops and writes nothing', async (args, { onTestFinished }) => {
+    const setup = await setUp(onTestFinished);
+
+    const result = await seed(setup, {}, args);
+
+    expect(await setup.sops.runs()).toEqual([]);
+    expect(await readdir(setup.envs)).toEqual([]);
+    expect(result.code).toBe(2);
+    expect(result.stderr.split('\n')[0]).toBe('The seed takes no arguments, so nothing was seeded.');
+    expect(result.stderr).toContain('Usage: pnpm secrets:seed');
+    expect(result.stdout).toBe('');
   });
 });

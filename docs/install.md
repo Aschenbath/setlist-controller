@@ -429,7 +429,7 @@ Where the SOPS file exists, a token file changed by hand is replaced at the next
 pnpm secrets:seed
 ```
 
-It reads the leader and producer secrets and this token file, and pipes the four values to `sops encrypt`, which writes `setlist-controller/local.env` in the secrets repo. It refuses when that file exists already, and when a secret or a token value is missing or one the install would refuse. Commit the new file in the secrets repo, push, and run the install script.
+It reads the leader and producer secrets and this token file, and pipes the four values to `sops encrypt`, which writes `setlist-controller/local.env` in the secrets repo. It takes no arguments: `--help` prints what it does, and any other argument is refused, with nothing seeded. It refuses when that file exists already, even one made while it runs, and when a secret or a token value is missing or one the install would refuse. Commit the new file in the secrets repo, push, and run the install script.
 
 In a clone with no secrets repo, make the token file by hand, once:
 
