@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { recipePath } from '../src/set-builder/recipe.ts';
 import { CHURCH_SHOW, startFakeEos } from './fake-eos.ts';
 import { startFakeProPresenter } from './fake-propresenter.ts';
+import { churchShowWith, colourOf, each, expectColour, SIX, songLines, TEMPLATE_LEVELS, templateLines } from './set-builder-lights-harness.ts';
 import { addWeeklyShow, copySongAs, createWorkspace, GOODNESS, GREAT_ARE, lightsPaths, projectFolder, writeConnectionsConfig } from './set-builder-harness.ts';
 import { buildPaths, closeAfterEach, fakes, mutateAlsXml, readRecipeJson, renameLocator, run } from './set-builder-edit-harness.ts';
 
@@ -47,6 +48,8 @@ describe('Eos lighting cue regeneration on build-set edit', { timeout: 30_000 },
       showFolder: workspace.showFolder,
       connectionsConfig,
       labelled: ['This Is Amazing Grace', 'Yes and Amen', 'Trust In God'],
+      // The church show with no levels set: every colour light is white in each cue.
+      templateColours: Object.fromEntries(['1', '11', '22'].map((cue) => [cue, Object.fromEntries(SIX.map((channel) => [channel, [100, 100, 100]]))])),
     });
     expect(eos.cues().filter((cue) => ['1', '11', '22'].includes(cue.number)).map((cue) => cue.label)).toEqual([
       'This Is Amazing Grace',
@@ -244,4 +247,105 @@ describe('recording the lights in the recipe', { timeout: 30_000 }, () => {
     expect((await readRecipeJson(folder)).songs.map((song) => song.title)).toEqual(['This Is Amazing Grace', 'Yes and Amen', 'I Speak Jesus']);
     expect((await readRecipeJson(folder)).lights?.labelled).toEqual(recordedBefore);
   }, 45_000);
+});
+
+// Songs 1 and 2 have a picture, and song 3, Trust In God, has none. Goodness of God has none either.
+describe("the template's colour on a show an earlier lights run coloured", { timeout: 60_000 }, () => {
+  const fastEnv = { EOS_TIMEOUT_MS: '10000', EOS_SETTLE_MS: '0', EOS_KEY_GAP_MS: '0', PROPRESENTER_TIMEOUT_MS: '2000', PROPRESENTER_AGAIN_MS: '0' };
+  const DATE_LIT = '2026-11-15';
+
+  // The church show with a build, cue 12, that song 2's cue runs on into.
+  const SHOW = churchShowWith({}, [{ number: '12', label: 'Build' }]).map((cue) => (cue.number === '11' ? { ...cue, follow: 3000 } : cue));
+  const LEVELS = { ...TEMPLATE_LEVELS, '12': each(SIX, { intensity: 90 }) };
+
+  // A set built and lit once on that show with the template's levels, and the show saved. `colours` gives what
+  // each colour light holds in a cue, `lights` runs the lights step again, and `saved` writes the file Eos's save makes.
+  async function litShow(songs = ['grace', 'yes and', 'trust']) {
+    const workspace = await createWorkspace();
+    await copySongAs(workspace, GREAT_ARE, 'Yes and Amen-Housefires-D-72.00bpm');
+    expect((await run([...songs, '--date', DATE_LIT, ...buildPaths(workspace)])).code).toBe(0);
+    const eos = await startFakeEos();
+    fakes.push(eos);
+    const pro = await startFakeProPresenter();
+    fakes.push(pro);
+    pro.serveNovember12();
+    eos.setShow(SHOW);
+    eos.setLevels(LEVELS);
+    eos.setShowPath(await addWeeklyShow(workspace, DATE_LIT, '2026-11-10 10-00-00', 'weekly-show'));
+    const connectionsConfig = await writeConnectionsConfig(workspace, eos.port, pro.port);
+    const folder = projectFolder(workspace, DATE_LIT);
+    const colours = (cue: string) => SIX.map((channel) => eos.levels()[cue]![channel]!.colour);
+    const template = colours('11');
+    const lights = async () => {
+      const result = await run(['--lights', '--date', DATE_LIT, ...lightsPaths(workspace, connectionsConfig)], fastEnv);
+      expect(result.stderr).toBe('');
+      await writeFile(eos.showPath()!, 'saved-show');
+      return result;
+    };
+    const edit = async (...args: string[]) => {
+      const result = await run(['edit', folder, ...args], fastEnv);
+      expect(result.stderr).toBe('');
+      await writeFile(eos.showPath()!, 'saved-show');
+      return result;
+    };
+    const lit = await lights();
+    return { workspace, eos, folder, colours, template, lights, edit, lit };
+  }
+
+  it('gives a swapped-in song with no picture the colour of the template, on a later run too, and not the colour of the song it replaced', async () => {
+    const { workspace, eos, colours, template, lights, edit, lit } = await litShow();
+    const [, second] = songLines(lit.stdout);
+    expectColour(eos.levels()['11']![1], colourOf(second!.hue), 'cue 11 before the swap');
+    for (const cue of ['11', '12']) expect(colours(cue)).not.toEqual(template);
+
+    const swapped = await edit('--swap', '2', 'goodness');
+
+    expect(templateLines(swapped.stdout).map(({ title, cue }) => [title, cue])).toEqual([['Goodness of God', '1/11'], ['Trust In God', '1/22']]);
+    for (const cue of ['11', '12']) expect(colours(cue)).toEqual(template);
+    const again = await lights();
+    expect(templateLines(again.stdout)).toEqual(templateLines(swapped.stdout));
+    for (const cue of ['11', '12']) expect(colours(cue)).toEqual(template);
+
+    // A weekly show made anew, from a template changed since, gives its own colour and not the one recorded before.
+    eos.setShow(SHOW);
+    eos.setLevels({ ...LEVELS, '0.5': { ...TEMPLATE_LEVELS['0.5'], ...each(SIX, { intensity: 30, colour: [25, 50, 75] }) } });
+    eos.setShowPath(await addWeeklyShow(workspace, DATE_LIT, '2099-11-11 10-00-00', 'a new weekly show'));
+    await lights();
+    for (const cue of ['11', '12']) expect(colours(cue)).toEqual(SIX.map(() => [25, 50, 75]));
+  });
+
+  it('gives the template its colour back after a drop and an add, and in the copy made for a fourth song', async () => {
+    const { colours, template, edit } = await litShow(['trust', 'grace', 'yes and']);
+    expect(colours('22')).not.toEqual(template);
+
+    await edit('--drop', '3');
+    expect(colours('22')).toEqual(template);
+
+    const added = await edit('--add', 'goodness');
+    expect(templateLines(added.stdout).map(({ cue }) => cue)).toEqual(['1/1', '1/22']);
+    expect(colours('22')).toEqual(template);
+
+    await edit('--swap', '3', 'yes and');
+    expect(colours('22')).not.toEqual(template);
+    const fourth = await edit('--add', 'goodness');
+    const copy = templateLines(fourth.stdout).at(-1)!;
+    expect(copy.title).toBe('Goodness of God');
+    expect(colours(copy.cue.slice(2))).toEqual(template);
+  });
+
+  it("says the template's colour is not known, and keeps the cue's colour, when no run recorded it", async () => {
+    const { folder, colours, edit } = await litShow();
+    const recipe = await readRecipeJson(folder);
+    delete recipe.lights!.templateColours;
+    await writeFile(recipePath(folder), JSON.stringify(recipe));
+    const before = colours('11');
+
+    // The drop leaves cue 22 labelled "Song 3", and the add takes it again: its colour is still not known.
+    for (const [args, cue] of [[['--swap', '2', 'goodness'], '1/11'], [['--drop', '3'], '1/11'], [['--add', 'trust'], '1/22']] as const) {
+      const { stdout } = await edit(...args);
+      expect(templateLines(stdout)).toEqual([]);
+      expect(stdout).toMatch(new RegExp(`cue ${cue}  colour kept, the template's is not known  no presentation`));
+    }
+    expect(colours('11')).toEqual(before);
+  });
 });

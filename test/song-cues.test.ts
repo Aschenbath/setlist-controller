@@ -63,8 +63,8 @@ describe('a chain in a set with fewer songs than song cues', () => {
 
     expect(findSongCues(list, songs('Grace', 'Amen'), OPTIONS)).toEqual({
       songCues: [
-        { song: { position: 1, title: 'Grace' }, cue: '1', chain: [] },
-        { song: { position: 2, title: 'Amen' }, cue: '11', chain: ['12'] },
+        { song: { position: 1, title: 'Grace' }, cue: '1', chain: [], unlabelled: true },
+        { song: { position: 2, title: 'Amen' }, cue: '11', chain: ['12'], unlabelled: true },
       ],
       restore: ['22'],
       reset: [],

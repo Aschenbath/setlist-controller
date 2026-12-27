@@ -13,6 +13,7 @@ import { connectEos, EosNotLive, EosRejected, EosSilent, type Eos, type EosAddre
 import { readLightsConfig, type LightsConfig } from './lights-config.ts';
 import { decodePng } from './png.ts';
 import { proPresenter, PROPRESENTER_ASKS_AGAIN, PROPRESENTER_PORT, PROPRESENTER_READ_RETRIES, ProPresenterRefused, ProPresenterSilent, type ProPresenter, type ProPresenterAddress } from './propresenter.ts';
+import type { TemplateColours } from './recipe.ts';
 import { findSongCues, listed, type SongCue } from './song-cues.ts';
 import { makeWeeklyShow, newestWeeklyShow, noTemplateLine, weeklyShowLines } from './weekly-show.ts';
 
@@ -26,8 +27,10 @@ import { makeWeeklyShow, newestWeeklyShow, noTemplateLine, weeklyShowLines } fro
 // stands. A chain that runs on into another song's cue or chain, a cue for a song this set does not have among them,
 // or by a link out of the cue list, stops the run
 // before anything is written (setlist-controller#508, song-cues.ts). A song it can get no colour for, one with no
-// picture or no presentation or playlist item of its name in the playlist, keeps the template's colour, the colour
-// each of its cues had, recorded into the cue, and its line says why (setlist-controller#502). A playlist it cannot
+// picture or no presentation or playlist item of its name in the playlist, keeps the template's colour, recorded into
+// each of its cues, and its line says why (setlist-controller#502). On a weekly show a run before this one coloured,
+// that is the colour the set's recipe recorded, not the one the cue holds, which can be another song's; with none
+// recorded the cue keeps what it holds and the line says so (setlist-controller#402). A playlist it cannot
 // choose is a question: it writes nothing and prints the playlists it could mean. A colour channel at intensity 0 in
 // a song cue gives a warning line.
 // A set with more songs than the cue list has song cues gets, for each song after the last that has one, a copy of
@@ -48,8 +51,8 @@ import { makeWeeklyShow, newestWeeklyShow, noTemplateLine, weeklyShowLines } fro
 
 // What a run of the mode gives the command to print: its lines for stdout, and its one problem line for stderr, with
 // exit 1, when the lights step is not done; or, when it is done, the titles it labelled the song cues with, as the built
-// set's Count Off locators name them, in set order.
-export type LightsRun = { lines: string[]; problem: string } | { lines: string[]; problem?: undefined; labelled: string[] };
+// set's Count Off locators name them, in set order, and the template's colours for the recipe to keep for the next run.
+export type LightsRun = { lines: string[]; problem: string } | { lines: string[]; problem?: undefined; labelled: string[]; templateColours: TemplateColours };
 
 // What the mode is run with: the date of the set, the output root the set was built under, the show folder, the
 // connections config file, the Production one unless --dev or --connections-config names another, whose "eos" section
@@ -70,6 +73,8 @@ export type LightsOptions = {
   // When re-running lights after `build-set edit`, the previous set's song titles in order so
   // cues already labelled by an earlier `--lights` run can be matched and updated in place.
   previousTitles?: string[] | undefined;
+  // The template's colours, as the last run recorded them in the set's recipe.
+  templateColours?: TemplateColours | undefined;
   lightsPicks?: string | undefined;
   lightsConfigPath?: string | undefined;
 };
@@ -80,8 +85,8 @@ type EosSection = EosAddress & { cueList: number; name: string | null };
 
 const NOT_DONE = 'The lights step is not done:';
 // What a run says when it stops once a copy, a label or a colour is in the open show: the mode never saves a show it
-// wrote half of. A second run on that show would find its song cues by their titles and go through, and would take
-// whatever colour now tracks into a cue as the template's, so the way back is the file as it was.
+// wrote half of. A second run on that show would find its song cues by their titles and go through, and could not know
+// the template's colour in each of them, so the way back is the file as it was.
 const CHANGED = 'The open show is changed and not saved: open the weekly show file again without saving, then run the lights step again.';
 // How long the mode waits between two reads while a label or a colour has not read back yet.
 const READ_BACK_GAP_MS = 100;
@@ -109,6 +114,7 @@ async function writeLights(
     proPresenterAgainMs,
     playlist,
     previousTitles,
+    templateColours,
     lightsPicks = join(APP_SUPPORT, LIGHTS_PICKS_FILE),
     lightsConfigPath,
   }: LightsOptions,
@@ -164,6 +170,7 @@ async function writeLights(
       againMs: proPresenterAgainMs,
       playlist,
       previousTitles,
+      templateColours,
       progress,
     });
     // The Mac that saved the show, named in the line straight before the show file the save made.
@@ -206,6 +213,7 @@ async function writeSongCues(
     againMs,
     playlist,
     previousTitles,
+    templateColours: recorded,
     progress,
   }: {
     date: string;
@@ -219,6 +227,7 @@ async function writeSongCues(
     againMs: number;
     playlist: string | undefined;
     previousTitles: string[] | undefined;
+    templateColours: TemplateColours | undefined;
     progress: { written: boolean };
   },
 ): Promise<LightsRun> {
@@ -274,7 +283,7 @@ async function writeSongCues(
   // intensity. A copy is not in the show yet, and reads as the cue it copies, so its colours and intensities at the
   // start are that cue's.
   if (!live()) return notLive();
-  const template = new Map<string, Map<number, { intensity: number | undefined; colour: EosColour }>>();
+  const atStart = new Map<string, Map<number, { intensity: number | undefined; colour: EosColour }>>();
   for (const cue of [...labels.flatMap(({ cue, chain, copyOf }) => (copyOf === undefined ? [cue, ...chain] : [])), ...restore]) {
     await eos.goToCue(cueList, cue);
     const held = new Map<number, { intensity: number | undefined; colour: EosColour }>();
@@ -285,15 +294,34 @@ async function writeSongCues(
       }
       held.set(channel, { intensity, colour });
     }
-    template.set(cue, held);
+    atStart.set(cue, held);
   }
-  for (const { cue, copyOf } of copies) template.set(cue, template.get(copyOf.cue)!);
+  for (const { cue, copyOf } of copies) atStart.set(cue, atStart.get(copyOf.cue)!);
+  // The template's colour in each cue a song owns, or null where it is not known. Song 1's cue has its song cue label
+  // only on a show no run has labelled, and there every cue still holds the template's colour. On any other show it is
+  // the colour the recipe recorded. A cue the recipe has no colour for, such as one a longer set takes, holds the
+  // template's when its song cue still has its song cue label. Every other cue may hold an earlier song's colour.
+  const fresh = labels[0]?.unlabelled === true;
+  const readAtStart = (cue: string) => Object.fromEntries([...atStart.get(cue)!].map(([channel, { colour }]) => [channel, colour]));
+  const colourBefore = (cue: string, untouched: boolean) => {
+    if (fresh) return readAtStart(cue);
+    const kept = recorded?.[cue];
+    if (kept !== undefined) return kept !== null && colourChannels.every((channel) => kept[channel] !== undefined) ? kept : null;
+    return recorded !== undefined && untouched ? readAtStart(cue) : null;
+  };
+  const templateColours: TemplateColours = fresh ? {} : { ...recorded };
+  for (const { cue, chain, unlabelled, copyOf } of labels) {
+    templateColours[cue] = copyOf === undefined ? colourBefore(cue, unlabelled) : templateColours[copyOf.cue]!;
+    for (const owned of chain) templateColours[owned] = colourBefore(owned, templateColours[cue] !== null);
+  }
+  // A cue that goes back to its song cue label reads as untouched on the next run, so one not known is kept as that.
+  for (const { cue } of reset) templateColours[cue] ??= null;
   // A colour channel at intensity 0 in a song cue shows no colour there, so it gives a warning for the summary, in the
   // order of the songs and then of the colour channels. A cue of a chain gives none, since a build or a hit can hold a
   // colour light at 0 on purpose, and neither does a restore cue.
   const warnings = labels.flatMap(({ song, cue }) =>
     colourChannels
-      .filter((channel) => template.get(cue)!.get(channel)!.intensity === 0)
+      .filter((channel) => atStart.get(cue)!.get(channel)!.intensity === 0)
       .map((channel) => `Warning: channel ${channel} is at intensity 0 in cue ${cueList}/${cue} (song ${song.position}, ${song.title}), so the song's colour will not show on it.`),
   );
 
@@ -380,11 +408,12 @@ async function writeSongCues(
   };
   // Each song cue, a copy among them, and each cue of its chain takes its song's colour on every colour channel, the
   // songs in set order, a song cue and then its chain in the order Eos fires it. A song with none keeps the template's
-  // colour: each of its cues takes, on each colour channel, the colour read from that channel in it at the start, for a
-  // copy the one read in the cue it copies, recorded into it, since a cue that holds no colour of its own would track
-  // the colour of the song before it. Last, each restore cue, in list order, takes the colour read from each channel
-  // in it the same way. A Record Only into a cue with a follow fires nothing (chain-record-only-follow.json).
-  const held = (cue: string) => (channel: number) => template.get(cue)!.get(channel)!.colour;
+  // colour: each of its cues takes, on each colour channel, the template's colour, for a copy the one of the cue it
+  // copies, recorded into it, since a cue that holds no colour of its own would track the colour of the song before it.
+  // Where the template's is not known, it is the colour read at the start. Last, each restore cue, in list order, takes
+  // its colour the same way: the template's when a song owned the cue in an earlier run, else the one read. A Record
+  // Only into a cue with a follow fires nothing (chain-record-only-follow.json).
+  const held = (cue: string) => (channel: number) => templateColours[cue]?.[channel] ?? atStart.get(cue)!.get(channel)!.colour;
   const recordings: { cue: string; colourOf: (channel: number) => EosColour }[] = labels.flatMap(({ cue, chain }, at) => {
     const found = colours[at]!;
     return [cue, ...chain].map((owned) => ({ cue: owned, colourOf: 'colour' in found ? () => found.colour : held(owned) }));
@@ -398,7 +427,8 @@ async function writeSongCues(
   }
 
   // The save, and the summary: each song with its cue, and its colour as hue and as red, green and blue with the
-  // background file the colour came from, or "template colour" and why; then each cue of a chain with the song cue and
+  // background file the colour came from, or "template colour" and why, or that the cue keeps its colour since the
+  // template's is not known, and why; then each cue of a chain with the song cue and
   // the song it belongs to; then each copy made in this run with the cue it copies, and after it the follow or the hang
   // taken off it; then the warnings; then the show file the save made, which Eos names only in the show path read after
   // its saved event. A show with no chain prints no line for one. A warning never stops the run and never sets exit 1.
@@ -407,7 +437,7 @@ async function writeSongCues(
   const songLines = labels.map(({ song, cue }, at) => {
     const found = colours[at]!;
     const start = `${song.position}. ${song.title}  cue ${cueList}/${cue}`;
-    if (!('colour' in found)) return `${start}  template colour  ${[found.why, ...(found.backgroundFile === undefined ? [] : [file(found.backgroundFile)])].join(', ')}`;
+    if (!('colour' in found)) return `${start}  ${templateColours[cue] === null ? "colour kept, the template's is not known" : 'template colour'}  ${[found.why, ...(found.backgroundFile === undefined ? [] : [file(found.backgroundFile)])].join(', ')}`;
     const [red, green, blue] = found.colour.map(Math.round);
     return `${start}  hue ${found.hue}, red ${red} green ${green} blue ${blue}  ${file(found.backgroundFile)}`;
   });
@@ -425,7 +455,7 @@ async function writeSongCues(
   const unsaved = (why: string): LightsRun => ({ lines, problem: `${NOT_DONE} the song cues are labelled and coloured in the open show, but ${why}. Save the show by hand in ETCnomad.` });
   if (!live()) return unsaved(`the command line in ${eosNamed} no longer reads LIVE, it reads "${eos.commandLine()}", so the show is not saved`);
   if (!(await eos.save())) return unsaved(`${eosNamed} did not say it saved the show`);
-  return { lines: [...lines, await eos.showPath()], labelled: songs.map((song) => song.title) };
+  return { lines: [...lines, await eos.showPath()], labelled: songs.map((song) => song.title), templateColours };
 }
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
