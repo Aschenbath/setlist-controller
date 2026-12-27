@@ -118,6 +118,8 @@ The secrets step can stop the script too, after the build and before it stops th
 - A name is missing from the SOPS file or empty, or `LEADER_SECRET` or `PRODUCER_SECRET` is not 32 lowercase hex characters, or a token value holds a character the token file cannot keep. It names the name, never the value. Fix it with `sops edit`, commit, push, and run the script again.
 - The SOPS file exists but `sops` is not on `PATH`. Install `sops`, and run the script again.
 
+A value comes from the SOPS file alone. A name your shell exports, such as `PCO_SECRET`, never stands in for one the file lacks.
+
 Otherwise it copies the commit's files (`git archive`) to a new folder inside `releases`, then runs `pnpm install --frozen-lockfile` and `pnpm build` there. The server serves the web app from the release's own `dist/web`. Only a build that finishes becomes `releases/<sha>`. If the build fails, the script prints the build's error and stops, and `releases/current` and the running server stay as they were. A release that already exists for the commit is used again, with no new build. The script then stops the server, if it runs, and moves `releases/current` to the release in one step, so the link always names a whole release.
 
 The script keeps the five newest releases, the one before the release in use among them, and deletes older ones. It never deletes the release `releases/current` names. The connections files stay where they are, outside `releases`.

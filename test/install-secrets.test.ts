@@ -248,4 +248,17 @@ describe.skipIf(process.platform !== 'darwin')('the secrets step of the install 
     expect(await setup.sops.runs()).toEqual([]);
     expect(await homeFiles(setup.rig)).toEqual({});
   });
+
+  // sops exec-env hands its command the installing shell's own environment with the file's names over it, so a name the
+  // file lacks would arrive with the shell's value. (setlist-controller#254)
+  it.for(['LEADER_SECRET', 'PRODUCER_SECRET', 'PCO_CLIENT_ID', 'PCO_SECRET'])('fails on %s missing from the SOPS file when the installing shell exports it, and writes nothing', async (name, { onTestFinished }) => {
+    const setup = await setUp(onTestFinished);
+    await writeSopsFile(setup.envs, SOPS_TEXT.replace(new RegExp(`^${name}=.*\n`, 'm'), ''));
+
+    const result = step(setup, { [name]: '1111222233334444555566667777aaaa' });
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(`${name} is missing or empty.`);
+    expect(await homeFiles(setup.rig)).toEqual({});
+  });
 });
