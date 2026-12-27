@@ -1032,6 +1032,9 @@ export function startPlaybackController(
   const followCall = (before: number | null, after: number) => {
     const movedBack = before !== null && after < before - EPSILON;
     if (playingCall && (movedBack || after >= playingCall.at + barLength() - EPSILON)) playingCall = null;
+    // A move back after the call has started, as a restart of its section makes, leaves the next pass with
+    // none, so the section fires its planned next's again.
+    if (movedBack && !waitingCall) plannedCued = null;
     if (!waitingCall || (!movedBack && after < waitingCall.at - EPSILON)) return;
     if (waitingCall.reason.kind === 'over' && waitingJump && lateBarLine !== barLine) {
       waitingCall = { ...waitingCall, at: nextBarLine(after) };
@@ -1700,7 +1703,8 @@ export function startPlaybackController(
       if (left && !sameSection(here, left.address) && after < left.end + barLength() - EPSILON) leaving = left;
     }
     const movedBack = before !== null && after < before - EPSILON;
-    // The landing may be a move back too, into a section whose call was fired ahead (callAhead).
+    // The landing may be a move back too, into a section whose call was fired ahead (callAhead) and starts
+    // on that landing (followCall).
     if (!leaving || (movedBack && !landing) || !sameSection(plannedCued, leaving.address)) plannedCued = null;
     // With a stop on its way neither the call nor the jump goes, as for a loop pass.
     if (!playing || !leaving || waitingJump || countIn || cueWait || stopSent()) return;

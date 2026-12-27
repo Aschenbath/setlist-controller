@@ -600,6 +600,16 @@ const ONE_BAR: CuePoint[] = [
   { name: '1 - Chorus', time: 28 },
   { name: '1 - End', time: 36 },
 ];
+// Two one-bar sections, the first planned into the second, which has a planned next of its own.
+const CHAIN: CuePoint[] = [
+  { name: '1 - Verse (Song One)', time: 0 },
+  { name: '1 - Tag >>> Turn', time: 8 },
+  { name: '1 - Chorus', time: 12 },
+  { name: '1 - Turn >>> Bridge', time: 20 },
+  { name: '1 - Outro', time: 24 },
+  { name: '1 - Bridge', time: 32 },
+  { name: '1 - End', time: 40 },
+];
 
 // The Count Off plays on into Verse 1, whose call plays in its last bar, 4 to 8.
 describe('a restart of a section whose planned call waits', () => {
@@ -666,6 +676,60 @@ describe('a one-bar section with a planned next', () => {
     await vi.waitFor(() => expect(jumps()).toEqual([2, 4]));
     expect((await advance(leader, 4, 28.5)).now?.section).toBe(CHORUS_AT);
     expect(fires()).toHaveLength(2);
+  });
+
+  // Live is past the bar line at 16 when Next comes, and the server has not heard so. The Chorus's call plays in the Tag's
+  // first pass, Live starts the Tag again at 20, and the call plays again over the Chorus's first bar.
+  it('calls the planned next again when Next restarts it just after its downbeat', async () => {
+    const leader = await playingFrom(11, ONE_BAR);
+    await advance(leader, 2, 13);
+    await vi.waitFor(() => expect(fires()).toEqual([[CUES, CHORUS_CALL]]));
+    await advance(leader, 2.875, 15.875);
+    rig!.live.holdReplies();
+    rig!.live.advance(0.25 * BEAT_MS);
+    rig!.clock.advance(0.25 * BEAT_MS);
+    leader.send({ kind: 'next' });
+    await vi.waitFor(() => expect(jumps()).toEqual([2]));
+    rig!.live.releaseReplies();
+    expect(rig?.live.playingClip(CUES)).toBe(CHORUS_CALL);
+
+    await advance(leader, 1, 17.125);
+    expect((await advance(leader, 3, 16.125)).now?.section).toBe(TAG_AT);
+    await vi.waitFor(() => expect(jumps()).toEqual([2, 4]));
+    await vi.waitFor(() => expect(fires()).toEqual([[CUES, CHORUS_CALL], [CUES, CHORUS_CALL]]));
+    expect((await advance(leader, 4, 28.125)).now?.section).toBe(CHORUS_AT);
+    expect(rig?.live.playingClip(CUES)).toBe(CHORUS_CALL);
+    expect(fires()).toHaveLength(2);
+  });
+
+  // One call can play in the Turn's bar. The Tag's second pass has none, so the Turn's own takes that bar, and the
+  // Bridge's comes over the Bridge's first bar and not a bar ahead.
+  it('calls each section of a chain over its own first bar after Next restarts the first', async () => {
+    const [TURN_CALL, BRIDGE_CALL] = [3, 5];
+    const [TAG, TURN, BRIDGE] = [1, 3, 5];
+    const leader = await playingFrom(3, CHAIN);
+    await advance(leader, 2, 5);
+    await vi.waitFor(() => expect(fires()).toEqual([[CUES, TURN_CALL]]));
+    await advance(leader, 2.875, 7.875);
+    rig!.live.holdReplies();
+    rig!.live.advance(0.25 * BEAT_MS);
+    rig!.clock.advance(0.25 * BEAT_MS);
+    leader.send({ kind: 'next' });
+    await vi.waitFor(() => expect(jumps()).toEqual([TAG]));
+    rig!.live.releaseReplies();
+    expect(rig?.live.playingClip(CUES)).toBe(TURN_CALL);
+
+    await advance(leader, 1, 9.125);
+    expect((await advance(leader, 3, 8.125)).now?.section).toBe(TAG);
+    await vi.waitFor(() => expect(jumps()).toEqual([TAG, TURN]));
+    await vi.waitFor(() => expect(fires()).toEqual([[CUES, TURN_CALL], [CUES, TURN_CALL]]));
+    expect((await advance(leader, 4, 20.125)).now?.section).toBe(TURN);
+    expect(rig?.live.playingClip(CUES)).toBe(TURN_CALL);
+    await vi.waitFor(() => expect(jumps()).toEqual([TAG, TURN, BRIDGE]));
+    await vi.waitFor(() => expect(fires()).toHaveLength(3));
+    expect((await advance(leader, 4, 32.125)).now?.section).toBe(BRIDGE);
+    expect(rig?.live.playingClip(CUES)).toBe(BRIDGE_CALL);
+    expect(fires()).toEqual([[CUES, TURN_CALL], [CUES, TURN_CALL], [CUES, BRIDGE_CALL]]);
   });
 
   it('keeps the one call for a tap on it from the section before, which plays on into it anyway', async () => {
