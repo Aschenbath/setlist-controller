@@ -28,7 +28,7 @@ function fail(message: string, code = 1): never {
 }
 
 // pnpm hands on the -- that separates its own arguments from the script's.
-const args = process.argv.slice(2).filter((arg) => arg !== '--');
+const args = process.argv.slice(process.argv[2] === '--' ? 3 : 2);
 if (args.includes('--help') || args.includes('-h')) {
   console.log(USAGE);
   process.exit(0);

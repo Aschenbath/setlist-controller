@@ -227,7 +227,7 @@ describe('the seed command', () => {
     expect(result.stderr).toBe('');
   });
 
-  it.for([['--dry-run'], ['local.env'], ['--help=no'], [LEADER]])('refuses the argument %j with its usage, runs no sops and writes nothing', async (args, { onTestFinished }) => {
+  it.for([['--dry-run'], ['local.env'], ['--help=no'], [LEADER], ['--', '--']])('refuses the argument %j with its usage, runs no sops and writes nothing', async (args, { onTestFinished }) => {
     const setup = await setUp(onTestFinished);
 
     const result = await seed(setup, {}, args);
