@@ -45,6 +45,15 @@ describe('planShards', () => {
     expect(planShards(files, { 'test/a.test.ts': 0, 'test/b.test.ts': 0, 'test/c.test.ts': 0 }, 2).map((shard) => shard.length)).toEqual([2, 1]);
     expect(planShards(files, {}, 2).map((shard) => shard.length)).toEqual([2, 1]);
   });
+
+  it('spreads files recorded at 0 seconds over shards whose tenths add up to the same total', () => {
+    // 0.3 is alone on one shard and 0.2 and 0.1 share the other. As floats, 0.2 + 0.1 is more than 0.3.
+    const seconds = {
+      'test/a.test.ts': 0.3, 'test/b.test.ts': 0.2, 'test/c.test.ts': 0.1,
+      'test/w.test.ts': 0, 'test/x.test.ts': 0, 'test/y.test.ts': 0, 'test/z.test.ts': 0,
+    };
+    expect(planShards(Object.keys(seconds), seconds, 2).map((shard) => shard.length)).toEqual([4, 3]);
+  });
 });
 
 describe('timingsFromReport', () => {
