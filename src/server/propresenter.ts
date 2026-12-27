@@ -1340,13 +1340,6 @@ function proPresenterTarget({
         reportState();
       });
     },
-    // The producer's slide buttons. The server runs them whatever the arm state, never while offline,
-    // and a run pauses ProPresenter only when it crosses into an item that is no song of the set. They
-    // act on whatever presentation ProPresenter has active, with or without a playlist picked, and
-    // after a clear, on the last slide shown, and cross the picked playlist at either end. Each goes out
-    // after every cue handed before it, and one still waiting when ProPresenter goes offline is never
-    // sent. Each press logs one line: what ProPresenter answered and how long it took, no answer, or
-    // never sent.
     // The producer's Arm hands the screen back to the server: the slide the operator pressed is no
     // longer the one expected, so a press by hand of another slide with its text pauses, and until
     // ProPresenter takes a cue, a slide with no words is the pre-service loop's again. The slide
@@ -1355,6 +1348,9 @@ function proPresenterTarget({
       expected = null;
       cueAccepted = false;
     },
+    // The producer's slide buttons, which act on whatever presentation ProPresenter has active, with or
+    // without a playlist picked. The server runs them whatever the arm state, never while offline, and a
+    // run pauses ProPresenter only when it crosses into an item that is no song of the set.
     buttons: BUTTONS.map(({ id, label, blanks }) => (blanks ? { id, label, blanks } : { id, label })),
     async runButton(id) {
       const button = BUTTONS.find((button) => button.id === id);
@@ -1519,16 +1515,10 @@ function proPresenterTarget({
         checking -= 1;
       }
     },
-    // The slides inside the cue's section, from the set the last check held, the playlist and the
-    // slide timing file as last read: its group's slides on the bars its entry in the file gives, or
-    // else on an even split of its bars (evenSplit), or one slide for a section with no end, the last
-    // section of a song with no End that no later song follows, since one that a song follows ends on
-    // that song's first locator (boundedSong), for a song's End and for slide 1 of a section with no
-    // group, and none for a cue that clears or sends nothing. A section whose slide timing entry gives a start has its first slide that many bars
-    // before its start, on a negative beat, or for a start above 0, after it (sectionPlan). Worked out on each call with the bar length
-    // given, so it follows the signature Live last reported, and a new read, with nothing kept to clear.
-    // The meters given plan the song before's last section, which bounds such a start on the song's
-    // first section (boundBefore).
+    // The slides inside the cue's section (sectionPlan), or one slide for a song's End and for slide 1 of
+    // a section with no group. Worked out on each call with the bar length given, so it follows the
+    // signature Live last reported, and a new read, with nothing kept to clear. The meters given plan the
+    // song before's last section, which bounds a start on the song's first section (boundBefore).
     plan(cue, bar, meters = NO_METERS) {
       lastBar = bar;
       lastMeters = meters;
@@ -1602,56 +1592,18 @@ function buttonLineFor({ id, label }: { id: string; label: string }, status: num
   return `Pressed ${label}: ProPresenter answered ${status}.`;
 }
 
-// The pre-service check's lines for the set against the picked playlist as read: what cannot match
-// and the problems, so the operator can fix each before the service, and the notes on what matched,
-// expected behaviour the operator may want to know but need not fix. No pick, and a picked playlist
-// that could not be read, are each a problem alone, with no song lines. Otherwise songs go in set
-// order, each titled as the pages title it, with one of: no presentation or playlist item of its name
-// in the playlist (a placeholder, an item ProPresenter has not linked, and a presentation whose read
-// answered a 4xx all count, since a cue triggers nothing for them), the one line it cannot match; a
-// presentation read that kept answering 5xx after its retries, matched by its item's title
-// (failedReadFor), a problem naming the status ("There Is Freedom: presentation could not be read,
-// ProPresenter answered 500; press Refresh"), since the playlist is right and a Refresh may read it,
-// and its cues trigger nothing until one does; not authorized on this Mac, a problem, since the song
-// matched; on an arrangement other than Master, a problem too, after
-// not authorized, since its cues trigger nothing; or its notes. Those are, for each name of its
-// sections, in the song's order, a repeated name once under the name its first section carries: a
-// note when the presentation has no group of that name, saying what its cue does ("no group Intro,
-// shows slide 1" or "no group Turnaround, clears"), one for each of the two when the name comes both
-// before and after the song's first section with a group, or else a note when its count of sections
-// of the name differs from the presentation's count of groups of it ("Holy Forever: 3 sections
-// Chorus 1, 1 group"), since a section past the last group of its name repeats that group and a
-// group past the last section is never reached; then its End when it has one and the End's cue
-// clears (endCueGroupFor), under the name its cue carries ("no group End, clears"): when the
-// presentation has neither an End nor an Ending group, or has an Ending group but no End group and
-// the song has an Ending section of its own or its last section clears;
-// then, for each section whose group holds more than one slide and more slides than the section has
-// whole bars of the song's meter, once for each name, length and slide count, a note that its slides
-// change on beats ("Ancient Gates: Verse 3 has 3 slides in 2 bars, changed on beats"), since the
-// server still moves every slide, and none for a section whose slide timing entry gives its changes,
-// or, for a song whose meter is not read yet, one note saying so ("Holy Forever: meter not read yet")
-// and no bars judged, the slide timing file's included (resolveTiming). A section whose group holds
-// more slides than the section has whole beats gets no such note: the even split drops the slides at
-// or past its end (dropsSlides), so, once for each name, length and slide count, it is a problem
-// ("Ancient Gates: Verse 3 has 3 slides in 2 beats, needs a slide timing entry"), before the song's
-// slide timing problems, whether or not the song's meter is read, and none for a section whose slide
-// timing entry gives its changes; then, for each section whose
-// slide timing entry gives a start that, on a wrap of a loop on the section itself, would land at or
-// before the section's own last change, a note naming the entry ("Worthy Of It All: slide timing
-// Chorus 3, start -0.625 passes its last change, a loop wrap sends slide 1 the normal lead early"),
-// since on that wrap slide 1 takes the normal lead, and a loop is a live decision the check cannot
-// rule out; none for a song whose meter is not read; then, for each group with no name that holds a slide with words and that no section reaches through a valid slide
-// timing entry, a note with its position from 1, which an entry's group takes, and its slide count
-// ("Holy Forever: unnamed group 12 (2 slides), no section shows it"). A section a valid slide timing
-// entry gives a group shows that group, so it has no line of its own, and counts as a section with a
-// group. Each entry of the song's that breaks a rule is a problem, after the song's own, in file
-// order ("Ancient Gates: slide timing Verse 3 1, changes must go up"), and its section falls back to
-// the even split and the name match. Only a song in the set has its entries checked; the check adds,
-// after these, each title in the file that matches no song in the set or in ProPresenter's libraries
-// (titleProblems). Unmatched and problems hold no line when every song and section matches, notes or
-// not, and the check carries ProPresenter's pass text (PASS_TEXT) either way. A song's meter is the
-// beats in its bar, from meters by its number, which holds a song only once Live has reported its time
-// signature while the playhead sat inside it.
+// The pre-service check's lines for the set against the picked playlist as read, songs in set order. A
+// song is unmatched when the playlist holds no presentation for it, since a cue triggers nothing then.
+// It is a problem when its read kept answering 5xx, since the playlist is right and a Refresh may read
+// it, and when its cues trigger nothing though it matched: not authorized, or not on Master. A note is
+// expected behaviour the operator need not fix: a section past the last group of its name repeats that
+// group, a group past the last section is never reached, and slides changed on beats all still move. More
+// slides than beats is a problem, since the even split drops some (dropsSlides). A start that would pass
+// its section's own last change on a wrap of a loop there is a note too, since slide 1 takes the normal
+// lead on that wrap, and a loop is a live decision the check cannot rule out. An unnamed group is given
+// by its position from 1, which an entry's group takes. The check adds the slide timing file's titles
+// that match no song after these (titleProblems). meters holds a song only once Live has reported its
+// time signature while the playhead sat inside it.
 function checkLines(set: SetList, read: ReadPlaylist | null, picked: StoredPlaylist | null, meters: ReadonlyMap<number, number>, timing: SlideTiming, lead: number): FileCheck {
   if (!picked) return { unmatched: [], problems: ['no playlist picked'], notes: [], passText: PASS_TEXT };
   if (read?.id !== picked.id) return { unmatched: [], problems: [`${picked.name}: could not be read from ProPresenter`], notes: [], passText: PASS_TEXT };
@@ -2137,14 +2089,9 @@ function slideBeside(id: string, shown: Shown): string[] {
 // a start (after it, above 0; null for none), or the clear of the slide layer.
 type Sending = { kind: 'trigger'; presentation: Presentation; index: number; group: Group | null; changes: number[] | null; start: number | null } | { kind: 'clear' };
 
-// What the cue sends in the playlist as read, or null for nothing. A section the slide timing file
-// gives a group, by a valid entry, triggers the first slide of that group by its index, and a section
-// with a group of its name, that group's. A section with none triggers slide 1 of the
-// presentation, index 0, when it comes before the song's first section with a group; after it, or in
-// a song the set last checked does not hold, which leaves nowhere to place it, it clears
-// (sectionClears). A song's End triggers its End group, or its Ending group, and clears with no group
-// to show (endCueGroupFor): a song with an Ending section of its own, or one whose last section
-// cleared, such as an Outro with no group, clears at its End rather than bring the Ending group back.
+// What the cue sends in the playlist as read, or null for nothing. A section with no group in a song the
+// set last checked does not hold clears, since nothing says whether it comes before the first section
+// with one.
 function triggerFor(read: ReadPlaylist | null, picked: StoredPlaylist | null, set: SetList | null, cue: Cue, timing: SlideTiming, bar: number, meters: ReadonlyMap<number, number>, lead: number): Sending | null {
   const { title } = cue;
   if (!read || read.id !== picked?.id || title === null) return null;

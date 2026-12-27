@@ -39,14 +39,12 @@ export type PlaybackController = {
   // The clock time the beat is due, or was: the playhead's last reported position at the clock time
   // the controller took it, carried on to the beat at Live's tempo. Null while the position is not
   // known, and when that report is half a bar or more from the beat: past it, the playhead was dragged
-  // there and never played across the beat; short of it, the playhead has not reached the beat. The
-  // tempo is the controller's own and no page's business, so it stays out of the snapshot.
+  // there and never played across the beat; short of it, the playhead has not reached the beat.
   dueAt(beat: number): number | null;
   // The clock time the playhead will reach the beat, or reached it: the playhead's last reported
   // position at the clock time the controller took it, carried on to the beat at Live's tempo, however
   // far the beat is from it. Null unless Live plays with the position known, no jump waiting and no
-  // count-in held, when the playhead is not carried on by playback alone. Kept out of the snapshot,
-  // as dueAt is.
+  // count-in held, when the playhead is not carried on by playback alone.
   predict(beat: number): number | null;
   // Live's tempo in BPM, 120 until Live reports it. Kept out of the snapshot.
   tempo(): number;
@@ -54,7 +52,6 @@ export type PlaybackController = {
   // stand-in for Live's own. Kept out of the snapshot, as the tempo is.
   reportedTempo(): number | null;
   // The beats in a bar, from the time signature Live last reported: 4 for 4/4 until it reports one.
-  // Kept out of the snapshot, as the tempo is.
   barLength(): number;
   // The beats in a bar of each song of the set, by song number: the time signature Live last reported
   // while the playhead sat inside that song, outside its Pad and Pad Out, which carry the next song's
@@ -1275,13 +1272,6 @@ export function startPlaybackController(
     return song && onEnd(song, after) ? song : null;
   };
 
-  // Whether playback has just carried the playhead to the End of a song set to stop there. A stopped
-  // Live needs no stop, and a waiting jump is the leader's choice of what comes next, which a stop
-  // would drop. A waiting jump to End stops there through landedOnEnd instead. Live wraps its loop at
-  // the brace's end, so while a loop whose brace ends on that End is on, playback never passes End: a
-  // report within EPSILON before the wrap, or on the loop end itself, is the loop going round, and a
-  // stop would lose it. Only the brace's end counts, whatever its start, since a loop braced by hand
-  // across the last two sections wraps at End too.
   // In the count's last bar, with Live playing, the jump to a target the leader moved the count-in to
   // goes to Live through jumpTo, so the bar-line prediction, the late-tap window and the lost-jump proof apply as
   // they do to a tap. With no report in that bar, it goes on the first report in the bar after it, and
@@ -1774,6 +1764,12 @@ export function startPlaybackController(
     spent.add(index);
   };
 
+  // Whether playback has just carried the playhead to the End of a song set to stop there. A waiting
+  // jump is the leader's choice of what comes next, which a stop would drop; a waiting jump to End stops
+  // there through landedOnEnd instead. Live wraps its loop at the brace's end, so a report within EPSILON
+  // of a brace that ends on that End is the loop going round, and a stop would lose it. Only the brace's
+  // end counts, whatever its start, since a loop braced by hand across the last two sections wraps at
+  // End too.
   const reachedEnd = (end: Song | null) => {
     if (!playing || waitingJump || end === null || end.end === null) return false;
     if (liveLoop.on && liveLoop.length > 0 && near(liveLoop.start + liveLoop.length, end.end)) return false;
@@ -2108,10 +2104,7 @@ export function startPlaybackController(
           const sentLast = unreported.at(-1);
           if (sentLast?.kind === 'start' && sentLast.song === command.song) return;
           // Playing, the jump waits for the bar line, as a tap does, and continue_playing changes
-          // nothing: start_playing would restart Live from its start marker at once. Stopped, Live
-          // jumps at once, and the jump moves its start marker, which start_playing plays from;
-          // continue_playing would resume where Live last stopped and ignore the jump
-          // (setlist-controller#13).
+          // nothing: start_playing would restart Live from its start marker at once.
           // The song plays again from its top, with every planned jump to make.
           forgetSpent();
           if (liveRuns()) {
@@ -2124,11 +2117,8 @@ export function startPlaybackController(
           break;
         }
         case 'play':
-          // Only while Live is stopped, with no start sent that Live has not reported yet, a
-          // count-in's included. Live resumes where it last stopped, and ignores any jump made while
-          // stopped (setlist-controller#13), or plays from the parked bar when there is one (playParked).
-          // A stopped jump still waiting on its report clears too, since Live plays from the stop point
-          // instead.
+          // Without a parked bar Live resumes where it last stopped, so a stopped jump still waiting on
+          // its report clears too.
           if (playing || countIn || startSent()) return;
           startedSong = null;
           if (parked) {
@@ -2163,19 +2153,11 @@ export function startPlaybackController(
             startFromTop({ song: song.number, section: top }, song.sections[top]!);
             break;
           }
-          // Live plays the bars before the target, as many as its count-in setting gives, in the
-          // target song's meter, which may not be the signature a stopped Live reports from another
-          // song, and never from before the song's first locator. The count-in jumps to the locator of
-          // the section that holds the count's start, the landing, which moves Live's start marker
-          // there, then sends start_playing and a set of the playhead to the count's start together,
-          // which moves the start into the count (abletonosc.ts setSongTime, setlist-controller#97).
-          // The start waits for the jump's report, or COUNT_IN_LANDING_MS, since Live may ignore a
-          // set in the tick of the jump. A count that starts on the landing needs no set, so its start
-          // goes with the jump, as Play from start's does. The holder is always in the target's song,
-          // since the count never starts before the song's first locator, even where the song before
-          // ends on it. Playback then lands on the target's downbeat with no jump. A brace on the
-          // target stays on, so the section loops once the count lands; a brace anywhere else goes
-          // off first, as for any jump to another section.
+          // The count is in the target song's meter, which may not be the signature a stopped Live
+          // reports from another song. The holder is always in the target's song, since the count never
+          // starts before the song's first locator, even where the song before ends on it. A brace on the
+          // target stays on, so the section loops once the count lands. A count that starts on the
+          // landing needs no set, so its start goes with the jump, as Play from start's does.
           const target = song.sections[command.section]!;
           const from = countStart(song, command.section, countInLength, meters.get(song.number) ?? barLength());
           const holder = song.sections.findLast((section) => section.time <= from + EPSILON)!;
@@ -2235,13 +2217,8 @@ export function startPlaybackController(
           return;
         }
         // Both count from the section playing, not from a waiting jump, so a second press before the
-        // downbeat asks for the same section again. With no section playing both are ignored, but from
-        // a song's End. A bare Previous or Next never leaves the song; one from Timeline view or the pedal, with
-        // `across`, crosses into the neighbouring song by the rule in section-step.ts, which Safe Mode
-        // refuses while Live plays (refuses). During a count-in both count from its target instead, with
-        // or without `across`, and move it by countInStep, Next to the section the Next line names and
-        // Previous back one, both past skipped sections, or are ignored: Next never reaches a Pad or End,
-        // Previous never the Count Off, and neither another song.
+        // downbeat asks for the same section again. During a count-in both move its target instead, with
+        // or without `across` (countInStep).
         case 'next': {
           if (heldCountIn()) {
             if (!stepCountIn('next')) return;
