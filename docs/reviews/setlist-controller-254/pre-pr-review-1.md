@@ -258,3 +258,11 @@ Tests added: 7 (4 parameterized for `#254`, 2 for `#255`, 1 for `#256` in `test/
 2. Fix **Finding 2** (add a `chflags uappend` test in `test/install-secrets.test.ts` exercising the `rm(...).catch(...)` cleanup fallback per `test-every-fallback-path`).
 
 **Finding 3** (LOW, one-line test fix) is cheap to include in the same remediation pass, and **Finding 4** (LOW, pre-existing and untouched in `src/server/leader-secret.ts`) can ship as a follow-up ticket.
+
+## Remediation: 2026-12-27
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `d348fc9b` a folder that cannot be entered no longer reports a temporary file that was never made | red to green: `pnpm vitest run test/install-secrets.test.ts -t "cannot be entered"`, and `repro/false-secret-leftover-alarm.sh` prints PASS | 0 (one reworded) | fixed, proved by execution |
+| 2 (MEDIUM) | `8c6ae8ff` a test where the cleanup itself fails | `repro/rm-fallback-untested.sh` printed SURVIVED before and CAUGHT after | 0 | fixed, proved by execution |
+| 3 (LOW) | not worked | | | deferred, listed in the pull request |
+| 4 (LOW) | not worked | | | deferred, listed in the pull request |
