@@ -4,8 +4,9 @@
 # ~/.config/sops/envs. With no such file, as in a contributor's clone, it prints one line and changes nothing, and the
 # server goes on making its own secrets. With it, sops exec-env decrypts the file into the environment of one fixed
 # command, src/install/write-secrets.ts, which checks all four values before it writes any file, and prints each file as
-# changed or unchanged, never a value. No value comes from the shell the script runs in. install-launcher.sh runs it after the release is built and before it stops the
-# server, so a failed step leaves the server running and releases/current as they were.
+# changed or unchanged, never a value. No value comes from the shell the script runs in. install-launcher.sh runs it
+# after the release is built and before it stops the server, so a failed step leaves the server running and
+# releases/current as they were.
 set -euo pipefail
 
 source "$(dirname "${BASH_SOURCE[0]}")/launcher-common.sh"
