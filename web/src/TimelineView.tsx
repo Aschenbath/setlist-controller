@@ -228,19 +228,6 @@ export function TimelineView({
     }, SCROLL_SETTLE_MS);
   }, [settled]);
 
-  useEffect(() => {
-    const scroll = scrollRef.current;
-    if (!scroll) return;
-    const onScrollEnd = () => {
-      if (settleTimerRef.current === null || dragRef.current.active) return;
-      clearTimeout(settleTimerRef.current);
-      settleTimerRef.current = null;
-      settled();
-    };
-    scroll.addEventListener('scrollend', onScrollEnd);
-    return () => scroll.removeEventListener('scrollend', onScrollEnd);
-  }, [settled]);
-
   const resumeFollow = useCallback(() => {
     clearAutoReturn();
     setFollowing(true);
@@ -365,6 +352,13 @@ export function TimelineView({
     if (!dragRef.current.active) scheduleAutoReturn();
   };
 
+  const onScrollEnd = () => {
+    if (settleTimerRef.current === null || dragRef.current.active) return;
+    clearTimeout(settleTimerRef.current);
+    settleTimerRef.current = null;
+    settled();
+  };
+
   const previewSong = preview && set.songs.find((song) => song.number === preview.address.song);
   const previewSection = preview && previewSong?.sections[preview.address.section];
   const previewBlock = preview && layout.sections.find((block) => block.song === preview.address.song && block.section === preview.address.section);
@@ -469,6 +463,7 @@ export function TimelineView({
           onPointerCancel={onPointerEnd}
           onClickCapture={onClickCapture}
           onScroll={onScroll}
+          onScrollEnd={onScrollEnd}
         >
           <div
             className="timeline-canvas"
