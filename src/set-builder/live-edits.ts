@@ -1,6 +1,8 @@
+import { readFlags, withFlags } from '../shared/locator-flags.ts';
+import { itemsNamed } from '../shared/occurrence.ts';
 import { byTime, child, childElements, replaceListItems, setValue, valueOf, type AlsDocument, type Element } from './als.ts';
 import { PAD_TRACK } from './template.ts';
-import type { PlacedSong } from './timeline.ts';
+import { findEnding, type PlacedSong } from './timeline.ts';
 import { numbered } from './write-set.ts';
 
 // Keeps the rehearsal work saved in an existing Live set (.als) when `build-set edit` re-materializes the set:
@@ -98,10 +100,11 @@ export function applyLiveEdits(document: AlsDocument, edits: LiveEdits, carry: L
 }
 
 // The new set's locators: the new build's for a touched song and for an untouched song the old set holds none of; the
-// old set's, moved and renumbered, for every other untouched song. On a boundary song, each of the new build's locators
-// but its End and Pad Out takes the place of an old one at the same local time, when there is one, and every other old
-// one before the new End comes along too; the old End and Pad Out never do.
-function carriedLocators(built: Element[], old: Map<number, Element[]>, { untouched, boundary, oldStarts, placed }: LocatorCarry): Element[] {
+// old set's, moved and renumbered, for every other untouched song. A boundary song takes its End and Pad Out from the new
+// build and every other locator before that End from the old set, so a section dragged or deleted in Live never comes
+// back where the library has it. Only the sections the old set never held, an uncut song's from its Ending on, come from
+// the new build too, each unless Live saved a locator at its place.
+function carriedLocators(built: Element[], old: Map<number, Element[]>, { untouched, boundary, uncut, oldStarts, placed }: LocatorCarry): Element[] {
   const fresh = new Map<number, Element[]>();
   const unnumbered: Element[] = [];
   for (const locator of built) {
@@ -110,7 +113,7 @@ function carriedLocators(built: Element[], old: Map<number, Element[]>, { untouc
     else fresh.set(number, [...(fresh.get(number) ?? []), locator]);
   }
   const result = [...unnumbered];
-  for (const { number, offset } of placed) {
+  for (const { number, offset, song } of placed) {
     const own = fresh.get(number) ?? [];
     const oldNumber = untouched.get(number);
     const kept = oldNumber === undefined ? undefined : old.get(oldNumber);
@@ -125,17 +128,62 @@ function carriedLocators(built: Element[], old: Map<number, Element[]>, { untouc
       result.push(...kept.map(carried));
       continue;
     }
-    const unused = kept.filter((locator) => !isEndRegion(locator));
     const newEnd = own.find((locator) => section(locator) === END);
     const endAt = newEnd === undefined ? Infinity : localTime(newEnd, offset);
-    for (const locator of own) {
+    const saved = kept.filter((locator) => !isEndRegion(locator) && localTime(locator, oldStart) < endAt - EPS);
+    const cutFrom = (uncut.has(number) ? findEnding(song) : undefined) ?? Infinity;
+    const comesBack = (locator: Element) => {
       const at = localTime(locator, offset);
-      const match = isEndRegion(locator) ? -1 : unused.findIndex((candidate) => Math.abs(localTime(candidate, oldStart) - at) < EPS);
-      result.push(match === -1 ? locator : carried(unused.splice(match, 1)[0]!));
-    }
-    result.push(...unused.filter((locator) => localTime(locator, oldStart) < endAt - EPS).map(carried));
+      return !isEndRegion(locator) && at >= cutFrom - EPS && !saved.some((candidate) => Math.abs(localTime(candidate, oldStart) - at) < EPS);
+    };
+    const back = own.filter(comesBack);
+    const placesOf = (locators: Element[], start: number) => locators.map((locator) => ({ name: readFlags(section(locator) ?? '').name, at: localTime(locator, start) }));
+    const holds = [...placesOf(saved, oldStart), ...placesOf(back, offset)].toSorted((a, b) => a.at - b.at);
+    for (const locator of back) recountJump(locator, placesOf(own, offset), holds);
+    result.push(...saved.map(carried), ...back, ...own.filter(isEndRegion));
   }
   return result;
+}
+
+type SectionPlace = { name: string; at: number };
+
+// The planned jump of a section that comes back counts its target's `@n` on the library's sections, and Live may have
+// saved more or fewer of that name, or have them elsewhere. It is counted again on the sections the song holds now. With
+// the target gone, the song holds fewer than the library, and the jump gets the library's count: past the last one, so
+// it lands on no other section and the set's warnings name it.
+function recountJump(locator: Element, library: SectionPlace[], holds: SectionPlace[]): void {
+  const written = section(locator) ?? '';
+  const { name, jump, ...flags } = readFlags(written);
+  if (jump === undefined) return;
+  const planned = itemsNamed(library, jump.name);
+  const now = itemsNamed(holds, jump.name);
+  const found = whereNow(planned, now, (jump.occurrence ?? 1) - 1);
+  const count = found === undefined ? planned.length : found + 1;
+  const occurrence = count === 1 && now.length <= 1 ? null : count;
+  setValue(locator, ['Name'], valueOf(locator, 'Name').replace(written, () => withFlags(name, { ...flags, jump: { name: jump.name, occurrence } })));
+}
+
+// Which of the sections a song holds `now` is the library's `planned` section at `index`, all of one name and in time
+// order; undefined when it is gone. A section on its library beat is that section. Of the others, as many now as the
+// library had were dragged, and keep their order; otherwise the two nearest each other are one section, then the next
+// two, until the target has its own or none is left.
+function whereNow(planned: SectionPlace[], now: SectionPlace[], index: number): number | undefined {
+  const same = (a: SectionPlace, b: SectionPlace) => Math.abs(a.at - b.at) < EPS;
+  const target = planned[index];
+  if (target === undefined) return undefined;
+  const still = now.findIndex((place) => same(place, target));
+  if (still >= 0) return still;
+  let lost = planned.filter((place) => !now.some((held) => same(held, place)));
+  let moved = now.filter((held) => !planned.some((place) => same(held, place)));
+  if (lost.length === moved.length) return now.indexOf(moved[lost.indexOf(target)]!);
+  while (moved.length > 0) {
+    const pairs = lost.flatMap((from) => moved.map((to) => ({ from, to, apart: Math.abs(from.at - to.at) })));
+    const nearest = pairs.reduce((best, pair) => (pair.apart < best.apart ? pair : best));
+    if (nearest.from === target) return now.indexOf(nearest.to);
+    lost = lost.filter((place) => place !== nearest.from);
+    moved = moved.filter((place) => place !== nearest.to);
+  }
+  return undefined;
 }
 
 function carriedLocator(locator: Element, number: number, delta: number): Element {
