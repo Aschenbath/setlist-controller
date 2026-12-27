@@ -1,3 +1,5 @@
+import { readFlags, withFlags } from '../shared/locator-flags.ts';
+import { itemsNamed } from '../shared/occurrence.ts';
 import { byTime, child, childElements, replaceListItems, setValue, valueOf, type AlsDocument, type Element } from './als.ts';
 import { PAD_TRACK } from './template.ts';
 import { findEnding, type PlacedSong } from './timeline.ts';
@@ -132,11 +134,36 @@ function carriedLocators(built: Element[], old: Map<number, Element[]>, { untouc
     const cutFrom = (uncut.has(number) ? findEnding(song) : undefined) ?? Infinity;
     const comesBack = (locator: Element) => {
       const at = localTime(locator, offset);
-      return at >= cutFrom - EPS && !saved.some((candidate) => Math.abs(localTime(candidate, oldStart) - at) < EPS);
+      return !isEndRegion(locator) && at >= cutFrom - EPS && !saved.some((candidate) => Math.abs(localTime(candidate, oldStart) - at) < EPS);
     };
-    result.push(...saved.map(carried), ...own.filter((locator) => isEndRegion(locator) || comesBack(locator)));
+    const back = own.filter(comesBack);
+    const placesOf = (locators: Element[], start: number) => locators.map((locator) => ({ name: readFlags(section(locator) ?? '').name, at: localTime(locator, start) }));
+    const holds = [...placesOf(saved, oldStart), ...placesOf(back, offset)].toSorted((a, b) => a.at - b.at);
+    for (const locator of back) recountJump(locator, placesOf(own, offset), holds);
+    result.push(...saved.map(carried), ...back, ...own.filter(isEndRegion));
   }
   return result;
+}
+
+type SectionPlace = { name: string; at: number };
+
+// The planned jump of a section that comes back counts its target's `@n` on the library's sections, and Live may have
+// saved fewer or more of that name. It is counted again on the sections the song holds now, both in time order: the one
+// at the target's own beat, or, with as many of the name as the library has, the nth as planned, since the target was
+// only dragged. With the target gone the jump keeps a count past the last one, so it lands on no other section and the
+// set's warnings name it.
+function recountJump(locator: Element, library: SectionPlace[], holds: SectionPlace[]): void {
+  const written = section(locator) ?? '';
+  const { name, jump, ...flags } = readFlags(written);
+  if (jump === undefined) return;
+  const planned = itemsNamed(library, jump.name);
+  const now = itemsNamed(holds, jump.name);
+  const nth = jump.occurrence ?? 1;
+  const target = planned[nth - 1];
+  const found = target === undefined ? -1 : now.findIndex(({ at }) => Math.abs(at - target.at) < EPS);
+  const count = found >= 0 ? found + 1 : now.length < planned.length ? planned.length : nth;
+  const occurrence = count === 1 && now.length <= 1 ? null : count;
+  setValue(locator, ['Name'], valueOf(locator, 'Name').replace(written, () => withFlags(name, { ...flags, jump: { name: jump.name, occurrence } })));
 }
 
 function carriedLocator(locator: Element, number: number, delta: number): Element {

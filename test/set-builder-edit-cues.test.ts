@@ -313,4 +313,46 @@ describe('build-set edit of the song next to one changed in Live', { timeout: 30
     expect(lessEnd(songOne(root))).toEqual([...lessEnd(saved), { name: '1 - Ending', time: cut }]);
     expect(mismatch(root)).toEqual(MATCH);
   });
+
+  // The plan's order goes back from the Ending to the last of the library's four Choruses, and the overlap had cut the
+  // Ending, so its jump, `>>> Chorus@4`, is written again when the song after it is dropped.
+  describe('a planned jump of a section that comes back', () => {
+    const CHORUS = '1 - Chorus';
+    const LAST = 3;
+    const nth = (xml: string, occurrence: number, change: (block: string) => string) => {
+      const time = timeOf(xml, CHORUS, occurrence);
+      return xml.replaceAll(LOCATOR, (block) => (nameOf(block) === CHORUS && block.includes(`<Time Value="${time}"`) ? change(block) : block));
+    };
+    // Builds the set, saves a change in Live, drops song 2, and gives the last Chorus's beat in the build, where the
+    // Ending's jump lands now, and the set's warnings.
+    async function landing(change: (xml: string) => string) {
+      const workspace = await createWorkspace();
+      const order = ['Intro', 'Verse 1', 'Chorus', 'Verse 2', 'Chorus', 'Bridge', 'Bridge', 'Interlude', 'Chorus', 'Vamp', 'Chorus', 'Tag', 'Ending', 'Chorus', 'Tag', 'Ending'];
+      await build(workspace, [GOODNESS, GRACE], { transitions: { 1: { type: 'overlap' } }, orders: { 1: { order, notes: [] } } });
+      const last = timeOf(await readSetXml(setPath(workspace)), CHORUS, LAST);
+      await saveInLive(workspace, change);
+      const dropped = await editSet({ folder: projectFolder(workspace), action: { kind: 'drop', song: '2' }, voice });
+      expect(dropped.ok).toBe(true);
+      const { songs, warnings } = parseSet(locatorList(await readSet(setPath(workspace))));
+      const { sections } = songs[0]!;
+      const ending = sections.at(-1)!;
+      expect(ending.name).toBe('Ending');
+      return { last, lands: ending.jump === undefined ? undefined : sections[ending.jump]!.time, warnings };
+    }
+
+    it('lands on its own Chorus once an earlier one is deleted in Live', async () => {
+      const { last, lands, warnings } = await landing((xml) => nth(xml, 0, () => ''));
+      expect(lands).toBe(last);
+      expect(warnings).toEqual([]);
+    });
+
+    it('lands on its own Chorus where that one was dragged in Live, and on no other once it is deleted there, which the set warns of', async () => {
+      const dragged = await landing((xml) => nth(xml, LAST, (block) => block.replace(/<Time Value="([^"]*)"/, (_, time: string) => `<Time Value="${Number(time) + 4}"`)));
+      expect(dragged.lands).toBe(dragged.last + 4);
+      expect(dragged.warnings).toEqual([]);
+      const deleted = await landing((xml) => nth(xml, LAST, () => ''));
+      expect(deleted.lands).toBeUndefined();
+      expect(deleted.warnings).toMatchObject([{ kind: 'unknown-jump-target' }]);
+    });
+  });
 });
