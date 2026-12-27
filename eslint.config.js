@@ -23,7 +23,8 @@ export default defineConfig(
   {
     // The code the leader iPad and the band's phones run. Safari before iPadOS 15.4 has no
     // Array.prototype.at, findLast or findLastIndex, and a call to one blanked the leader page
-    // (setlist-controller#45, setlist-controller#403).
+    // (setlist-controller#45, setlist-controller#403). toReversed and its
+    // like came with iPadOS 16.
     files: ['web/**/*.{ts,tsx}', 'src/shared/**/*.ts'],
     rules: {
       'no-restricted-properties': [
@@ -31,6 +32,9 @@ export default defineConfig(
         { property: 'at', message: 'Index the array instead: Safari before iPadOS 15.4 has no Array.prototype.at.' },
         { property: 'findLast', message: 'Loop over the array instead: Safari before iPadOS 15.4 has no Array.prototype.findLast.' },
         { property: 'findLastIndex', message: 'Loop over the array instead: Safari before iPadOS 15.4 has no Array.prototype.findLastIndex.' },
+        { property: 'toReversed', message: 'Reverse a copy instead: Safari before iPadOS 16 has no Array.prototype.toReversed.' },
+        { property: 'toSorted', message: 'Sort a copy instead: Safari before iPadOS 16 has no Array.prototype.toSorted.' },
+        { property: 'toSpliced', message: 'Splice a copy instead: Safari before iPadOS 16 has no Array.prototype.toSpliced.' },
       ],
     },
   },
