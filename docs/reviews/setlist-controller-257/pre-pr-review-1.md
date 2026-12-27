@@ -188,3 +188,9 @@ tests added: 10 (plus 1 modified) · green against `$BASE` (assert nothing new):
 
 ## Verdict
 **Not ready.** Fix **Finding 1 (MEDIUM)** before opening the PR so `test/seed-secrets.test.ts` pins the rule that a refused CLI argument is never echoed to stderr (verified by `bash docs/reviews/setlist-controller-257/repro/refused-arg-echoed.sh`). **Finding 2 (LOW)** is small and can either be folded into the same remediation pass or tracked as a follow-up.
+
+## Remediation: 2026-12-27
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `e5989fed` a test that a refused argument is never printed | `repro/refused-arg-echoed.sh` printed SURVIVED before and CAUGHT after | 0 | fixed, proved by execution |
+| 2 (LOW) | not worked | | | deferred, listed in the pull request |
