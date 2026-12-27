@@ -20,3 +20,7 @@ before every merge (`docs/merge-rules.md`) without making a laptop chug.
    skill trace checks (`pnpm test:skill`), and the install/recording script suites (`pnpm test:scripts`) run through
    their own scripts (and in CI's parallel `extra` job) instead of blocking every local test run. Run `pnpm test:scripts`
    locally on macOS whenever changing `scripts/install-*.sh` or `scripts/uninstall-*.sh`.
+6. **Reproduce a load flake without saturating the machine.** First make the slow step slow in the test: hold the
+   reply, or block the event loop for a set time. Only when that does not show it, load the machine: one copy of the
+   test at a time, busy loops on at most half the cores, a `trap` that stops them on exit, and five minutes at most.
+   Loops on every core starve every other session on the machine, and their tests can then time out.
