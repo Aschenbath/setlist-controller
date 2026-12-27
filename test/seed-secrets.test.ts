@@ -227,7 +227,7 @@ describe('the seed command', () => {
     expect(result.stderr).toBe('');
   });
 
-  it.for([['--dry-run'], ['local.env'], ['--help=no']])('refuses the argument %j with its usage, runs no sops and writes nothing', async (args, { onTestFinished }) => {
+  it.for([['--dry-run'], ['local.env'], ['--help=no'], [LEADER]])('refuses the argument %j with its usage, runs no sops and writes nothing', async (args, { onTestFinished }) => {
     const setup = await setUp(onTestFinished);
 
     const result = await seed(setup, {}, args);
@@ -235,6 +235,7 @@ describe('the seed command', () => {
     expect(await setup.sops.runs()).toEqual([]);
     expect(await readdir(setup.envs)).toEqual([]);
     expect(result.code).toBe(2);
+    expect(result.stderr.split('\n')[0]).toBe('The seed takes no arguments, so nothing was seeded.');
     expect(result.stderr).toContain('Usage: pnpm secrets:seed');
     expect(result.stdout).toBe('');
   });
