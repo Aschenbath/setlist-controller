@@ -12,14 +12,29 @@ import { secretPaths, SECRET_NAMES, validate } from './secrets.ts';
 // producer secrets from the app support folder and the token file with the build's own reader, checks the four values
 // with the install's own rules, and pipes them as dotenv text to sops encrypt, run from the secrets repo's root so its
 // creation rule matches the file. No value is typed, shown, or passed as an argument. It never replaces the file, not even
-// one made while sops runs.
+// one made while sops runs. It takes no argument, so --help and a mistyped one seed nothing.
 
 const RELATIVE = 'setlist-controller/local.env';
+
+const USAGE = `Usage: pnpm secrets:seed
+
+Reads the leader secret, the producer secret and the Planning Center token file this Mac holds, and writes them encrypted
+to a new ${RELATIVE} in the secrets repo, the folder SOPS_ENV_DIR names or ~/.config/sops/envs. Run it once. It refuses
+when the file exists. It takes no arguments.`;
 
 function fail(message: string, code = 1): never {
   console.error(message);
   process.exit(code);
 }
+
+// pnpm hands on the -- that separates its own arguments from the script's.
+const args = process.argv.slice(2).filter((arg) => arg !== '--');
+if (args.includes('--help') || args.includes('-h')) {
+  console.log(USAGE);
+  process.exit(0);
+}
+// The argument itself is not printed, since it could be a value typed by mistake.
+if (args.length > 0) fail(`The seed takes no arguments, so nothing was seeded.\n\n${USAGE}`, 2);
 
 const root = process.env.SOPS_ENV_DIR || join(homedir(), '.config', 'sops', 'envs');
 if (!statSync(root, { throwIfNoEntry: false })?.isDirectory()) {

@@ -43,8 +43,8 @@ describe('the seed command', () => {
     return { rig, sops, envs, env };
   }
 
-  async function seed({ env, rig }: Setup, extra: NodeJS.ProcessEnv = {}) {
-    const result = await runScript('secrets:seed', [], { env: { ...env, ...extra } });
+  async function seed({ env, rig }: Setup, extra: NodeJS.ProcessEnv = {}, args: string[] = []) {
+    const result = await runScript('secrets:seed', args, { env: { ...env, ...extra } });
     const held = [leaderFile(rig), producerFile(rig)].filter((file) => existsSync(file)).map((file) => readFileSync(file, 'utf8').trim()).filter((value) => value.length >= 8);
     for (const value of [...VALUES, ...held]) {
       expect(result.stdout).not.toContain(value);
@@ -164,6 +164,30 @@ describe('the seed command', () => {
     expect(await readdir(dirname(sopsFile(setup.envs)))).toEqual(['local.env']);
     expect(result.code).toBe(1);
     expect(result.stderr).toBe(`${sopsFile(setup.envs)} exists already, and the seed never replaces it. Change a value with sops edit from ${setup.envs} instead.\n`);
+    expect(result.stdout).toBe('');
+  });
+
+  it.for([['--help'], ['-h'], ['--', '--help']])('prints what it does for %j, runs no sops and writes nothing', async (args, { onTestFinished }) => {
+    const setup = await setUp(onTestFinished);
+
+    const result = await seed(setup, {}, args);
+
+    expect(await setup.sops.runs()).toEqual([]);
+    expect(await readdir(setup.envs)).toEqual([]);
+    expect(result.code).toBe(0);
+    expect(result.stdout).toContain('Usage: pnpm secrets:seed');
+    expect(result.stderr).toBe('');
+  });
+
+  it.for([['--dry-run'], ['local.env'], ['--help=no']])('refuses the argument %j with its usage, runs no sops and writes nothing', async (args, { onTestFinished }) => {
+    const setup = await setUp(onTestFinished);
+
+    const result = await seed(setup, {}, args);
+
+    expect(await setup.sops.runs()).toEqual([]);
+    expect(await readdir(setup.envs)).toEqual([]);
+    expect(result.code).toBe(2);
+    expect(result.stderr).toContain('Usage: pnpm secrets:seed');
     expect(result.stdout).toBe('');
   });
 });
