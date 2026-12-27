@@ -71,11 +71,11 @@ import type { Target, TargetReport } from './target.ts';
 // itself after it. A song's cue is the first cue in the list whose whole label is the song title,
 // by the shared name rule. The lights fire the song cue on the song's song-start section (its Count
 // Off, its first section when it has no Count Off), judged on the set their last check held, for a
-// section played into, Play from start, or a jump from another song, judged by the song of the last
-// cue the server handed them at or past its song-start section, forgotten on Arm and on a drop. A
-// Count Off on the End of the song before is played into, so it fires too, and so does a count-in
-// onto the Count Off or the section after it, which is Play from start. Fire again fires the song
-// cue of the song it names, whatever section. Nothing else fires: a loop wrap, a jump inside the
+// section played into, Play from start, or a jump from another song, judged by the song the cue engine
+// says the jump left, whatever the lights were handed before. A Count Off on the End of the song
+// before is played into, so it fires too, and so does a count-in onto the Count Off or the section
+// after it, which is Play from start. Fire again fires the song cue of the song it names, whatever
+// section. Nothing else fires: a loop wrap, a jump inside the
 // song, a start in the middle of a song, a count-in onto a later section, whose landing is never on
 // the Count Off, any other section and a song's End. They act only on a cue they fire on playback,
 // and acknowledge each one through Eos's fire event for that cue, so the server measures how late
@@ -354,10 +354,6 @@ function eosTarget(clock: Pick<Clock, 'every' | 'now'>, { macs, cueList }: EosSe
   // change of the set, before the lights are handed a cue of it, but for the first cue of a changed
   // set, which comes before its check and is judged on the set before. Null before any check.
   let held: SetList | null = null;
-  // The song of the last cue the server handed the lights at or past its song-start section, acted
-  // on or not, which tells a jump from another song from one inside the song. Forgotten on the
-  // producer's Arm and when the connection closes; null, unknown, counts as another song.
-  let lastSong: number | null = null;
   // The lights' own commands that fire a cue and whose answer has not come yet, oldest first, each
   // with the pings sent on its connection before it and the time Eos first answered a later one, null
   // until then: a fire of a cue by its number, or a Go or a Back, which fire whatever cue Eos picks. A Go also records the link outside the list of the cue it was sent from
@@ -430,22 +426,16 @@ function eosTarget(clock: Pick<Clock, 'every' | 'now'>, { macs, cueList }: EosSe
   // The song cue a cue the server hands the lights fires, or undefined when it fires none. Fire
   // again fires the song cue of the song it names, whatever section it names. Any other cue fires it
   // only on the song's song-start section, for a song of the held set, when the playhead played
-  // into it, Play from start landed on it, or a jump from another song did. A loop wrap, a jump
-  // inside the song, a count-in, any other section and a song's End fire nothing. Play from start of
-  // a song with no Count Off fires it on the section it begins on, a skipped first one passed over.
-  const songCueFor = (cue: Cue): ListedCue | undefined => {
+  // into it, Play from start landed on it, or a jump that left another song, or none, did. A loop
+  // wrap, a jump inside the song, a count-in, any other section and a song's End fire nothing.
+  // Play from start of a song with no Count Off fires it on the section it begins on, a skipped first
+  // one passed over.
+  const songCueFor = (cue: Cue, left?: number | null): ListedCue | undefined => {
     if (cue.cause === 'fire-again') return labelledFor(cue.title);
     const song = held?.songs.find((candidate) => candidate.number === cue.song);
     if (!song || (cue.section !== songStart(song) && (cue.cause !== 'play-from-start' || hasCountOff(song)))) return undefined;
-    const fires = cue.cause === 'played-into' || cue.cause === 'play-from-start' || (cue.cause === 'jump' && lastSong !== cue.song);
+    const fires = cue.cause === 'played-into' || cue.cause === 'play-from-start' || (cue.cause === 'jump' && left !== cue.song);
     return fires ? labelledFor(cue.title) : undefined;
-  };
-
-  const pastSongStart = (cue: Cue): boolean => {
-    if (cue.cause === 'fire-again' || cue.section === 'end') return true;
-    const song = held?.songs.find((candidate) => candidate.number === cue.song);
-    const start = song ? songStart(song) : null;
-    return start === null || cue.section >= start;
   };
 
   // Reads the cue list: its count, then every cue by index. The new list replaces the old one only
@@ -891,7 +881,6 @@ function eosTarget(clock: Pick<Clock, 'every' | 'now'>, { macs, cueList }: EosSe
         stopTimers = null;
       }
       if (online === connection) online = null;
-      lastSong = null;
       // A cue may fire while the lights are offline, so the live cue waits for the cue Eos is on
       // when the lights connect again, which is judged against the live cue kept from now and the
       // cues the lights' own commands still unanswered fire, and no command sent before the close
@@ -958,7 +947,6 @@ function eosTarget(clock: Pick<Clock, 'every' | 'now'>, { macs, cueList }: EosSe
     echo = null;
     own = [];
     lastOwn = null;
-    lastSong = null;
     shown = null;
     report.problem(null);
     report.status('offline');
@@ -986,7 +974,7 @@ function eosTarget(clock: Pick<Clock, 'every' | 'now'>, { macs, cueList }: EosSe
     // Fire again fires a song cue but is not acted on, so it writes no line. With no list read in
     // full yet, none is.
     acknowledges: true,
-    actsOn: (cue: Cue) => cue.cause !== 'fire-again' && songCueFor(cue) !== undefined,
+    actsOn: (cue: Cue, left?: number | null) => cue.cause !== 'fire-again' && songCueFor(cue, left) !== undefined,
     // Connecting is never awaited: a connect that hangs never holds up the server's start. With the
     // pick offered and a store, the kept Mac is read first, a file read that never hangs; the lights
     // start on it when its name is a Mac's by the name rule, and on the first Mac otherwise. A pick
@@ -1018,20 +1006,12 @@ function eosTarget(clock: Pick<Clock, 'every' | 'now'>, { macs, cueList }: EosSe
       online = null;
     },
     // Fires the song cue the cue fires by the song-start rule (songCueFor), and nothing for any
-    // other cue or a song with no cue, then keeps the cue's song when the cue is at or past the
-    // song's song-start section, so the next jump is judged against it; the server calls actsOn just
-    // before, which judges against the same song. Its fire event is the lights' own, and so is each
+    // other cue or a song with no cue. Its fire event is the lights' own, and so is each
     // cue Eos fires by itself on a follow or hang after it, so neither pauses the lights. The fire
     // event that answers it is the lights acting on the cue, which the server measures.
-    cue(cue: Cue) {
-      const fired = songCueFor(cue);
-      if (pastSongStart(cue)) lastSong = cue.song;
+    cue(cue: Cue, left?: number | null) {
+      const fired = songCueFor(cue, left);
       if (fired) sendOwn(`/eos/cue/${cueList}/${fired.number}/fire`, { cue: fired.number, handed: cue });
-    },
-    // The producer's Arm hands the lights back to the server, so the song they were last handed no
-    // longer tells where a jump came from.
-    armed() {
-      lastSong = null;
     },
     // Go fires the cue list's next cue, as [Go] on the console does. Back stops a fade running in
     // the cue list, or goes back a cue when none is, so during a fade a first press stops it and a

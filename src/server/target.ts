@@ -71,13 +71,15 @@ export type Target = {
   // on is still handed to it through cue(), but never measured: it changes neither the row's lateness
   // nor the log, and it leaves the line of an earlier cue still waiting on its acted-on report alone.
   // Every cue counts when left out. A target that follows no cue declares false.
-  actsOn?: false | ((cue: Cue) => boolean);
+  actsOn?: false | ((cue: Cue, left?: number | null) => boolean);
   // Called once the server listens. The target reports its status through report from then on.
   start(report: TargetReport): void | Promise<void>;
   stop(): Promise<void>;
   // Called while the target is armed and online, and on the producer's Fire again while it is online,
-  // whatever its arm state.
-  cue(cue: Cue): void;
+  // whatever its arm state. Left is the number of the song a jump's landing left, null or left out when it
+  // left none and for any other cue (cues.ts, OnCue), for a target that tells a jump from another song from one
+  // inside the song, as the lights do. actsOn is asked with the same two.
+  cue(cue: Cue, left?: number | null): void;
   // Called on each Arm the producer presses, whatever the arm state before it and online or not, and
   // never on Disarm or when the music coming back arms a target a Fade out or a move out paused, which hands it a
   // cue at once. The producer hands the target back to the server, so the target forgets what the

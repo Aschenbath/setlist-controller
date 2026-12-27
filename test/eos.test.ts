@@ -473,7 +473,7 @@ describe('the lights armed', () => {
     expect(await firesSoFar(fake, press)).toEqual([]);
   });
 
-  it("fire the song cue for a jump onto the song-start section after the producer's Arm, which forgets the song the lights were last handed", async () => {
+  it("fire nothing for a jump inside the song right after the producer's Arm, and the song cue for one from another song right after it", async () => {
     const { fake, read, arm, jump, play, press } = await lightsRig({ show: SONG_SHOW, position: 84 });
     await read();
     await arm();
@@ -484,8 +484,12 @@ describe('the lights armed', () => {
     await press({ kind: 'arm', target: 'eos' });
     await jump(2, 0);
     await play(4, 65);
+    // The Arm once more, then a jump to song 1's Intro: the bar line is beat 68.
+    await press({ kind: 'arm', target: 'eos' });
+    await jump(1, 0);
+    await play(4, 1);
 
-    expect(await firesSoFar(fake, press)).toEqual([fire('6')]);
+    expect(await firesSoFar(fake, press)).toEqual([fire('3')]);
   });
 
   it("fire the song cue for a jump from another song onto its song-start section, either way through the set", async () => {
@@ -635,6 +639,208 @@ describe('the lights armed', () => {
     await play(8, 73);
 
     expect(await firesSoFar(fake, press)).toEqual([fire('6'), GO_FIRE]);
+  });
+});
+
+// The cue engine says which song a jump left, by where the playhead was as it landed, so the lights
+// need not have seen that song (setlist-controller#389). In most of these tests they were last handed
+// a cue of song 1, in its Bridge at 48, and Live then starts in the middle of a section, which raises
+// no cue.
+describe('a jump from a song the lights were handed no cue of', () => {
+  // The lights armed and handed song 1's Bridge, then Live stopped, moved to that beat at the laptop,
+  // and started there.
+  async function startsAt(beat: number, set?: CuePoint[]) {
+    const lights = await lightsRig({ show: SONG_SHOW, position: 44, set });
+    await lights.read();
+    await lights.arm();
+    await lights.play(5, 49);
+    await moveStopped(lights, beat);
+    return lights;
+  }
+  async function moveStopped({ setPlaying, next }: LightsRig, beat: number) {
+    await setPlaying(false);
+    const moved = next((snapshot) => near(snapshot.position, beat));
+    rig!.live.setPosition(beat);
+    await moved;
+    await setPlaying(true);
+  }
+
+  it('fires the song cue after a start in the middle of another song', async () => {
+    // From song 2's Chorus to song 1's Intro: the bar line is beat 92.
+    const { fake, jump, play, press } = await startsAt(89);
+
+    await jump(1, 0);
+    await play(4, 1);
+
+    expect(await firesSoFar(fake, press)).toEqual([fire('3')]);
+  });
+
+  it('fires nothing inside the song after a start in the middle of it', async () => {
+    const { fake, jump, play, press } = await startsAt(89);
+
+    await jump(2, 0);
+    await play(4, 65);
+
+    expect(await firesSoFar(fake, press)).toEqual([]);
+  });
+
+  it.each(DROPS)('fires nothing inside the song, and the song cue from another song, once Eos dropped and came back: $how', async ({ how }) => {
+    const lights = await lightsRig({ show: SONG_SHOW, position: 84 });
+    const { fake, read, arm, jump, play, press } = lights;
+    await read();
+    await arm();
+
+    // Into song 2's Chorus at 88, then the drop, then a jump to its Count Off, where the bar line is
+    // beat 92, then one to song 1's Intro, where it is beat 68.
+    await play(5, 89);
+    eatFireEvents(lights, how);
+    await drop(lights, how);
+    await reconnect(lights, how);
+    await jump(2, 0);
+    await play(4, 65);
+    await jump(1, 0);
+    await play(4, 1);
+
+    expect(await firesSoFar(fake, press)).toEqual([fire('3')]);
+  });
+
+  it('fires the song cue after a Fade out, when the leader jumped into the other song while the lights were paused', async () => {
+    const { fake, read, arm, lead, lights, latest, jump, play, press } = await lightsRig({ show: SONG_SHOW, position: 44 });
+    await read();
+    await arm();
+
+    // Into song 1's Bridge at 48, then a Fade out, then a jump to song 2's Chorus, 88, on the bar line
+    // at 52, which leaves the lights paused, then one to song 1's Intro on the bar line at 92, where the
+    // music comes back.
+    await play(5, 49);
+    await lead({ kind: 'fade-out' }, (snapshot) => lights(snapshot)?.arm === 'paused');
+    await jump(2, 2);
+    await play(4, 89);
+    await vi.waitFor(() => expect(latest()).toEqual(expect.objectContaining({ arm: 'paused', pause: 'fade-out' })), { interval: 5 });
+    await jump(1, 0);
+    await play(4, 1);
+
+    await vi.waitFor(() => expect(latest()).toEqual(expect.objectContaining({ arm: 'armed', pause: null })), { interval: 5 });
+    expect(await firesSoFar(fake, press)).toEqual([fire('3')]);
+  });
+
+  it('ends three jumps in a row on the song cue of the song they land in', async () => {
+    const { fake, jump, play, press } = await startsAt(89);
+
+    // To song 1's Intro on the bar line at 92, song 2's Count Off on the one at 4, and back to song 1's
+    // Intro on the one at 68.
+    await jump(1, 0);
+    await play(4, 1);
+    await jump(2, 0);
+    await play(4, 65);
+    await jump(1, 0);
+    await play(4, 1);
+
+    expect(await firesSoFar(fake, press)).toEqual([fire('3'), fire('6'), fire('3')]);
+  });
+
+  it.each([
+    { what: 'fires the song cue when a jump to another song replaces one inside the song', taps: [2, 1], landsOn: 1, fired: [fire('3')] },
+    { what: 'fires nothing when a jump inside the song replaces one to another song', taps: [1, 2], landsOn: 65, fired: [] },
+  ])('$what before it lands', async ({ taps, landsOn, fired }) => {
+    const { fake, jump, play, press } = await startsAt(89);
+
+    // Both taps are in the bar before the bar line at 92, each on the song's first section.
+    for (const song of taps) await jump(song, 0);
+    await play(4, landsOn);
+
+    expect(await firesSoFar(fake, press)).toEqual(fired);
+  });
+
+  it('fires nothing for a jump to another song that Stop cancelled, nor inside the song after it', async () => {
+    const { fake, lead, jump, play, setPlaying, press } = await startsAt(89);
+
+    // Live starts again where it stopped, in song 2's Chorus, and the bar line is beat 92.
+    await jump(1, 0);
+    await lead({ kind: 'stop' }, (snapshot) => !snapshot.playing && snapshot.jump === null);
+    await setPlaying(true);
+    await jump(2, 0);
+    await play(4, 65);
+
+    expect(await firesSoFar(fake, press)).toEqual([]);
+  });
+
+  it("fires nothing for a planned jump back to the song's first section", async () => {
+    const set = SET.map((point) => (point.name === '1 - Bridge' ? { ...point, name: '1 - Bridge >>> Intro' } : point));
+    const { fake, read, arm, play, press } = await lightsRig({ show: SONG_SHOW, set, position: 52 });
+    await read();
+    await arm();
+
+    // The planned jump goes in the Bridge's last bar, from 60, and lands on the Intro, 0, at 64.
+    await play(9, 61);
+    await vi.waitFor(() => expect(rig!.received(JUMP)).toHaveLength(1), { interval: 5 });
+    await play(4, 1);
+
+    expect(await firesSoFar(fake, press)).toEqual([]);
+  });
+
+  it('fires the song cue for Next and Previous across a song boundary, and nothing for Previous inside the song', async () => {
+    // Two songs with no Count Off, and song 1 with one section and no End, so Next and Previous from
+    // Timeline view go from one song's first section to the other's.
+    const set = [
+      { name: '1 - Verse (Goodness of God)', time: 0 },
+      { name: '2 - Verse (Great Are You Lord)', time: 32 },
+      { name: '2 - Chorus', time: 48 },
+      { name: '2 - End', time: 64 },
+    ];
+    const lights = await lightsRig({ show: SONG_SHOW, set, position: 28 });
+    const { fake, read, arm, lead, leader, play, press } = lights;
+    const step = async (command: object, sent: number) => {
+      leader.send(command);
+      await vi.waitFor(() => expect(rig!.received(JUMP)).toHaveLength(sent), { interval: 5 });
+    };
+    await read();
+    await arm();
+    await lead({ kind: 'set-safe-mode', enabled: false }, (snapshot) => !snapshot.safeMode);
+
+    // Into song 2's Verse at 32, which fires its cue, then a start in the middle of song 1's Verse.
+    await play(5, 33);
+    await moveStopped(lights, 5);
+    // Next on the bar line at 8, Previous on the one at 36, then a bare Previous on the one at 4, back
+    // to the start of the song's only section.
+    await step({ kind: 'next', across: true }, 1);
+    await play(4, 33);
+    await step({ kind: 'previous', across: true }, 2);
+    await play(4, 1);
+    await step({ kind: 'previous' }, 3);
+    await play(5, 2);
+
+    expect(await firesSoFar(fake, press)).toEqual([fire('6'), fire('6'), fire('3')]);
+  });
+
+  it("counts the gap after a song's End as that song: nothing back into it, and the next song's cue on its Count Off", async () => {
+    const { fake, read, arm, jump, play, press } = await lightsRig({ show: SONG_SHOW, set: GAP_SET, position: 65 });
+    await read();
+    await arm();
+
+    // From the gap, 64 to 72, to song 1's Intro on the bar line at 68.
+    await jump(1, 0);
+    await play(4, 1);
+    expect(await firesSoFar(fake, press)).toEqual([]);
+    // Into its Bridge at 48, through its End into the gap, and on to song 2's Count Off, 72, by a jump
+    // on the bar line at 68.
+    await play(48, 49);
+    await play(16, 65);
+    await jump(2, 0);
+    await play(4, 73);
+
+    expect(await firesSoFar(fake, press)).toEqual([GO_FIRE, fire('6')]);
+  });
+
+  it('fires the song cue for a jump from before the first song, which leaves no song', async () => {
+    const set = SET.map((point) => ({ ...point, time: point.time + 16 }));
+    const { fake, jump, play, press } = await startsAt(5, set);
+
+    // The bar line is beat 8, and song 1's Intro is at 16.
+    await jump(1, 0);
+    await play(4, 17);
+
+    expect(await firesSoFar(fake, press)).toEqual([fire('3')]);
   });
 });
 

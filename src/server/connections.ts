@@ -205,7 +205,9 @@ export type Connections = {
   // pickup, or the crossing's, passes, when that slide did not go early, as after a Fade out once the
   // producer arms ProPresenter again, measured against the slide's beat less the lead, with no clear.
   // Each other section or End cue schedules its next change ahead, an End the crossing.
-  deliver(cue: Cue, due: number | null): void;
+  // Left is the song a jump's landing left, as the cue engine gives it (cues.ts, OnCue), which goes to
+  // each target beside the cue.
+  deliver(cue: Cue, due: number | null, left: number | null): void;
   // The playback controller's word that the music comes back: the playhead entered a song's Count
   // Off from another song or by Play from start, or the first locator of a song with no Count Off,
   // or the leader pressed Count in, whose word covers the whole count and says countIn. A Count Off
@@ -541,12 +543,13 @@ export function startConnections({
   // target that acknowledges gets its log line once it acts on the cue, or settles it; any other gets
   // it now. A cue with no due time gets its line now, with no lateness and the reason the caller
   // gives, and changes neither the row nor the cue waiting to be acted on, which it settles. A cue
-  // the target does not act on is handed over with no line, and settles nothing.
-  const hand = (entry: Entry, raised: Cue, due: number | null, unmeasured: UnmeasuredReason) => {
+  // the target does not act on is handed over with no line, and settles nothing. Left is the song a
+  // jump's landing left, null for any other cue.
+  const hand = (entry: Entry, raised: Cue, due: number | null, unmeasured: UnmeasuredReason, left: number | null = null) => {
     const cue = withSlide(entry, raised);
     entry.early = null;
-    if (entry.target.actsOn === false || entry.target.actsOn?.(cue) === false) {
-      safely(entry, 'take a cue', () => entry.target.cue(cue));
+    if (entry.target.actsOn === false || entry.target.actsOn?.(cue, left) === false) {
+      safely(entry, 'take a cue', () => entry.target.cue(cue, left));
       return;
     }
     settle(entry);
@@ -560,7 +563,7 @@ export function startConnections({
       else log?.write({ ...line, actedMs: null });
       onChange();
     }
-    safely(entry, 'take a cue', () => entry.target.cue(cue));
+    safely(entry, 'take a cue', () => entry.target.cue(cue, left));
   };
   // The target's lead in beats: 0 for a target that plans no slides or sets none.
   const leadOf = (entry: Entry) => (entry.target.plan ? Math.max(0, entry.target.lead ?? 0) : 0);
@@ -1073,7 +1076,7 @@ export function startConnections({
         }
       }
     },
-    deliver(cue, due) {
+    deliver(cue, due, left) {
       // A song's End cue comes before the next song's first cue in the same move, so it leaves the
       // word for that cue.
       if (cue.section !== 'end') {
@@ -1100,7 +1103,7 @@ export function startConnections({
             early.cue.slide === given.slide &&
             ((cue.cause === 'played-into' && Math.abs(early.downbeat - start) < EPSILON) || (cue.cause === 'loop' && early.wrap === true));
           if (picked) entry.early = null;
-          else hand(entry, given, pickupDue(entry, given, start, due), 'not-played-across');
+          else hand(entry, given, pickupDue(entry, given, start, due), 'not-played-across', left);
           continue;
         }
         // The song's End, played into or a jump's landing, inside the lead of the crossing from it,
@@ -1164,7 +1167,7 @@ export function startConnections({
               : here >= change.beat - leadOf(entry) - EPSILON && here <= untilBeat(change) + EPSILON);
         if (change && inside && start !== null && here !== null) {
           const slideDue = (intoEnd || clearing) && due !== null ? lessLead(entry, due + ((change.beat - start) * 60_000) / tempo()) : due;
-          hand(entry, { ...change.cue, cause: cue.cause }, slideDue, 'not-played-across');
+          hand(entry, { ...change.cue, cause: cue.cause }, slideDue, 'not-played-across', left);
           entry.early = { ...change, from: here };
           schedule(entry, following(entry, cue, here - start));
           continue;
@@ -1176,7 +1179,7 @@ export function startConnections({
         // wrap never came and the screen shows its slide over the cue's. A slide 1 on a pickup shows
         // before its section's start, so the section's start is what played past the brace's end.
         const unwrapped = cue.cause !== 'loop' && entry.early?.wrap === true && shown !== null && start !== null && Math.max(shown, start) >= untilBeat(entry.early) - EPSILON;
-        if (!wrapped && (shown === null || unwrapped || !wentEarly(entry, shown))) hand(entry, given, played ? lessLead(entry, pickupDue(entry, given, start, due)) : due, 'not-played-across');
+        if (!wrapped && (shown === null || unwrapped || !wentEarly(entry, shown))) hand(entry, given, played ? lessLead(entry, pickupDue(entry, given, start, due)) : due, 'not-played-across', left);
         if (start === null || here === null) {
           unschedule(entry);
           continue;
