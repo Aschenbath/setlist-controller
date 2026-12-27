@@ -118,10 +118,11 @@ export function TimelineView({
   // A drag that a start's wait cuts into goes nowhere, so its bar leaves the readout.
   if (startWaits && preview) setPreview(null);
 
-  const playingRef = useRef(playing);
-  useEffect(() => {
-    playingRef.current = playing;
-  }, [playing]);
+  // The values the handlers and timers read when they fire, which may be after a render.
+  const latest = useRef({ playing, seeking, startWaits, position, set, songMeters, layout, send });
+  useLayoutEffect(() => {
+    latest.current = { playing, seeking, startWaits, position, set, songMeters, layout, send };
+  });
 
   const idleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -148,10 +149,10 @@ export function TimelineView({
 
   const scheduleAutoReturn = useCallback(() => {
     clearAutoReturn();
-    if (!playingRef.current) return;
+    if (!latest.current.playing) return;
     idleTimerRef.current = setTimeout(() => {
       idleTimerRef.current = null;
-      if (playingRef.current && !dragRef.current.active) setFollowing(true);
+      if (latest.current.playing && !dragRef.current.active) setFollowing(true);
     }, PEEK_IDLE_MS);
   }, [clearAutoReturn]);
 
@@ -168,12 +169,6 @@ export function TimelineView({
     if (!following || position === null || dragging || settleTimerRef.current !== null) return;
     scrollToX(layout.beatToX(position));
   }, [following, position, layout, viewportWidth, dragging, scrollToX]);
-
-  // The values the pointer and scroll handlers read when they fire, which may be after a render.
-  const latest = useRef({ seeking, startWaits, position, set, songMeters, layout, send });
-  useLayoutEffect(() => {
-    latest.current = { seeking, startWaits, position, set, songMeters, layout, send };
-  });
 
   // The bar line nearest the beat under the pinned playhead: the strip's scroll offset is that beat's
   // x on the track, since the canvas is padded by the playhead's offset.
