@@ -84,7 +84,9 @@ const code = await new Promise<number>((resolve) => {
   sops.stdin.end(SECRET_NAMES.map((name) => `${name}=${secrets[name]}\n`).join(''));
 });
 const linkError = code === 0 ? await link(join(root, encrypted), target).then(() => undefined, (error: NodeJS.ErrnoException) => error) : undefined;
-await rm(join(root, encrypted), { force: true });
+await rm(join(root, encrypted), { force: true }).catch((error: Error) => {
+  console.error(`Could not delete ${join(root, encrypted)}, a second encrypted copy: ${error.message}. Delete it by hand.`);
+});
 if (code !== 0) fail(`sops encrypt failed, so ${target} was not written.`, code);
 if (linkError?.code === 'EEXIST') fail(exists);
 if (linkError) fail(`Could not write ${target}: ${linkError.message}. Nothing was seeded.`);
