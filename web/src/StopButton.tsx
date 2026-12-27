@@ -1,4 +1,3 @@
-import { useCallback } from 'react';
 import type { Command } from '../../src/shared/command.ts';
 import { useHold } from './hold.ts';
 
@@ -6,10 +5,7 @@ import { useHold } from './hold.ts';
 // the hold. Letting go early, or sliding off the button, sends nothing and empties the bar.
 
 export function StopButton({ available, send }: { available: boolean; send(command: Command): void }) {
-  const { holding, handlers } = useHold(
-    true,
-    useCallback(() => send({ kind: 'stop' }), [send]),
-  );
+  const { holding, handlers } = useHold(true, () => send({ kind: 'stop' }));
 
   return (
     <button

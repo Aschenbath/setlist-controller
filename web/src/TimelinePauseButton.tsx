@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Command } from '../../src/shared/command.ts';
 import { createHoldReleaseGuard, isHoldKey, useHold } from './hold.ts';
 
@@ -28,10 +28,7 @@ export function TimelinePauseButton({
   const holdRequired = safeMode && pauses;
   const buttonRef = useRef<HTMLButtonElement>(null);
   const [guard] = useState(createHoldReleaseGuard);
-  const { holding, handlers } = useHold(
-    holdRequired,
-    useCallback(() => send({ kind: 'stop' }), [send]),
-  );
+  const { holding, handlers } = useHold(holdRequired, () => send({ kind: 'stop' }));
 
   useEffect(() => {
     guard.syncPlaying(playing);
