@@ -809,7 +809,10 @@ export async function startFakeEos({ refusing = false }: { refusing?: boolean } 
     answered.push(`index ${index}`);
   };
 
-  const server: Server = createServer((socket) => {
+  // An answer is often several small packets. With Nagle's algorithm on, Linux holds the second until the other side
+  // acknowledges the first, which it delays by about 40 ms, so a lights step took five times as long on CI as on a Mac
+  // (setlist-controller#396).
+  const server: Server = createServer({ noDelay: true }, (socket) => {
     sockets.add(socket);
     accepted += 1;
     socket.on('close', () => {
