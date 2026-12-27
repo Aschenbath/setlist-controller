@@ -325,4 +325,25 @@ describe.skipIf(process.platform !== 'darwin')('the secrets step of the install 
     expect(result.stderr).toContain('No secret was written.');
     expect(await homeFiles(setup.rig)).toEqual(before);
   });
+
+  it('prints one line, with no temporary file to delete, when the folder cannot be entered', async ({ onTestFinished }) => {
+    const setup = await setUp(onTestFinished);
+    await writeSopsFile(setup.envs);
+    expect(step(setup).status).toBe(0);
+    const before = await homeFiles(setup.rig);
+    // The mode the token file itself takes, set on its folder by mistake.
+    await chmod(dirname(tokenFile(setup.rig)), 0o600);
+    onTestFinished(() => chmod(dirname(tokenFile(setup.rig)), 0o755));
+    await writeSopsFile(setup.envs, newText('pco-secret-new-1'));
+
+    const result = step(setup);
+
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe('');
+    expect(result.stderr.trim().split('\n')).toHaveLength(1);
+    expect(result.stderr).toContain(`Could not write ${tokenFile(setup.rig)}: EACCES`);
+    expect(result.stderr).toContain('No secret was written.');
+    await chmod(dirname(tokenFile(setup.rig)), 0o755);
+    expect(await homeFiles(setup.rig)).toEqual(before);
+  });
 });

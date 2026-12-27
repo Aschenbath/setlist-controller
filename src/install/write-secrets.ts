@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { lstat, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, open, readFile, rename, rm, stat } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { tokenValues } from '../set-builder/plan-reader.ts';
 import { secretPaths, tokenText, validate } from './secrets.ts';
@@ -72,16 +72,23 @@ async function unchanged({ path, holds }: Target): Promise<boolean> {
 }
 
 // Writes the text to a temporary file beside the file, owner-only, for the rename that puts it in place, so a reader sees
-// the old file or the new one, whole. The temporary file is in `waiting` before it is made, so one that a failed write
-// leaves part way is deleted too.
+// the old file or the new one, whole. The temporary file is in `waiting` as soon as it exists, so one that a failed
+// write leaves part way is deleted too.
 async function stage(target: Target): Promise<void> {
   const { path, text } = target;
   // A rename onto a folder fails, and by then an earlier file may be in place.
   if ((await lstat(path).catch(() => undefined))?.isDirectory()) throw new Error('it is a folder');
   await mkdir(dirname(path), { recursive: true });
   const temporary = `${path}.${process.pid}.${randomBytes(4).toString('hex')}`;
+  const file = await open(temporary, 'wx', 0o600);
   waiting.set(target, temporary);
-  await writeFile(temporary, text, { mode: 0o600, flag: 'wx' });
+  try {
+    await file.writeFile(text);
+  } catch (error) {
+    await file.close().catch(() => {});
+    throw error;
+  }
+  await file.close();
 }
 
 function messageOf(error: unknown): string {
