@@ -85,7 +85,6 @@ export function TimelineView({
       if (element.clientWidth > 0) setViewportWidth(element.clientWidth);
     };
     measure();
-    if (typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
