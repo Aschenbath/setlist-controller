@@ -316,7 +316,8 @@ describe.skipIf(process.platform !== 'darwin')('the secrets step of the install 
     await writeFile(join(limited, 'sops'), `#!/bin/bash\nulimit -f 1\nexec '${join(setup.sops.bin, 'sops')}' "$@"\n`, { mode: 0o755 });
     await writeSopsFile(setup.envs, newText('s'.repeat(2000)));
 
-    const result = step(setup, { PATH: `${limited}:${setup.env.PATH ?? ''}` });
+    // The fake's own record goes nowhere, since on a long checkout path it passes the limit before the command runs.
+    const result = step(setup, { PATH: `${limited}:${setup.env.PATH ?? ''}`, FAKE_SOPS_RECORD: '/dev/null' });
 
     expect(result.status).toBe(1);
     // By name first, so a temporary file left behind shows as itself.
