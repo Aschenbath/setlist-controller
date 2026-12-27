@@ -200,7 +200,7 @@ it('keeps trying under 2 seconds apart for a whole minute while every try fails'
 const HELLO: DeviceHello = { kind: 'hello', client: 'phone', name: 'Keys', battery: 50, dismissed: [] };
 
 it('introduces the device on every socket it opens, the one after a drop included', () => {
-  const connection = connectToServer({ url: 'ws://server/', onSnapshot: () => {}, visibility: new Visibility() });
+  const connection = connectToServer({ url: 'ws://server/', onSnapshot: () => {}, hello: () => HELLO, visibility: new Visibility() });
   connection.introduce(HELLO);
   expect(FakeSocket.all[0]!.sent).toEqual([]);
 
@@ -214,8 +214,7 @@ it('introduces the device on every socket it opens, the one after a drop include
 });
 
 it('sends a changed hello at once on the open socket', () => {
-  const connection = connectToServer({ url: 'ws://server/', onSnapshot: () => {}, visibility: new Visibility() });
-  connection.introduce(HELLO);
+  const connection = connectToServer({ url: 'ws://server/', onSnapshot: () => {}, hello: () => HELLO, visibility: new Visibility() });
   FakeSocket.all[0]!.accept();
 
   connection.introduce({ ...HELLO, name: 'Keys 2' });
@@ -224,12 +223,12 @@ it('sends a changed hello at once on the open socket', () => {
   connection.close();
 });
 
-it('opens the next socket with a hello it was given to keep, and sends nothing on the open one, as a Dismiss leaves it', () => {
-  const connection = connectToServer({ url: 'ws://server/', onSnapshot: () => {}, visibility: new Visibility() });
-  connection.introduce(HELLO);
+it('opens the next socket with the newest hello, and sends nothing on the open one, as a Dismiss leaves it', () => {
+  let hello = HELLO;
+  const connection = connectToServer({ url: 'ws://server/', onSnapshot: () => {}, hello: () => hello, visibility: new Visibility() });
   FakeSocket.all[0]!.accept();
 
-  connection.keep({ ...HELLO, dismissed: ['m1'] });
+  hello = { ...HELLO, dismissed: ['m1'] };
   FakeSocket.all[0]!.closed();
   vi.advanceTimersByTime(250);
   FakeSocket.all[1]!.accept();
