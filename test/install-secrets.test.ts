@@ -346,4 +346,29 @@ describe.skipIf(process.platform !== 'darwin')('the secrets step of the install 
     await chmod(dirname(tokenFile(setup.rig)), 0o755);
     expect(await homeFiles(setup.rig)).toEqual(before);
   });
+
+  it('names each temporary file it cannot delete, and still deletes the others', async ({ onTestFinished }) => {
+    const setup = await setUp(onTestFinished);
+    await writeSopsFile(setup.envs);
+    expect(step(setup).status).toBe(0);
+    // An append-only folder: a file can be made in it, and none can be renamed or deleted.
+    expect(spawnSync('/usr/bin/chflags', ['uappend', support(setup.rig)]).status).toBe(0);
+    onTestFinished(() => void spawnSync('/usr/bin/chflags', ['nouappend', support(setup.rig)]));
+    await writeSopsFile(setup.envs, newText('pco-secret-new-1'));
+
+    const result = step(setup);
+
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe('');
+    const [problem, ...left] = result.stderr.trim().split('\n');
+    expect(problem).toContain(`Could not write ${leaderFile(setup.rig)}: EPERM`);
+    expect(problem).toContain('No secret was written.');
+    const temporaries = (await readdir(support(setup.rig))).filter((name) => /^(leader|producer)-secret\./.test(name)).sort();
+    expect(temporaries).toHaveLength(2);
+    expect(left).toHaveLength(2);
+    for (const [index, name] of temporaries.entries()) {
+      expect(left[index]).toContain(`Could not delete ${join(support(setup.rig), name)}, which holds a secret: EPERM`);
+    }
+    expect(await readdir(dirname(tokenFile(setup.rig)))).toEqual(['pco.env']);
+  });
 });
