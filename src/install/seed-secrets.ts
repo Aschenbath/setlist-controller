@@ -85,7 +85,8 @@ const code = await new Promise<number>((resolve) => {
 });
 const linkError = code === 0 ? await link(join(root, encrypted), target).then(() => undefined, (error: NodeJS.ErrnoException) => error) : undefined;
 await rm(join(root, encrypted), { force: true }).catch((error: Error) => {
-  console.error(`Could not delete ${join(root, encrypted)}, a second encrypted copy: ${error.message}. Delete it by hand.`);
+  const [what, remedy] = code === 0 && !linkError ? ['a second encrypted copy', 'Delete it by hand.'] : ['which sops may have left', 'Delete it by hand if it is there.'];
+  console.error(`Could not delete ${join(root, encrypted)}, ${what}: ${error.message}. ${remedy}`);
 });
 if (code !== 0) fail(`sops encrypt failed, so ${target} was not written.`, code);
 if (linkError?.code === 'EEXIST') fail(exists);
