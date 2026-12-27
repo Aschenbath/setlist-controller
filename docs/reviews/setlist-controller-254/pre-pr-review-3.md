@@ -34,7 +34,7 @@
 **Overall:** Every executed attack and static contract check held or cleared across `scripts/install-secrets.sh`, `src/install/write-secrets.ts`, `test/install-secrets.test.ts`, and `docs/install.md`. Both the shell-environment stripping (#254) and the two-phase stage-then-rename writer with cleanup and partial-write reporting (#255) behaved accurately under edge inputs, concurrency, permission faults, disk limits, and macOS file/directory flags. There are no proven breaks.
 
 ## Confirmed Issues
-None. No attack broke the branch.
+None.
 
 ## Reviewed and Dismissed
 - held: Attack 1 (`src/install/write-secrets.ts:69-73`): an existing `0o600` `leader-secret` with a macOS deny-read ACL fails cleanly with exit 1, one `EACCES` line naming the file, `No secret was written.`, and zero temp files (while a `0o000` file is replaced cleanly); `unchanged()` is pre-existing on `$BASE` and a deny-read ACL on a `0o600` secret file is a manufactured input with no real user path.
