@@ -113,10 +113,15 @@ The script refuses, and changes nothing, in four cases:
 - It cannot fetch `origin`, so it cannot tell whether the commit is on `main`. Connect to the internet and run the script again.
 - The checkout's commit is not on `origin/main` after the fetch, such as a branch's commit, or one not pushed. Check out `main`, pull, and run the script again.
 
-The secrets step can stop the script too, after the build and before it stops the server, so the running server and `releases/current` stay as they were and no secret is written. It checks all four values before it writes any file:
+The secrets step can stop the script too, after the build and before it stops the server, so the running server and `releases/current` stay as they were. It checks all four values before it writes any file, and in these cases it writes no secret:
 
 - A name is missing from the SOPS file or empty, or `LEADER_SECRET` or `PRODUCER_SECRET` is not 32 lowercase hex characters, or a token value holds a character the token file cannot keep. It names the name, never the value. Fix it with `sops edit`, commit, push, and run the script again.
 - The SOPS file exists but `sops` is not on `PATH`. Install `sops`, and run the script again.
+- One of the three files cannot be written, such as on a full disk, in a folder you cannot write to, or where a folder sits at the file's path. It names the file and the reason. Fix that, and run the script again.
+
+A value comes from the SOPS file alone. A name your shell exports, such as `PCO_SECRET`, never stands in for one the file lacks.
+
+One failure can come after a file has changed: macOS refuses to replace a file, such as a locked one, once an earlier file is in place. The script then lists the files that changed and the ones that did not. Unlock the file, and run the script again to write the rest.
 
 Otherwise it copies the commit's files (`git archive`) to a new folder inside `releases`, then runs `pnpm install --frozen-lockfile` and `pnpm build` there. The server serves the web app from the release's own `dist/web`. Only a build that finishes becomes `releases/<sha>`. If the build fails, the script prints the build's error and stops, and `releases/current` and the running server stay as they were. A release that already exists for the commit is used again, with no new build. The script then stops the server, if it runs, and moves `releases/current` to the release in one step, so the link always names a whole release.
 
