@@ -22,13 +22,15 @@ export default defineConfig(
   },
   {
     // The code the leader iPad and the band's phones run. Safari before iPadOS 15.4 has no
-    // Array.prototype.at, and a call to it blanked the leader page's Timeline view
-    // (setlist-controller#45).
+    // Array.prototype.at, findLast or findLastIndex, and a call to one blanked the leader page
+    // (setlist-controller#45, setlist-controller#403).
     files: ['web/**/*.{ts,tsx}', 'src/shared/**/*.ts'],
     rules: {
       'no-restricted-properties': [
         'error',
         { property: 'at', message: 'Index the array instead: Safari before iPadOS 15.4 has no Array.prototype.at.' },
+        { property: 'findLast', message: 'Loop over the array instead: Safari before iPadOS 15.4 has no Array.prototype.findLast.' },
+        { property: 'findLastIndex', message: 'Loop over the array instead: Safari before iPadOS 15.4 has no Array.prototype.findLastIndex.' },
       ],
     },
   },

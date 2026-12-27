@@ -90,9 +90,19 @@ export function stepTarget(
 // The section Previous goes to from the one at `index`: the nearest one before it that is not skipped, or
 // with none the section itself, back to its own start. Null when that one is skipped too.
 function sectionBefore(song: Song, index: number): number | null {
-  const before = song.sections.findLastIndex((section, at) => at < index && !section.skip);
+  const before = lastPlayedBefore(song, index);
   if (before !== -1) return before;
   return song.sections[index]?.skip ? null : index;
+}
+
+// The index of the nearest section before the one at `index` that is not skipped, or -1 with none. By a
+// loop: Safari before iPadOS 15.4 has no findLastIndex, and the leader's page runs this too.
+function lastPlayedBefore(song: Song, index: number): number {
+  for (let at = index - 1; at >= 0; at--) {
+    const section = song.sections[at];
+    if (section && !section.skip) return at;
+  }
+  return -1;
 }
 
 // The section Previous or Next moves a held count-in's target to from the one at `index`, or null when the
@@ -100,7 +110,7 @@ function sectionBefore(song: Song, index: number): number | null {
 // Previous to the nearest section before that is not skipped, each only onto a section a count-in can land
 // on (setlist-controller#145).
 export function countInStep(song: Song, index: number, direction: 'next' | 'previous', next: number | 'end'): number | null {
-  const target = direction === 'next' ? next : song.sections.findLastIndex((section, at) => at < index && !section.skip);
+  const target = direction === 'next' ? next : lastPlayedBefore(song, index);
   return target !== 'end' && countInLandsOn(song, target) ? target : null;
 }
 
