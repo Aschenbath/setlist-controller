@@ -316,7 +316,7 @@ export async function startServer(options: ServerOptions): Promise<Server> {
   };
   // Each move of the playhead inside a section reaches the targets that move their slides inside it.
   const cues = startCues(
-    (cue) => connections.deliver(cue, dueOf(cue)),
+    (cue, left) => connections.deliver(cue, dueOf(cue), left),
     (cue, from, to) => connections.moved(cue, from, to),
   );
   // Every command for the controller, from the hub, the setup Refresh route, the poll and the pedal.
