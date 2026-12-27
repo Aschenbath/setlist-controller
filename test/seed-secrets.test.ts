@@ -78,9 +78,10 @@ describe('the seed command', () => {
     expect(await setup.sops.runs()).toEqual([
       {
         cwd: setup.envs,
-        args: ['encrypt', '--filename-override', 'setlist-controller/local.env', '--input-type', 'dotenv', '--output-type', 'dotenv', '--output', 'setlist-controller/local.env'],
+        args: ['encrypt', '--filename-override', 'setlist-controller/local.env', '--input-type', 'dotenv', '--output-type', 'dotenv', '--output', expect.stringMatching(/^setlist-controller\/local\.env\.\d+\.[0-9a-f]{8}$/)],
       },
     ]);
+    expect(await readdir(dirname(sopsFile(setup.envs)))).toEqual(['local.env']);
     // What the fake copied from its stdin.
     expect(await readFile(sopsFile(setup.envs), 'utf8')).toBe(
       'LEADER_SECRET=0f1e2d3c4b5a69788796a5b4c3d2e1f0\nPRODUCER_SECRET=a1b2c3d4e5f60718293a4b5c6d7e8f90\nPCO_CLIENT_ID=client-id-5e7a9c\nPCO_SECRET=pco-secret-3b8d1f\n',
@@ -148,5 +149,21 @@ describe('the seed command', () => {
       expect(result.stderr).toBe(`There is no secrets repo at ${root}, so nothing was seeded. Clone it there, or set SOPS_ENV_DIR to its folder, and run this again.\n`);
     }
     expect(await setup.sops.runs()).toEqual([]);
+  });
+
+  it('refuses to replace a SOPS file made while sops ran, and leaves no other file', async ({ onTestFinished }) => {
+    const setup = await setUp(onTestFinished);
+    // A sops that makes the SOPS file, as another seed or a hand would, before it encrypts.
+    const racing = join(dirname(setup.rig.home), 'racing-sops');
+    await mkdir(racing);
+    await writeFile(join(racing, 'sops'), `#!/bin/sh\necho 'made in between' > '${sopsFile(setup.envs)}'\nexec '${join(setup.sops.bin, 'sops')}' "$@"\n`, { mode: 0o755 });
+
+    const result = await seed(setup, { PATH: `${racing}:${setup.env.PATH ?? ''}` });
+
+    expect(await readFile(sopsFile(setup.envs), 'utf8')).toBe('made in between\n');
+    expect(await readdir(dirname(sopsFile(setup.envs)))).toEqual(['local.env']);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toBe(`${sopsFile(setup.envs)} exists already, and the seed never replaces it. Change a value with sops edit from ${setup.envs} instead.\n`);
+    expect(result.stdout).toBe('');
   });
 });
