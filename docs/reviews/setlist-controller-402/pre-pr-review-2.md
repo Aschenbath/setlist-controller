@@ -260,3 +260,17 @@ Fails now (exit 1: prints `template colour` and writes `FRONT`/`BACK` into show 
 
 ## Verdict
 **Not ready to merge**: 2 MEDIUM merge blockers (Findings 1 and 2) and 2 LOW follow-ups (Findings 3 and 4). Fix Findings 1 and 2 before merge; Findings 3 and 4 can ship as follow-ups (or alongside the blockers).
+
+## Remediation: 2026-12-27
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `ed563608` | red then green: `pnpm exec vitest run test/set-builder-edit-lights.test.ts -t "song 1 has no title"`, and `repro/review-2-untitled-song-1-fresh.mjs` | 2 lines, on what makes a show read as new | fixed |
+| 2 (MEDIUM) | `3149da6c` | red then green: `pnpm exec vitest run test/set-builder-edit-lights.test.ts -t "dropped before the colours"`, and `repro/review-2-legacy-null-template-colours.mjs` | 1 line, on why an unknown show trusts no cue | fixed |
+| 3 (LOW) | not fixed | | | deferred |
+| 4 (LOW) | not fixed | | | deferred |
+
+## Approach decisions
+
+- Whether a show is new is read from its cue labels alone. Eos gives no other mark that survives a save under a new name.
+- A cue with no recorded colour is trusted only when the recipe knows the colour of at least one other cue of the show.
