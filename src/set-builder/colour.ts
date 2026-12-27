@@ -31,38 +31,63 @@ const ROUNDS = 20;
 // pixel, no large group that is not near black, or a chosen group under 5% saturation. `rgba` is the picture's pixels,
 // four bytes each: red, green, blue, alpha.
 export function pictureHue(rgba: Buffer): number | undefined {
-  // The opaque pixels, each by the place of its first byte, in picture order.
-  const pixels: number[] = [];
-  for (let at = 0; at + 3 < rgba.length; at += 4) if (rgba[at + 3] === 255) pixels.push(at);
-  if (pixels.length === 0) return undefined;
-  const luminance = (at: number) => 0.299 * rgba[at]! + 0.587 * rgba[at + 1]! + 0.114 * rgba[at + 2]!;
-  // From dark to light, two pixels of one luminance in picture order.
-  const ordered = [...pixels].sort((a, b) => luminance(a) - luminance(b) || a - b);
+  // The opaque pixels, each by the place of its first byte, in picture order, and the luminance of each. A picture has
+  // tens of thousands of pixels, so they are held in typed arrays and the loops below build no object per pixel.
+  const places = new Uint32Array(rgba.length >> 2);
+  const luminances = new Float64Array(rgba.length >> 2);
+  let count = 0;
+  for (let at = 0; at + 3 < rgba.length; at += 4) {
+    if (rgba[at + 3] !== 255) continue;
+    places[count] = at;
+    luminances[count] = 0.299 * rgba[at]! + 0.587 * rgba[at + 1]! + 0.114 * rgba[at + 2]!;
+    count += 1;
+  }
+  if (count === 0) return undefined;
+  // From dark to light, two pixels of one luminance in picture order: the pixel at a place in that order is found from
+  // the ordered luminances, as the one that many pixels of its own luminance into the picture.
+  const ordered = luminances.slice(0, count).sort();
+  const pixelAt = (place: number): number => {
+    const luminance = ordered[place]!;
+    let before = place - ordered.indexOf(luminance);
+    let pixel = luminances.indexOf(luminance);
+    for (; before > 0; before -= 1) pixel = luminances.indexOf(luminance, pixel + 1);
+    return places[pixel]!;
+  };
   let groups = STARTS.map((share) => {
-    const at = ordered[Math.min(ordered.length - 1, Math.floor(share * ordered.length))]!;
+    const at = pixelAt(Math.min(count - 1, Math.floor(share * count)));
     return { colour: [rgba[at]!, rgba[at + 1]!, rgba[at + 2]!] as Rgb, count: 0 };
   });
   for (let round = 0; round < ROUNDS; round += 1) {
     // Each pixel joins the group whose colour is nearest, the first of them on a tie, and each group's colour becomes
-    // the mean of its pixels. A group no pixel joined keeps its colour.
-    const sums = groups.map(() => [0, 0, 0, 0]);
-    for (const at of pixels) {
+    // the mean of its pixels. A group no pixel joined keeps its colour. `colours` holds each group's red, green and
+    // blue in turn, and `sums` the same of its pixels with their count.
+    const colours = Float64Array.from(groups.flatMap(({ colour }) => colour));
+    const sums = new Float64Array(GROUPS * 4);
+    for (let pixel = 0; pixel < count; pixel += 1) {
+      const at = places[pixel]!;
+      const red = rgba[at]!;
+      const green = rgba[at + 1]!;
+      const blue = rgba[at + 2]!;
       let nearest = 0;
       let least = Infinity;
       for (let group = 0; group < GROUPS; group += 1) {
-        const [red, green, blue] = groups[group]!.colour;
-        const distance = (rgba[at]! - red) ** 2 + (rgba[at + 1]! - green) ** 2 + (rgba[at + 2]! - blue) ** 2;
-        if (distance < least) [nearest, least] = [group, distance];
+        const byRed = red - colours[group * 3]!;
+        const byGreen = green - colours[group * 3 + 1]!;
+        const byBlue = blue - colours[group * 3 + 2]!;
+        const distance = byRed * byRed + byGreen * byGreen + byBlue * byBlue;
+        if (distance < least) {
+          nearest = group;
+          least = distance;
+        }
       }
-      const sum = sums[nearest]!;
-      sum[0]! += rgba[at]!;
-      sum[1]! += rgba[at + 1]!;
-      sum[2]! += rgba[at + 2]!;
-      sum[3]! += 1;
+      sums[nearest * 4]! += red;
+      sums[nearest * 4 + 1]! += green;
+      sums[nearest * 4 + 2]! += blue;
+      sums[nearest * 4 + 3]! += 1;
     }
     const next = groups.map(({ colour }, group) => {
-      const [red, green, blue, count] = sums[group] as [number, number, number, number];
-      return { colour: count === 0 ? colour : ([red / count, green / count, blue / count] as Rgb), count };
+      const [red, green, blue, joined] = sums.subarray(group * 4, group * 4 + 4) as unknown as [number, number, number, number];
+      return { colour: joined === 0 ? colour : ([red / joined, green / joined, blue / joined] as Rgb), count: joined };
     });
     const moved = next.some(({ colour }, group) => colour.some((part, at) => part !== groups[group]!.colour[at]));
     groups = next;
@@ -70,7 +95,7 @@ export function pictureHue(rgba: Buffer): number | undefined {
   }
   // Of the large groups that are not near black, the most saturated, the first of them on a tie. Five groups cannot all
   // hold under 5%, but every large one can be near black.
-  const large = groups.filter(({ count, colour }) => count >= LARGE * pixels.length && Math.max(...colour) >= DARK).map(({ colour }) => hueAndSaturation(colour));
+  const large = groups.filter(({ count: joined, colour }) => joined >= LARGE * count && Math.max(...colour) >= DARK).map(({ colour }) => hueAndSaturation(colour));
   if (large.length === 0) return undefined;
   const chosen = large.reduce((best, group) => (group.saturation > best.saturation ? group : best));
   return chosen.saturation < COLOURED ? undefined : Math.round(chosen.hue) % 360;
