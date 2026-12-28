@@ -1,4 +1,5 @@
 import { setTimeout as wait } from 'node:timers/promises';
+import { LANDING_TOLERANCE_BEATS as EPSILON } from '../shared/abletonosc.ts';
 import { nameKey, namesMatch } from '../shared/match-name.ts';
 import { itemFor, itemsNamed, occurrenceAt } from '../shared/occurrence.ts';
 import { itemTitle, songPresentation } from '../shared/song-presentation.ts';
@@ -258,16 +259,20 @@ import type { FileCheck, SlidePlan, Target, TargetButton, TargetReport } from '.
 //   { "targets": { "propresenter": { "host": "192.168.10.50", "port": 50001, "leadBeats": 2 } } }
 //
 // Its target opts in to the Fade out pause, since the words follow the track timing.
-export function proPresenterKind({
-  statePath,
-  clock = realClock,
-  requestTimeoutMs = REQUEST_TIMEOUT_MS,
-  pollMs = POLL_MS,
-  silenceMs = SILENCE_MS,
-  handWindowMs = HAND_WINDOW_MS,
-  readRetryMs = READ_RETRY_MS,
-  slideTimingPath,
-}: {
+export function proPresenterKind(options: ProPresenterOptions): TargetKind {
+  return {
+    label: LABEL,
+    create(section) {
+      const problems = sectionProblems(section);
+      if (problems.length > 0) return { problems };
+      const port = section.port === undefined ? DEFAULT_PORT : (section.port as number);
+      const lead = section.leadBeats === undefined ? DEFAULT_LEAD_BEATS : (section.leadBeats as number);
+      return { target: proPresenterTarget({ ...options, host: (section.host as string).trim(), port, lead }) };
+    },
+  };
+}
+
+type ProPresenterOptions = {
   // The file the picked playlist of each set is kept in, so it survives a restart.
   statePath: string;
   // The slide timing file (slide-timing.ts), read on each check. Left out, nothing is read and there
@@ -286,18 +291,7 @@ export function proPresenterKind({
   handWindowMs?: number;
   // How long a presentation read that answered 5xx waits before it is asked again.
   readRetryMs?: number;
-}): TargetKind {
-  return {
-    label: LABEL,
-    create(section) {
-      const problems = sectionProblems(section);
-      if (problems.length > 0) return { problems };
-      const port = section.port === undefined ? DEFAULT_PORT : (section.port as number);
-      const lead = section.leadBeats === undefined ? DEFAULT_LEAD_BEATS : (section.leadBeats as number);
-      return { target: proPresenterTarget({ host: (section.host as string).trim(), port, lead, statePath, slideTimingPath, clock, requestTimeoutMs, pollMs, silenceMs, handWindowMs, readRetryMs }) };
-    },
-  };
-}
+};
 
 const LABEL = 'ProPresenter';
 const DEFAULT_PORT = 50001;
@@ -420,25 +414,13 @@ function proPresenterTarget({
   lead,
   statePath,
   slideTimingPath,
-  clock,
-  requestTimeoutMs,
-  pollMs,
-  silenceMs,
-  handWindowMs,
-  readRetryMs,
-}: {
-  host: string;
-  port: number;
-  lead: number;
-  statePath: string;
-  slideTimingPath: string | undefined;
-  clock: Pick<Clock, 'every' | 'now'>;
-  requestTimeoutMs: number;
-  pollMs: number;
-  silenceMs: number;
-  handWindowMs: number;
-  readRetryMs: number;
-}): Target {
+  clock = realClock,
+  requestTimeoutMs = REQUEST_TIMEOUT_MS,
+  pollMs = POLL_MS,
+  silenceMs = SILENCE_MS,
+  handWindowMs = HAND_WINDOW_MS,
+  readRetryMs = READ_RETRY_MS,
+}: ProPresenterOptions & { host: string; port: number; lead: number }): Target {
   const where = `${host}:${port}`;
   let report: TargetReport | null = null;
   let online = false;
@@ -836,7 +818,7 @@ function proPresenterTarget({
     };
     const listed = await read('/v1/libraries');
     if (listed?.status !== 200 || !Array.isArray(listed.body)) return null;
-    const libraries = await Promise.all(librariesIn(listed.body).map((name) => read(`/v1/library/${encodeURIComponent(name)}`)));
+    const libraries = await Promise.all(namesIn(listed.body).map((name) => read(`/v1/library/${encodeURIComponent(name)}`)));
     if (libraries.some((answer) => answer?.status !== 200)) return null;
     return new Set(libraries.flatMap((answer) => itemNamesIn(answer?.body)).map(nameKey));
   };
@@ -2005,9 +1987,6 @@ function triggerPath(presentation: Presentation, index: number): string {
 // The beats in a bar in 4/4, for a check given no bar length.
 const DEFAULT_BAR = 4;
 
-// Positions this close to a bar line count as on it, as Live's song time is float32.
-const EPSILON = 1e-4;
-
 // The group's slides over a section of that length, in beats, with that many beats in a bar. With n
 // slides over b whole bars, change k (1 to n-1) goes at round(k * b / n) bars from the section's
 // start, rounding half up, and at least one bar after the change before it. With more slides than
@@ -2141,7 +2120,7 @@ function presentationsIn(body: unknown): { uuid: string; name: string; arrangeme
 // The names of the libraries GET /v1/libraries lists, each as a flat { uuid, name, index }, as the
 // home ProPresenter answered on 2026-11-06 (where the OpenAPI spec has { id: { uuid, name, index } });
 // an entry with no name is left out.
-function librariesIn(items: unknown[]): string[] {
+function namesIn(items: unknown[]): string[] {
   return items.flatMap((item) => {
     const name = (item as { name?: unknown } | null)?.name;
     return typeof name === 'string' ? [name] : [];
@@ -2152,11 +2131,7 @@ function librariesIn(items: unknown[]): string[] {
 // the home ProPresenter answered on 2026-11-06. Only the names are read, so its update_type is not.
 function itemNamesIn(body: unknown): string[] {
   const items = (body as { items?: unknown } | null)?.items;
-  if (!Array.isArray(items)) return [];
-  return items.flatMap((item) => {
-    const name = (item as { name?: unknown } | null)?.name;
-    return typeof name === 'string' ? [name] : [];
-  });
+  return Array.isArray(items) ? namesIn(items) : [];
 }
 
 // A presentation as GET /v1/presentation/{uuid} gives it, with no arrangement, or null when the body

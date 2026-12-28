@@ -1,8 +1,9 @@
 import type { Command } from '../../src/shared/command.ts';
+import { formatSeconds } from '../../src/shared/format-seconds.ts';
 import { controls, type Role } from '../../src/shared/routes.ts';
 import { END_TOGGLES, songTitle, type EndToggle, type NowPlaying, type Song } from '../../src/shared/snapshot.ts';
 import { CountInButton } from './CountInButton.tsx';
-import { formatSeconds, type Total } from './durations.ts';
+import type { Total } from './durations.ts';
 import { PlayFromStartButton } from './PlayFromStartButton.tsx';
 
 // A song's heading in the setlist: its title and what happens at its End, on every page. The leader

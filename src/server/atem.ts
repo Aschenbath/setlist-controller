@@ -1,7 +1,8 @@
+import { formatSeconds } from '../shared/format-seconds.ts';
+import { COUNT_OFF } from '../shared/count-in.ts';
 import { realClock, type Clock } from './clock.ts';
 import type { TargetKind } from './connections-config.ts';
 import type { Cue } from './cues.ts';
-import { COUNT_OFF } from './playback-controller.ts';
 import type { DeviceCheck, Target, TargetButton, TargetReport } from './target.ts';
 
 // The ATEM: the video switcher that feeds the lobby screens. Armed, it cuts the lobby feed to Camera
@@ -254,19 +255,12 @@ function atemTarget(switcher: SwitcherClient, clock: Pick<Clock, 'now' | 'every'
   // of a recording, less, for one already running at connect, the time the switcher says it has run.
   // Null while it is not recording. The count ticks each second while it records.
   let recordingSince: number | null = null;
-  let stopTicking: (() => void) | null = null;
-  let stopLogging: (() => void) | null = null;
+  let stopTimers: (() => void)[] = [];
   const tickWhileRecording = (recording: boolean) => {
-    if (recording && !stopTicking) stopTicking = clock.every(1000, show);
-    if (recording && !stopLogging) stopLogging = clock.every(LOG_EVERY_MS, logRunning);
-    if (!recording && stopTicking) {
-      stopTicking();
-      stopTicking = null;
-    }
-    if (!recording && stopLogging) {
-      stopLogging();
-      stopLogging = null;
-    }
+    if (recording && stopTimers.length === 0) stopTimers = [clock.every(1000, show), clock.every(LOG_EVERY_MS, logRunning)];
+    if (recording) return;
+    for (const stop of stopTimers) stop();
+    stopTimers = [];
   };
   // The server's log of the recording (setlist-controller#309), so a recording that fails during a
   // service leaves a record of when and why: each start and stop, each error the switcher reports and
@@ -277,7 +271,7 @@ function atemTarget(switcher: SwitcherClient, clock: Pick<Clock, 'now' | 'every'
   let loggedError: RecordingError | null | undefined;
   let lastName: string | null = null;
   const named = () => `"${lastName ?? 'unnamed'}"`;
-  const running = (since: number | null) => clockTime(since === null ? 0 : clock.now() - since);
+  const running = (since: number | null) => formatSeconds(since === null ? 0 : Math.floor((clock.now() - since) / 1000));
   const left = (recording: SwitcherRecording) => {
     const time = workingTimeLeft(recording);
     return time === null ? '' : `, ${duration(time)} left on the disk`;
@@ -639,16 +633,7 @@ function recordingName(day: Date): string {
 function indicatorOf(state: SwitcherRecording['state'], since: number | null, now: number): string | null {
   if (state === 'stopping') return 'Stopping recording';
   if (state !== 'recording' || since === null) return null;
-  return `Recording ${clockTime(now - since)}`;
-}
-
-// A time in milliseconds as a clock reads it, in whole seconds: "12:34", or "1:02:03" from an hour.
-function clockTime(ms: number): string {
-  const total = Math.max(0, Math.floor(ms / 1000));
-  const hours = Math.floor(total / 3600);
-  const minutes = Math.floor((total % 3600) / 60);
-  const seconds = String(total % 60).padStart(2, '0');
-  return hours > 0 ? `${hours}:${String(minutes).padStart(2, '0')}:${seconds}` : `${minutes}:${seconds}`;
+  return `Recording ${formatSeconds(Math.floor((now - since) / 1000))}`;
 }
 
 // Whether the switcher has no disk: it says so, or it lists none and names no fault of a disk it
@@ -724,7 +709,7 @@ function duration(seconds: number): string {
 }
 
 // An error's message as a sentence, ending in a period, or the thing thrown when it is no Error.
-function sentence(error: unknown): string {
+export function sentence(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
   return /[.!?]$/.test(message) ? message : `${message}.`;
 }

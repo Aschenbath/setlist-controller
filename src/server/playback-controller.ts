@@ -20,7 +20,7 @@ import {
   type Song,
 } from '../shared/snapshot.ts';
 import type { Clock } from './clock.ts';
-import type { LiveEvent } from './live-bridge.ts';
+import type { LiveBridge, LiveEvent } from './live-bridge.ts';
 import { parseSet } from './set-parser.ts';
 import { checkCueClips, cueClipName, CUES_TRACK, GUIDE_TRACK, speaksCue, type CueClipCheck } from '../shared/spoken-cues.ts';
 import { plannedNext } from '../shared/planned-order.ts';
@@ -92,27 +92,12 @@ export type CuesTrack = number | 'missing' | 'unknown';
 
 export type CueClips = CueClipCheck | 'failed' | null;
 
-export type ControllerOutput = {
+// requestCuePoints reads the track names too (server.ts), and its reply is a cue-points event.
+export type ControllerOutput = Pick<
+  LiveBridge,
+  'jump' | 'continuePlaying' | 'startPlaying' | 'stopPlaying' | 'setSongTime' | 'loopOn' | 'loopOff' | 'setMetronome' | 'requestCuePoints' | 'renameCuePoint' | 'requestClipNames'
+> & {
   onChange(snapshot: PlaybackState): void;
-  // Asks Live to jump to the cue point at that index in the list it reported.
-  jump(cue: number): void;
-  // Asks Live to resume from where it last stopped. While playing it changes nothing.
-  continuePlaying(): void;
-  // Asks Live to play from its start marker, which a jump while stopped moves.
-  startPlaying(): void;
-  stopPlaying(): void;
-  // Asks Live to move its playhead to the beat. Where Live then plays from depends on what it is sent
-  // beside, and in which tick (abletonosc.ts setSongTime).
-  setSongTime(beat: number): void;
-  // Asks Live to loop from start for length beats.
-  loopOn(start: number, length: number): void;
-  loopOff(): void;
-  setMetronome(on: boolean): void;
-  // Asks Live for its cue points, which come back as a cue-points event.
-  requestCuePoints(): void;
-  // Asks Live to rename the cue point at that index in the list it reported. Live sends no reply; the next read of the
-  // cue points has the new name.
-  renameCuePoint(cue: number, name: string): void;
   // Fades the music out to silence. Live plays on.
   fadeOut(): void;
   // Fades the music back in from silence.
@@ -129,17 +114,11 @@ export type ControllerOutput = {
   // Stops the Session clips of that track, the CUES track: a spoken cue Live has not started never
   // starts, and one that plays stops on the next bar line, where its one bar ends.
   stopCue(track: number): void;
-  // Asks Live for the names of the clips on that track, the CUES track, which come back as a
-  // clip-names event.
-  requestClipNames(track: number): void;
   // Mutes or unmutes the GUIDE track, at that index in Live's track list, and asks Live for its mute,
   // which comes back as a track-mute event. Only GUIDE's index is ever passed, so the click and the CUES
   // track are never muted.
   muteGuide(track: number, muted: boolean): void;
 };
-
-// The name of the locator a song counts off from, which count-in.ts keeps beside the count-in's rule.
-export { COUNT_OFF };
 
 const near = (a: number, b: number) => Math.abs(a - b) < EPSILON;
 
@@ -437,7 +416,7 @@ export function startPlaybackController(
   // The playhead the pages see: the parked bar while there is one, and Live's position otherwise.
   const shown = () => parked?.beat ?? position;
 
-  const now = (at: number | null) => nowPlaying(set, at, signature, spentIn);
+  const now = (at: number | null) => nowPlaying(set, at, barLength(), spentIn);
   // The song Play from start last jumped to, until the playhead enters it or another jump replaces it.
   let startedSong: number | null = null;
   // Whether the leader pressed Fade out after that Play from start.
@@ -2219,22 +2198,10 @@ export function startPlaybackController(
         // Both count from the section playing, not from a waiting jump, so a second press before the
         // downbeat asks for the same section again. During a count-in both move its target instead, with
         // or without `across` (countInStep).
-        case 'next': {
-          if (heldCountIn()) {
-            if (!stepCountIn('next')) return;
-            break;
-          }
-          if (!step(command)) return;
+        case 'next':
+        case 'previous':
+          if (!(heldCountIn() ? stepCountIn(command.kind) : step(command))) return;
           break;
-        }
-        case 'previous': {
-          if (heldCountIn()) {
-            if (!stepCountIn('previous')) return;
-            break;
-          }
-          if (!step(command)) return;
-          break;
-        }
         case 'refresh':
           // The set is never read while Live plays, so it cannot change under the band mid-song.
           // The reply, not the request, changes the snapshot.
@@ -2408,7 +2375,7 @@ const KEEPS_PLANNED_CALL: ReadonlySet<Command['kind']> = new Set([
 function nowPlaying(
   set: SetList | null,
   position: number | null,
-  signature: { numerator: number; denominator: number },
+  barLength: number,
   spentIn: (song: number) => ReadonlySet<number>,
 ): NowPlaying | null {
   if (!set || position === null) return null;
@@ -2427,8 +2394,6 @@ function nowPlaying(
     const section = song.sections[index];
     if (!section) continue;
 
-    // Song time counts quarter notes, so a bar of n/d holds n * 4 / d beats.
-    const barLength = (signature.numerator * 4) / signature.denominator;
     const into = Math.max(0, position - section.time);
     // A section with no end in the set is the last of a song with no End, measured to the song's run-on
     // end. It has no length only when no song follows it.

@@ -489,7 +489,7 @@ async function serveWeb(webRoot: string, secrets: HubSecrets, setup: SetupAction
     else if (path === SETUP_FLAGS_API) serveLaptopJson(request, response, setup.flags);
     else if (path === SETUP_DEVICES_API) serveLaptopJson(request, response, setup.devices);
     else if (path === CHARTS_API) serveJson(request, response, setup.charts);
-    else await serveFile(webRoot, request, response);
+    else await serveFile(webRoot, path, request, response);
   } catch (error) {
     console.error(`Setlist server: could not answer ${request.method} ${request.url}`, error);
     if (response.headersSent) response.destroy();
@@ -501,19 +501,10 @@ async function serveWeb(webRoot: string, secrets: HubSecrets, setup: SetupAction
 // secrets in them, should not be one tap away on a band phone. A request from the laptop itself, by
 // localhost or by its own LAN address, comes from the address it arrives on.
 function serveSetup(secrets: HubSecrets, request: IncomingMessage, response: ServerResponse) {
-  if (request.method !== 'GET' && request.method !== 'HEAD') {
-    response.writeHead(405).end();
-    return;
-  }
-  const { localPort } = request.socket;
-  if (!fromLaptop(request) || !localPort) {
-    refuse(response);
-    return;
-  }
   // The port the request came in on is the port every device joins on.
-  const body = JSON.stringify(setupInfo(localPort, secrets));
-  response.writeHead(200, { 'content-type': CONTENT_TYPES['.json'], 'cache-control': 'no-store' });
-  response.end(request.method === 'HEAD' ? undefined : body);
+  const { localPort } = request.socket;
+  if (localPort) serveLaptopJson(request, response, () => setupInfo(localPort, secrets));
+  else refuse(response);
 }
 
 function serveSetupRefresh(request: IncomingMessage, response: ServerResponse, refresh: () => void) {
@@ -544,13 +535,11 @@ function serveLaptopJson(request: IncomingMessage, response: ServerResponse, rea
     refuse(response);
     return;
   }
-  const body = JSON.stringify(read());
-  response.writeHead(200, { 'content-type': CONTENT_TYPES['.json'], 'cache-control': 'no-store' });
-  response.end(request.method === 'HEAD' ? undefined : body);
+  serveJson(request, response, read);
 }
 
-// The set's charts, for every device: the band's phones draw them. Never cached, since a changed
-// manifest serves new charts at the same path.
+// Never cached, since a changed manifest serves new charts at the same path. The charts are for every
+// device: the band's phones draw them.
 function serveJson(request: IncomingMessage, response: ServerResponse, read: () => unknown) {
   if (request.method !== 'GET' && request.method !== 'HEAD') {
     response.writeHead(405).end();
@@ -571,13 +560,12 @@ function refuse(response: ServerResponse) {
 }
 
 // Serves the static web build. Any path that is not a file gets the app, which routes on the client.
-async function serveFile(webRoot: string, request: IncomingMessage, response: ServerResponse) {
+async function serveFile(webRoot: string, path: string | null, request: IncomingMessage, response: ServerResponse) {
   if (request.method !== 'GET' && request.method !== 'HEAD') {
     response.writeHead(405).end();
     return;
   }
 
-  const path = decodePath(request.url ?? '/');
   if (path === null) {
     response.writeHead(400).end();
     return;

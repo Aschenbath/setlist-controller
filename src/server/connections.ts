@@ -1,16 +1,13 @@
+import { LANDING_TOLERANCE_BEATS as EPSILON } from '../shared/abletonosc.ts';
 import type { ConnectionCommand } from '../shared/command.ts';
+import { COUNT_OFF } from '../shared/count-in.ts';
 import type { ArmState, Connection, ConnectionPick, Loop, PauseReason, PreServiceCheck, SetList, Song } from '../shared/snapshot.ts';
 import type { Clock } from './clock.ts';
 import type { ConfiguredTarget } from './connections-config.ts';
 import { cueFor, type Cue } from './cues.ts';
 import type { LatenessLog, MeasuredLine, UnmeasuredReason } from './lateness-log.ts';
 import { latenessRecord, NOT_MEASURED, type LatenessRecord } from './lateness.ts';
-import { COUNT_OFF } from './playback-controller.ts';
 import type { DeviceCheck, FileCheck, SlidePlan, Target, TargetStatus } from './target.ts';
-
-// Live's song time is float32, so a position on a slide's beat may arrive a hair off it. Positions
-// this close count as on it, as in the cue engine.
-const EPSILON = 1e-4;
 
 // The server's side of the connection targets: each one's last reported status and its arm state,
 // the producer's Arm and Disarm, the pause rules, the cues routed to the targets that are armed and
@@ -276,20 +273,7 @@ export function startConnections({
   // A pause for any reason but moved or switched, or none, names no item.
   const set = (entry: Entry, given: Partial<Pick<Entry, 'connection' | 'arm' | 'pause' | 'movedTo' | 'check' | 'state' | 'list' | 'listCurrent' | 'indicator' | 'problems' | 'pick'>>) => {
     const change = given.pause !== undefined && given.pause !== 'moved' && given.pause !== 'switched' ? { ...given, movedTo: null } : given;
-    const next = { ...entry, ...change };
-    const same =
-      next.connection === entry.connection &&
-      next.arm === entry.arm &&
-      next.pause === entry.pause &&
-      next.movedTo === entry.movedTo &&
-      JSON.stringify(next.check) === JSON.stringify(entry.check) &&
-      JSON.stringify(next.state) === JSON.stringify(entry.state) &&
-      JSON.stringify(next.list) === JSON.stringify(entry.list) &&
-      next.listCurrent === entry.listCurrent &&
-      next.indicator === entry.indicator &&
-      JSON.stringify(next.problems) === JSON.stringify(entry.problems) &&
-      JSON.stringify(next.pick) === JSON.stringify(entry.pick);
-    if (same) return;
+    if ((Object.keys(change) as (keyof typeof change)[]).every((key) => JSON.stringify(change[key]) === JSON.stringify(entry[key]))) return;
     Object.assign(entry, change);
     onChange();
   };
@@ -930,19 +914,14 @@ export function startConnections({
           // check. A pick that does not depend on the set, such as the lights' Mac, is taken whether
           // the target is online or not and whether a set is known or not.
           if (!pick || !offered) break;
-          if (entry.pick?.anyTime) {
-            safely(entry, 'take a pick', async () => {
-              await pick.call(entry.target, command.choice, list);
-              await runCheck(entry);
-            });
-            break;
-          }
-          if (entry.connection !== 'online') break;
-          // A page that raced the server can still send a pick before a set is read; it is dropped,
-          // and the log says why.
-          if (!list) {
-            console.error(`Setlist server: the connection target ${entry.target.name} ignored the pick: no set has been read from Live.`);
-            break;
+          if (!entry.pick?.anyTime) {
+            if (entry.connection !== 'online') break;
+            // A page that raced the server can still send a pick before a set is read; it is dropped,
+            // and the log says why.
+            if (!list) {
+              console.error(`Setlist server: the connection target ${entry.target.name} ignored the pick: no set has been read from Live.`);
+              break;
+            }
           }
           safely(entry, 'take a pick', async () => {
             await pick.call(entry.target, command.choice, list);

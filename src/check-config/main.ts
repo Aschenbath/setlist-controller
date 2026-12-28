@@ -7,6 +7,7 @@ import { loadConnectionsConfig } from '../server/connections-config.ts';
 import { loadPedalConfig } from '../server/pedal.ts';
 import { targetKinds } from '../server/target-kinds.ts';
 import { isPrivateAddress } from '../shared/address.ts';
+import { isObject } from '../shared/set-manifest.ts';
 import { DEV_CONNECTIONS_FILE, PRODUCTION_CONNECTIONS_FILE } from '../shared/setup.ts';
 
 // pnpm check:config: reads the stage config the install script copies to the playback Mac, through the server's own
@@ -110,8 +111,4 @@ function isAllowedAddress(host: unknown): boolean {
   if (!octets || octets.some((octet) => octet > 255)) return false;
   const [a, b, c] = octets;
   return isPrivateAddress(host) || a === 127 || (a === 192 && b === 0 && c === 2) || (a === 198 && b === 51 && c === 100) || (a === 203 && b === 0 && c === 113);
-}
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }

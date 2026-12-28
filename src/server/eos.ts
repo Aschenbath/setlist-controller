@@ -3,6 +3,7 @@ import { countOffIndex, hasCountOff } from '../shared/count-in.ts';
 import { nameKey, namesMatch } from '../shared/match-name.ts';
 import { decode, encode, type OscMessage, type OscOutArgument } from '../shared/osc.ts';
 import { songTitle, type SetList, type Song } from '../shared/snapshot.ts';
+import { sentence } from './atem.ts';
 import { realClock, type Clock } from './clock.ts';
 import type { TargetKind } from './connections-config.ts';
 import type { Cue } from './cues.ts';
@@ -278,7 +279,7 @@ function eosTarget(clock: Pick<Clock, 'every' | 'now'>, { macs, cueList }: EosSe
   let read: Read | null = null;
   // The read to start once the read in flight ends, asked for by a notify or a fresh judgement while
   // it was in flight, which began before the edit: resolves as that next read does.
-  let again: { done: Promise<boolean>; resolve(full: boolean): void } | null = null;
+  let again: PromiseWithResolvers<boolean> | null = null;
   // The live cue: the cue Eos last fired in the cue list, its number and label, from its fire
   // event, or before the first one since the connection opened, the cue Eos is on when the lights
   // connect, from the active cue it sends on connect. That message carries no label, so its label
@@ -411,16 +412,12 @@ function eosTarget(clock: Pick<Clock, 'every' | 'now'>, { macs, cueList }: EosSe
   // read ends, either way: true when it finished in full.
   const readCues = (fresh = false): Promise<boolean> => {
     if (read && fresh) {
-      if (!again) {
-        let resolve!: (full: boolean) => void;
-        again = { done: new Promise<boolean>((given) => (resolve = given)), resolve };
-      }
-      return again.done;
+      again ??= Promise.withResolvers<boolean>();
+      return again.promise;
     }
     if (read) return read.done;
     if (!online) return Promise.resolve(false);
-    let resolve!: (full: boolean) => void;
-    const done = new Promise<boolean>((given) => (resolve = given));
+    const { promise: done, resolve } = Promise.withResolvers<boolean>();
     const timeout = clock.every(READ_TIMEOUT_MS, () => thisRead.end(false));
     const thisRead: Read = {
       done,
@@ -639,8 +636,6 @@ function eosTarget(clock: Pick<Clock, 'every' | 'now'>, { macs, cueList }: EosSe
     const link = cues.find((cue) => cue.number === number)?.link ?? null;
     return isOutside(link) ? link : null;
   };
-  // Whether that cue links to a cue outside the list, by the cue list as last read in full.
-  const linksOutside = (number: string | null): boolean => outsideLink(number) !== null;
   // The cue a Go from the lights is judged from for a link outside the list, by the cue list as last
   // read in full: the live cue when the lights can place it, or else the last cue Eos named as
   // active since the last fire event, as when the console renumbered the live cue or there is none.
@@ -662,7 +657,7 @@ function eosTarget(clock: Pick<Clock, 'every' | 'now'>, { macs, cueList }: EosSe
   // to that cue, not past the end.
   const pastEnd = (command: 'go' | 'back', number: string | null): boolean => {
     if (!placed(number) || number === '0') return false;
-    return command === 'go' ? goesTo(number) === undefined && !linksOutside(number) : number === cues[0]!.number;
+    return command === 'go' ? goesTo(number) === undefined && outsideLink(number) === null : number === cues[0]!.number;
   };
   // The numbers of the cues a Go or a Back from that cue fires, by the cue list as last read in
   // full. Go: the cue goesTo names, and from the last cue with no link the first, as Wrap fires it;
@@ -676,7 +671,7 @@ function eosTarget(clock: Pick<Clock, 'every' | 'now'>, { macs, cueList }: EosSe
     if (!placed(number)) return [];
     const first = cues[0]!.number;
     const last = cues.at(-1)!.number;
-    if (command === 'go') return linksOutside(number) ? [] : [goesTo(number) ?? first];
+    if (command === 'go') return outsideLink(number) !== null ? [] : [goesTo(number) ?? first];
     if (number === '0') return [];
     return number === first ? ['0', last] : [backsTo(number)!];
   };
@@ -1012,10 +1007,4 @@ function songStart(song: Song): number | null {
   if (song.sections.length === 0) return null;
   const countOff = countOffIndex(song);
   return countOff === -1 ? 0 : countOff;
-}
-
-// An error's message as a sentence, ending in a period, or the thing thrown when it is no Error.
-function sentence(error: unknown): string {
-  const message = error instanceof Error ? error.message : String(error);
-  return /[.!?]$/.test(message) ? message : `${message}.`;
 }

@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import { isObject } from '../shared/set-manifest.ts';
 import { FLAGS, readFlags, type FlagDefinition, type Flags } from './flags.ts';
 import type { Target } from './target.ts';
 
@@ -133,8 +134,4 @@ function configure(name: string, section: unknown, kinds: TargetKinds, flags: Fl
   } catch (error) {
     return disabled([`The "${name}" section could not be read: ${error instanceof Error ? error.message : String(error)}`]);
   }
-}
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
