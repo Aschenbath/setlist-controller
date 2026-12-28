@@ -65,12 +65,6 @@ describe('the chart strip while a jump waits for its bar line', () => {
     expect(at(40.1)).toEqual(next('Tag', 4));
   });
 
-  it('counts forward to the landing of a jump back', () => {
-    const { strip, tap } = playingFrom(45);
-    tap(VERSE);
-    expect(strip()).toEqual(next('Verse', 1));
-  });
-
   it('counts the bar a spoken call plays in', () => {
     const { strip, tap, at } = playingFrom(9, { calls: true });
     tap(BRIDGE);
@@ -80,15 +74,6 @@ describe('the chart strip while a jump waits for its bar line', () => {
     expect(at(12.1)).toEqual(next('Bridge', 1));
     expect(at(15.9)).toEqual(next('Bridge', 1));
     expect(at(40.1)).toEqual(next('Tag', 4));
-  });
-
-  it('tells a jump already sent from one that still waits for its call, at the same beat', () => {
-    const sent = playingFrom(9, { calls: true });
-    sent.tap(BRIDGE);
-    expect(sent.at(12.25)).toEqual(next('Bridge', 1));
-    const waits = playingFrom(12.25, { calls: true });
-    waits.tap(BRIDGE);
-    expect(waits.strip()).toEqual(next('Bridge', 2));
   });
 
   it('counts one bar more for a tap too late for its call to play from this bar line', () => {

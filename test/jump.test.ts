@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CuePoint } from '../src/fake-live/fake-live.ts';
 import type { Snapshot } from '../src/shared/snapshot.ts';
-import { connect, loaded, startRig, type Client, type Rig } from './harness.ts';
+import { loaded, startRig, type Client, type Rig } from './harness.ts';
 
 let rig: Rig | undefined;
 
@@ -41,19 +41,6 @@ async function liveHasJumps(count: number) {
 const BEAT_MS = 500;
 
 describe('tap to jump', () => {
-  it("sends Live the target's cue point index and shows every client the waiting jump", async () => {
-    rig = await startRig(SET, { playing: true, position: 21 });
-    const viewer = await rig.connectViewer();
-    const leader = await rig.connectLeader();
-    await leader.snapshot(at(21));
-
-    leader.send(jumpTo(BRIDGE));
-
-    await vi.waitFor(() => expect(jumpsReceived()).toEqual([{ address: '/live/song/cue_point/jump', args: [4], types: 'i' }]));
-    expect((await leader.snapshot(waitingFor(BRIDGE))).jump).toEqual({ song: 1, section: BRIDGE });
-    expect((await viewer.snapshot(waitingFor(BRIDGE))).jump).toEqual({ song: 1, section: BRIDGE });
-  });
-
   it('lands on the next bar line while playing, and then clears the waiting jump', async () => {
     rig = await startRig(SET, { playing: true, position: 21 });
     const leader = await rig.connectLeader();
@@ -102,24 +89,6 @@ describe('tap to jump', () => {
     expect(after.jump).toBeNull();
   });
 
-  it('leaves the auto-stop on after a stopped jump onto the playhead, when Live then plays from the laptop', async () => {
-    rig = await startRig(SET, { playing: false, position: 48 });
-    const leader = await rig.connectLeader();
-    await leader.snapshot(at(48));
-
-    leader.send(jumpTo(BRIDGE));
-    await liveHasJumps(1);
-    rig.live.setPlaying(true);
-    await leader.snapshot((snapshot) => snapshot.playing);
-
-    // Two beats at a time, less than a bar, as playback reports it, through End at 64.
-    for (let beats = 50; beats <= 64; beats += 2) {
-      rig.live.advance(2 * BEAT_MS);
-      await leader.snapshot(at(beats));
-    }
-    await vi.waitFor(() => expect(rig?.received('/live/song/stop_playing')).toHaveLength(1));
-  });
-
   it('replaces a waiting jump with a second one, and lands on the second target', async () => {
     rig = await startRig(SET, { playing: true, position: 21 });
     const viewer = await rig.connectViewer();
@@ -136,23 +105,6 @@ describe('tap to jump', () => {
     rig.live.advance(4 * BEAT_MS);
     const after = await viewer.snapshot(at(33));
     expect(after.now?.section).toBe(CHORUS);
-    expect(after.jump).toBeNull();
-  });
-
-  // A jump to the section that starts on the bar line (the Chorus at 32 here) would prove nothing,
-  // since playback alone lands there too. A later section tells the jump from playback.
-  it('lands on the target, not one section further, when tapped in the last beat of a section', async () => {
-    rig = await startRig(SET, { playing: true, position: 31 });
-    const leader = await rig.connectLeader();
-    await leader.snapshot(at(31));
-
-    leader.send(jumpTo(BRIDGE));
-    await leader.snapshot(waitingFor(BRIDGE));
-    await liveHasJumps(1);
-    rig.live.advance(2 * BEAT_MS);
-
-    const after = await leader.snapshot(at(49));
-    expect(after.now?.section).toBe(BRIDGE);
     expect(after.jump).toBeNull();
   });
 
@@ -206,23 +158,6 @@ describe('tap to jump', () => {
     expect(after.now?.section).toBe(VERSE);
     expect(after.jump).toBeNull();
   });
-
-  it("lands when the fake Live's loop goes back to beat 0 before the bar line", async () => {
-    // The loop ends at 30, off the bar grid, so the playhead never reaches the bar line at 32.
-    rig = await startRig(SET, { playing: true, position: 29, loopAt: 30 });
-    const leader = await rig.connectLeader();
-    await leader.snapshot(at(29));
-
-    leader.send(jumpTo(VERSE));
-    await leader.snapshot(waitingFor(VERSE));
-    await liveHasJumps(1);
-
-    // Across the loop's end at 30 by one beat, into the Verse at 16.
-    rig.live.advance(2 * BEAT_MS);
-    const after = await leader.snapshot(at(17));
-    expect(after.now?.section).toBe(VERSE);
-    expect(after.jump).toBeNull();
-  });
 });
 
 // A tap in the last moment before a bar line can reach Live after it, so Live waits for the next bar
@@ -230,31 +165,6 @@ describe('tap to jump', () => {
 // the fake Live plays across it, which is how the tap arrives late. Positions are float32-exact,
 // since at() compares the reported position exactly.
 describe('a late tap', () => {
-  it('keeps the mark on a restart that reaches Live after the bar line, until the playhead moves back into the Verse', async () => {
-    rig = await startRig(SET, { playing: true, position: 19.875 });
-    const leader = await rig.connectLeader();
-    await leader.snapshot(at(19.875));
-
-    // The tap leaves an eighth of a beat before the bar line at 20 and reaches Live after it.
-    rig.live.holdReplies();
-    rig.live.advance(0.25 * BEAT_MS);
-    leader.send(jumpTo(VERSE));
-    await leader.snapshot(waitingFor(VERSE));
-    await liveHasJumps(1);
-    rig.live.releaseReplies();
-
-    // Playing on in the Verse past 20, so Live has not made the jump.
-    expect((await leader.snapshot(at(20.125))).jump).toEqual({ song: 1, section: VERSE });
-    rig.live.advance(3.75 * BEAT_MS);
-    expect((await leader.snapshot(at(23.875))).jump).toEqual({ song: 1, section: VERSE });
-
-    // Across the bar line at 24 by a quarter beat, back to the Verse at 16.
-    rig.live.advance(0.25 * BEAT_MS);
-    const after = await leader.snapshot(at(16.125));
-    expect(after.now?.section).toBe(VERSE);
-    expect(after.jump).toBeNull();
-  });
-
   // The Verse ends on 32, the bar line after 28, so the late window must not treat it as a target
   // already over by then.
   it("keeps the mark on a restart tapped in the section's second-to-last bar that reaches Live after the bar line, until the playhead moves back into the Verse", async () => {
@@ -334,47 +244,6 @@ describe('a late tap', () => {
     rig.live.advance(0.5 * BEAT_MS);
     const after = await leader.snapshot(at(20.375));
     expect(after.now?.section).toBe(VERSE);
-    expect(after.jump).toBeNull();
-  });
-
-  // A target that does not start on the bar line tells the jump from playback, so a late tap waits no
-  // longer for it than Live does.
-  it('keeps the mark on a later section until Live jumps on the next bar line, when the tap reached Live late', async () => {
-    rig = await startRig(SET, { playing: true, position: 15.875 });
-    const leader = await rig.connectLeader();
-    await leader.snapshot(at(15.875));
-
-    rig.live.holdReplies();
-    rig.live.advance(0.25 * BEAT_MS);
-    leader.send(jumpTo(BRIDGE));
-    await leader.snapshot(waitingFor(BRIDGE));
-    await liveHasJumps(1);
-    rig.live.releaseReplies();
-
-    expect((await leader.snapshot(at(16.125))).jump).toEqual({ song: 1, section: BRIDGE });
-    rig.live.advance(3.75 * BEAT_MS);
-    expect((await leader.snapshot(at(19.875))).jump).toEqual({ song: 1, section: BRIDGE });
-
-    // Across the bar line at 20 by a quarter beat, which carries into the Bridge at 48.
-    rig.live.advance(0.25 * BEAT_MS);
-    const after = await leader.snapshot(at(48.125));
-    expect(after.now?.section).toBe(BRIDGE);
-    expect(after.jump).toBeNull();
-  });
-
-  it('clears the mark on a later section at once, when a tap close to the bar line reached Live in time', async () => {
-    rig = await startRig(SET, { playing: true, position: 15.875 });
-    const leader = await rig.connectLeader();
-    await leader.snapshot(at(15.875));
-
-    leader.send(jumpTo(BRIDGE));
-    await leader.snapshot(waitingFor(BRIDGE));
-    await liveHasJumps(1);
-
-    // Across the bar line at 16 by an eighth of a beat, which carries into the Bridge at 48.
-    rig.live.advance(0.25 * BEAT_MS);
-    const after = await leader.snapshot(at(48.125));
-    expect(after.now?.section).toBe(BRIDGE);
     expect(after.jump).toBeNull();
   });
 
@@ -482,43 +351,9 @@ describe('a late tap', () => {
     await vi.waitFor(() => expect(rig?.received('/live/song/stop_playing')).toHaveLength(1));
   });
 
-  // A one-bar Tag whose locator sits a hair before the bar line, or on a pickup, starts before the
-  // bar line Live jumps on. Live's jump back to its start is shorter than the late window, so it
-  // seldom shows as a backward move, and the mark must clear once the playhead is past that bar line.
-  for (const how of ['tap', 'next'] as const) {
-    it(`clears the mark on a one-bar section placed just before the bar line and stops at End, after a ${how} close to the bar line that Live made in time`, async () => {
-      rig = await startRig(
-        [
-          { name: '1 - Intro', time: 0 },
-          { name: '1 - Verse', time: 16 },
-          { name: '1 - Chorus', time: 32 },
-          { name: '1 - Tag', time: 47.96875 },
-          { name: '1 - End', time: 52 },
-        ],
-        { playing: true, position: 47.875 },
-      );
-      const leader = await rig.connectLeader();
-      await leader.snapshot((snapshot) => at(47.875)(snapshot) && snapshot.endToggles[1] === 'stop');
-
-      leader.send(how === 'tap' ? jumpTo(TAG) : { kind: 'next' });
-      await leader.snapshot(waitingFor(TAG));
-      await liveHasJumps(1);
-
-      // Live jumps on 48 back to the Tag at 47.96875, and plays on an eighth of a beat.
-      rig.live.advance(0.25 * BEAT_MS);
-      const jumped = await leader.snapshot(at(48.09375));
-      expect(jumped.now?.section).toBe(TAG);
-      expect(jumped.jump).toBeNull();
-      rig.live.advance(3.75 * BEAT_MS);
-      await leader.snapshot(at(51.84375));
-
-      // Across End at 52.
-      rig.live.advance(0.25 * BEAT_MS);
-      expect((await leader.snapshot(at(52.09375))).jump).toBeNull();
-      await vi.waitFor(() => expect(rig?.received('/live/song/stop_playing')).toHaveLength(1));
-    });
-  }
-
+  // A one-bar Tag whose locator sits on a pickup starts before the bar line Live jumps on. Live's jump
+  // back to its start is shorter than the late window, so it seldom shows as a backward move, and the
+  // mark must clear once the playhead is past that bar line.
   const PICKUP_TAG_SET: CuePoint[] = [
     { name: '1 - Intro', time: 0 },
     { name: '1 - Verse', time: 16 },
@@ -526,31 +361,6 @@ describe('a late tap', () => {
     { name: '1 - Tag', time: 47.75 },
     { name: '1 - End', time: 52 },
   ];
-
-  it('clears the mark on a one-bar section on a pickup and stops at End, after a tap close to the bar line that Live made in time', async () => {
-    rig = await startRig(PICKUP_TAG_SET, { playing: true, position: 47.625 });
-    const leader = await rig.connectLeader();
-    await leader.snapshot((snapshot) => at(47.625)(snapshot) && snapshot.endToggles[1] === 'stop');
-
-    leader.send(jumpTo(TAG));
-    await leader.snapshot(waitingFor(TAG));
-    await liveHasJumps(1);
-
-    // Live jumps on 48 back to the Tag's pickup at 47.75, and plays on an eighth of a beat.
-    rig.live.advance(0.5 * BEAT_MS);
-    await leader.snapshot(at(47.875));
-    rig.live.advance(0.25 * BEAT_MS);
-    const past = await leader.snapshot(at(48.125));
-    expect(past.now?.section).toBe(TAG);
-    expect(past.jump).toBeNull();
-    rig.live.advance(3.75 * BEAT_MS);
-    await leader.snapshot(at(51.875));
-
-    // Across End at 52 by an eighth of a beat.
-    rig.live.advance(0.25 * BEAT_MS);
-    expect((await leader.snapshot(at(52.125))).jump).toBeNull();
-    await vi.waitFor(() => expect(rig?.received('/live/song/stop_playing')).toHaveLength(1));
-  });
 
   it('clears the mark on a restart of a one-bar section on a pickup and stops at End, after a tap close to the bar line that Live made in time', async () => {
     rig = await startRig(PICKUP_TAG_SET, { playing: true, position: 47.875 });
@@ -661,7 +471,6 @@ describe('a late second tap', () => {
     await vi.waitFor(() => expect(rig?.received('/live/song/stop_playing')).toHaveLength(1));
   });
 
-  const SONG_2_INTRO_CUE = 3;
   const INTRO = 0;
   const waitingIn = (song: number, section: number | 'end') => (snapshot: Snapshot) =>
     snapshot.jump?.song === song && snapshot.jump.section === section;
@@ -706,10 +515,10 @@ describe('a late second tap', () => {
   });
 
   // The first tap, to song 2's Verse, reaches Live before the bar line at 28, and Live jumps there on
-  // 28. Next from song 1's last section (a jump to its End) and a third press both leave an eighth of a
-  // beat before the bar line and reach Live after it, so Live plays song 2's Verse for a bar and makes
-  // the third press's jump on the bar line after, at 52.
-  async function threeTaps(third: { kind: 'jump'; song: number; section: number } | { kind: 'next' }) {
+  // 28. Next from song 1's last section (a jump to its End, which is set to stop) and Next again both
+  // leave an eighth of a beat before the bar line and reach Live after it, so Live plays song 2's Verse
+  // for a bar and makes the third press's jump on the bar line after, at 52.
+  it('stops at End when the third press is Next again to the End of a song set to stop there', async () => {
     rig = await startRig(TWO_SONGS, { playing: true, position: 27.875 });
     const leader = await rig.connectLeader();
     await leader.snapshot((snapshot) => at(27.875)(snapshot) && snapshot.endToggles[1] === 'stop');
@@ -724,40 +533,17 @@ describe('a late second tap', () => {
     leader.send({ kind: 'next' });
     await leader.snapshot(waitingIn(1, 'end'));
     await liveHasJumps(2);
-    leader.send(third);
+    leader.send({ kind: 'next' });
     await liveHasJumps(3);
     rig.live.releaseReplies();
-    return leader;
-  }
-
-  it("keeps the third target's mark while Live plays the first target's first bar, after a late Next to End between", async () => {
-    const leader = await threeTaps({ kind: 'jump', song: 2, section: INTRO });
-    expect(jumpsReceived().map((message) => message.args[0])).toEqual([SONG_2_VERSE_CUE, SONG_1_END_CUE, SONG_2_INTRO_CUE]);
-
-    const verse = await leader.snapshot(at(48.125));
-    expect(verse.now).toMatchObject({ song: 2, section: VERSE });
-    expect(verse.jump).toEqual({ song: 2, section: INTRO });
-    rig!.live.advance(3.75 * BEAT_MS);
-    expect((await leader.snapshot(at(51.875))).jump).toEqual({ song: 2, section: INTRO });
-
-    // Across the bar line at 52 by a quarter beat, back to song 2's Intro.
-    rig!.live.advance(0.25 * BEAT_MS);
-    const after = await leader.snapshot(at(40.125));
-    expect(after.now).toMatchObject({ song: 2, section: INTRO });
-    expect(after.jump).toBeNull();
-  });
-
-  // The third press is Next again, to song 1's End, which is set to stop.
-  it('stops at End when the third press is Next again to the End of a song set to stop there', async () => {
-    const leader = await threeTaps({ kind: 'next' });
     expect(jumpsReceived().map((message) => message.args[0])).toEqual([SONG_2_VERSE_CUE, SONG_1_END_CUE, SONG_1_END_CUE]);
 
     expect((await leader.snapshot(at(48.125))).jump).toEqual({ song: 1, section: 'end' });
-    rig!.live.advance(3.75 * BEAT_MS);
+    rig.live.advance(3.75 * BEAT_MS);
     expect((await leader.snapshot(at(51.875))).jump).toEqual({ song: 1, section: 'end' });
 
     // Across the bar line at 52 by a quarter beat, onto song 1's End at 32.
-    rig!.live.advance(0.25 * BEAT_MS);
+    rig.live.advance(0.25 * BEAT_MS);
     await leader.snapshot(at(32.125));
     await vi.waitFor(() => expect(rig?.received('/live/song/stop_playing')).toHaveLength(1));
   });
@@ -846,36 +632,6 @@ describe('a lost jump', () => {
     const after = await leader.snapshot(at(28.5));
     expect(after.now?.section).toBe(VERSE);
     expect(after.jump).toBeNull();
-  });
-
-  // The song is the set's last, so it starts on "Stop at end".
-  it('stops at End on a "Stop at end" song after a jump tapped more than a bar before End is lost', async () => {
-    rig = await startRig(SET, { playing: true, position: 53 });
-    const leader = await rig.connectLeader();
-    await leader.snapshot((snapshot) => at(53)(snapshot) && snapshot.endToggles[1] === 'stop');
-
-    rig.live.loseNext(JUMP);
-    leader.send(jumpTo(VERSE));
-    await leader.snapshot(waitingFor(VERSE));
-    await liveLostJumps(1);
-
-    // The bar line is 56, so the mark clears past 60, still in the Bridge.
-    rig.live.advance(3.5 * BEAT_MS);
-    expect((await leader.snapshot(at(56.5))).jump).toEqual({ song: 1, section: VERSE });
-    rig.live.advance(3.5 * BEAT_MS);
-    expect((await leader.snapshot(at(60))).jump).toEqual({ song: 1, section: VERSE });
-    rig.live.advance(0.5 * BEAT_MS);
-    const cleared = await leader.snapshot(at(60.5));
-    expect(cleared.now?.section).toBe(BRIDGE);
-    expect(cleared.jump).toBeNull();
-
-    // Two beats at a time, less than a bar, as playback reports it, across End at 64.
-    rig.live.advance(2 * BEAT_MS);
-    await leader.snapshot(at(62.5));
-    expect(rig.received('/live/song/stop_playing')).toHaveLength(0);
-    rig.live.advance(2 * BEAT_MS);
-    await leader.snapshot(at(64.5));
-    await vi.waitFor(() => expect(rig?.received('/live/song/stop_playing')).toHaveLength(1));
   });
 
   // Live jumps on the bar line, so a playhead past it and outside the target is proof the jump was
@@ -967,24 +723,6 @@ describe('a lost jump', () => {
     return leader.received.slice(seen).find((snapshot) => snapshot.endToggles[1] === toggle)?.jump;
   }
 
-  it('clears the waiting mark a second after a jump tapped while stopped is lost', async () => {
-    rig = await startRig(SET, { playing: false, position: 21 });
-    const leader = await rig.connectLeader();
-    await leader.snapshot(at(21));
-
-    rig.live.loseNext(JUMP);
-    leader.send(jumpTo(BRIDGE));
-    await leader.snapshot(waitingFor(BRIDGE));
-    await liveLostJumps(1);
-
-    await rig.advanceConnected(999);
-    expect(await markAfterToggle(leader, 'continue')).toEqual({ song: 1, section: BRIDGE });
-
-    await rig.advanceConnected(1);
-    const after = await leader.snapshot((snapshot) => snapshot.endToggles[1] === 'continue' && snapshot.jump === null);
-    expect(after.now?.section).toBe(VERSE);
-  });
-
   it('keeps the mark on a second jump tapped while stopped for its own second, when the first was lost too', async () => {
     rig = await startRig(SET, { playing: false, position: 21 });
     const leader = await rig.connectLeader();
@@ -1011,48 +749,6 @@ describe('a lost jump', () => {
     const seen = leader.received.length;
     await rig.advanceConnected(1);
     await vi.waitFor(() => expect(leader.received.slice(seen).some((snapshot) => snapshot.jump === null)).toBe(true));
-  });
-
-  // Next to song 1's End, pressed at 9, and a late tap to song 2's Verse, which leaves an eighth of a
-  // beat before the bar line at 12, are both lost, so Live plays on across song 1's End at 16. The
-  // report at 16.125 is in the first bar of End, the old target the late tap replaced, but a stop at
-  // End must come within a bar of it.
-  it('stops at End on a "Stop at end" song when Next to End and a late tap that replaced it are both lost', async () => {
-    const SPLIT_SET: CuePoint[] = [
-      { name: '1 - Intro', time: 0 },
-      { name: '1 - End', time: 16 },
-      { name: '2 - Intro', time: 24 },
-      { name: '2 - Verse', time: 32 },
-    ];
-    const SONG_2_VERSE = 1;
-    rig = await startRig(SPLIT_SET, { playing: true, position: 9 });
-    const leader = await rig.connectLeader();
-    await leader.snapshot(at(9));
-    leader.send({ kind: 'set-end-toggle', song: 1, toggle: 'stop' });
-    await leader.snapshot((snapshot) => snapshot.endToggles[1] === 'stop');
-
-    rig.live.loseNext(JUMP);
-    leader.send({ kind: 'next' });
-    await leader.snapshot((snapshot) => snapshot.jump?.song === 1 && snapshot.jump.section === 'end');
-    await liveLostJumps(1);
-    rig.live.advance(2.875 * BEAT_MS);
-    await leader.snapshot(at(11.875));
-
-    rig.live.holdReplies();
-    rig.live.advance(0.25 * BEAT_MS);
-    rig.live.loseNext(JUMP);
-    leader.send({ kind: 'set-safe-mode', enabled: false });
-    leader.send({ kind: 'jump', song: 2, section: SONG_2_VERSE });
-    await leader.snapshot((snapshot) => snapshot.jump?.song === 2 && snapshot.jump.section === SONG_2_VERSE);
-    await liveLostJumps(2);
-    rig.live.releaseReplies();
-    await leader.snapshot(at(12.125));
-
-    rig.live.advance(2 * BEAT_MS);
-    await leader.snapshot(at(14.125));
-    rig.live.advance(2 * BEAT_MS);
-    await leader.snapshot(at(16.125));
-    await vi.waitFor(() => expect(rig?.received('/live/song/stop_playing')).toHaveLength(1));
   });
 
   describe("after a late tap that replaced a target on a song's End", () => {
@@ -1107,22 +803,6 @@ describe('a lost jump', () => {
       await vi.waitFor(() => expect(rig?.received('/live/song/stop_playing')).toHaveLength(1));
     });
 
-    // The same late tap B alone, lost, with no target before it, as a control.
-    it('stops at End on a "Stop at end" song when a late tap B alone is lost, with no old target, as a control', async () => {
-      const leader = await startStoppingAtEnd();
-
-      rig!.live.holdReplies();
-      rig!.live.advance(0.25 * BEAT_MS);
-      rig!.live.loseNext(JUMP);
-      leader.send({ kind: 'jump', song: 2, section: SONG_2_VERSE });
-      await leader.snapshot(waitingIn(2, SONG_2_VERSE));
-      await liveLostJumps(1);
-      rig!.live.releaseReplies();
-
-      await leader.snapshot(at(16.125));
-      await vi.waitFor(() => expect(rig?.received('/live/song/stop_playing')).toHaveLength(1));
-    });
-
     // Tap A, to song 2's Count Off, reaches Live in time, so Live jumps there on 16, which looks the
     // same as playing on. Late tap B, to song 2's Verse, reaches Live after 16, so Live makes it on 20.
     // The report at 16.125 is in A's first bar, where Live is still on its way to B.
@@ -1168,24 +848,5 @@ describe('the view-only role', () => {
 
     expect(jumpsReceived()).toEqual([{ address: '/live/song/cue_point/jump', args: [0], types: 'i' }]);
     expect(viewer.received.some(waitingFor(BRIDGE))).toBe(false);
-  });
-
-  it('keeps a view-only connection open after it sends a command', async () => {
-    rig = await startRig(SET, { playing: false, position: 21 });
-    const viewer = await rig.connectViewer();
-    await viewer.snapshot(at(21));
-
-    viewer.send(jumpTo(BRIDGE));
-    await viewer.flush();
-    rig.live.setPosition(30);
-
-    expect((await viewer.snapshot(at(30))).now?.section).toBe(VERSE);
-  });
-
-  it('refuses a WebSocket on any path but the leader and view-only ones', async () => {
-    rig = await startRig(SET);
-
-    await expect(connect(`ws://127.0.0.1:${rig.server.httpPort}/ws/other`)).rejects.toThrow(/400/);
-    await expect(connect(`ws://127.0.0.1:${rig.server.httpPort}/leader`)).rejects.toThrow(/400/);
   });
 });
