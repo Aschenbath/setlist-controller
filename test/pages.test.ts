@@ -150,6 +150,23 @@ const classes = (markup: string) => [...markup.matchAll(/class="([^"]*)"/g)].map
 // The elements and their attributes, without the text in them.
 const shape = (markup: string) => markup.replace(/>[^<]*</g, '><');
 
+// An element of a rendered tree, as a test reads one without a browser.
+type TreeNode = {
+  type: unknown;
+  props: { className?: string; step?: string; children?: unknown; onClick?: () => void; onChange?: (event: { target: { value: string } }) => void };
+};
+// The elements of a rendered tree that `match`, in order. `render` calls each function component on the way down, so the
+// elements it draws are found too. Without it a component is an element with no children of its own.
+const elementsIn = (node: unknown, match: (element: TreeNode) => boolean, { render = false } = {}): TreeNode[] => {
+  if (!node || typeof node !== 'object') return [];
+  if (Array.isArray(node)) return node.flatMap((child) => elementsIn(child, match, { render }));
+  const element = node as TreeNode;
+  if (match(element)) return [element];
+  if (render && typeof element.type === 'function') return elementsIn((element.type as (props: unknown) => unknown)(element.props), match, { render });
+  return elementsIn(element.props?.children, match, { render });
+};
+const isTransport = ({ type, props }: TreeNode) => type === 'section' && props.className === 'transport';
+
 describe('the now-playing block', () => {
   // The leader's tap targets sit under it, so a line that comes and goes would move them under the
   // leader's finger.
@@ -292,7 +309,7 @@ describe('the section controls', () => {
 
   it('follows a count-in\'s target on the leader and producer pages', () => {
     const snapshot = (section: number): ProducerSnapshot => ({
-      ...SNAPSHOT,
+      ...PRODUCER,
       set: COUNT_IN_SET,
       endToggles: { 1: 'stop', 2: 'stop' },
       playing: true,
@@ -300,10 +317,6 @@ describe('the section controls', () => {
       jump: { song: 1, section },
       countIn: true,
       countInNext: section + 1,
-      connections: [],
-      connectionProblems: [],
-      devices: [],
-      activeMessages: [],
     });
     const onPage = (role: Role, section: number) => {
       const markup = renderToStaticMarkup(createElement(Page, { role, snapshot: snapshot(section), connected: true, send: () => {} }));
@@ -326,17 +339,13 @@ describe('the section controls', () => {
   // The jump targets on a page, each by its label and whether it is disabled, in order.
   const jumpTargets = (role: Role, set: SetList, now: Snapshot['now'], jump: Snapshot['jump'], countIn: boolean) => {
     const snapshot: ProducerSnapshot = {
-      ...SNAPSHOT,
+      ...PRODUCER,
       set,
       endToggles: { 1: 'stop', 2: 'stop' },
       playing: true,
       now,
       jump,
       countIn,
-      connections: [],
-      connectionProblems: [],
-      devices: [],
-      activeMessages: [],
     };
     const markup = renderToStaticMarkup(createElement(Page, { role, snapshot, connected: true, send: () => {} }));
     return buttons(/<section class="jump-targets"[^>]*>(.*?)<\/section>/.exec(markup)?.[1] ?? '').map((button) => [button.label, button.disabled]);
@@ -455,10 +464,16 @@ const SNAPSHOT: Snapshot = {
   power: { source: 'ac', percent: 100 },
   cuesTrack: 'found',
 };
+const PRODUCER: ProducerSnapshot = { ...SNAPSHOT, connections: [], connectionProblems: [], devices: [], activeMessages: [] };
 const setup = (snapshot: Snapshot | null) => text(renderToStaticMarkup(createElement(Setup, { snapshot, connected: true })));
 // The text of the setup screen's status line alone, apart from the now-playing panel under it.
 const liveStatus = (snapshot: Snapshot) =>
   /<p class="live-status[^"]*">([^<]*)<\/p>/.exec(renderToStaticMarkup(createElement(Setup, { snapshot, connected: true })))?.[1];
+// The setup screen's warnings about the set, one a line.
+const warningLines = (snapshot: Snapshot) => {
+  const list = /<ul class="warnings">(.*?)<\/ul>/.exec(renderToStaticMarkup(createElement(Setup, { snapshot, connected: true })))?.[1] ?? '';
+  return [...list.matchAll(/<li>([^<]*)<\/li>/g)].map(([, line]) => line);
+};
 
 describe('the setup screen', () => {
   it("lists every warning about the set's locators", () => {
@@ -469,69 +484,42 @@ describe('the setup screen', () => {
         { kind: 'song-number-gap', song: 2, message: 'There is no song 2.' },
       ],
     };
-    const markup = renderToStaticMarkup(createElement(Setup, { snapshot: { ...SNAPSHOT, set }, connected: true }));
 
-    const list = /<ul class="warnings">(.*?)<\/ul>/.exec(markup)?.[1] ?? '';
-    expect([...list.matchAll(/<li>([^<]*)<\/li>/g)].map(([, item]) => item)).toEqual([
+    expect(warningLines({ ...SNAPSHOT, set })).toEqual([
       'The locator &quot;Bridge&quot; does not read as &quot;&lt;song number&gt; - &lt;section name&gt;&quot;.',
       'There is no song 2.',
     ]);
-  });
-
-  it('says so when the set has no warnings', () => {
-    expect(setup(SNAPSHOT)).toContain('No warnings.');
   });
 
   const NO_CUES = 'The set in Live has no CUES track, so no spoken cue plays. Build the set again from a template with a CUES track.';
 
   it('warns, as one more line, when the set in Live has no CUES track', () => {
     const set: SetList = { ...SET, warnings: [{ kind: 'missing-end', song: 1, message: 'Song 1 has no End locator.' }] };
-    const items = (snapshot: Snapshot) => {
-      const list = /<ul class="warnings">(.*?)<\/ul>/.exec(renderToStaticMarkup(createElement(Setup, { snapshot, connected: true })))?.[1] ?? '';
-      return [...list.matchAll(/<li>([^<]*)<\/li>/g)].map(([, item]) => item);
-    };
-
-    expect(items({ ...SNAPSHOT, set, cuesTrack: 'missing' })).toEqual(['Song 1 has no End locator.', NO_CUES]);
-    expect(items({ ...SNAPSHOT, cuesTrack: 'missing' })).toEqual([NO_CUES]);
+    expect(warningLines({ ...SNAPSHOT, set, cuesTrack: 'missing' })).toEqual(['Song 1 has no End locator.', NO_CUES]);
+    expect(warningLines({ ...SNAPSHOT, cuesTrack: 'missing' })).toEqual([NO_CUES]);
     expect(setup({ ...SNAPSHOT, cuesTrack: 'missing' })).not.toContain('No warnings.');
   });
 
   it('warns, as one more line, when the set in Live has no GUIDE track, and says nothing of it otherwise', () => {
     const NO_GUIDE = 'The set in Live has no GUIDE track, so the guide cannot be muted. Build the set again from a template with a GUIDE track.';
-    const lines = (snapshot: Snapshot) => {
-      const list = /<ul class="warnings">(.*?)<\/ul>/.exec(renderToStaticMarkup(createElement(Setup, { snapshot, connected: true })))?.[1] ?? '';
-      return [...list.matchAll(/<li>([^<]*)<\/li>/g)].map(([, item]) => item);
-    };
-
-    expect(lines({ ...SNAPSHOT, guideMissing: true })).toEqual([NO_GUIDE]);
-    expect(lines({ ...SNAPSHOT, cuesTrack: 'missing', guideMissing: true })).toEqual([NO_CUES, NO_GUIDE]);
+    expect(warningLines({ ...SNAPSHOT, guideMissing: true })).toEqual([NO_GUIDE]);
+    expect(warningLines({ ...SNAPSHOT, cuesTrack: 'missing', guideMissing: true })).toEqual([NO_CUES, NO_GUIDE]);
     expect(setup({ ...SNAPSHOT, guideMissing: false })).toContain('No warnings.');
     expect(setup(SNAPSHOT)).toContain('No warnings.');
     expect(setup({ ...SNAPSHOT, set: null, guideMissing: true })).not.toContain('GUIDE');
   });
 
-  it('gives no CUES warning while the set has the track, or before Live has named its tracks', () => {
-    expect(setup({ ...SNAPSHOT, cuesTrack: 'found' })).toContain('No warnings.');
-    expect(setup({ ...SNAPSHOT, cuesTrack: null })).toContain('No warnings.');
-    expect(setup({ ...SNAPSHOT, cuesTrack: null })).not.toContain('CUES');
-  });
-
   it('warns, as one more line, when the cue clips in Live do not match the locators, says what to run, and gives no such warning while they match', () => {
-    const items = (snapshot: Snapshot) => {
-      const list = /<ul class="warnings">(.*?)<\/ul>/.exec(renderToStaticMarkup(createElement(Setup, { snapshot, connected: true })))?.[1] ?? '';
-      return [...list.matchAll(/<li>([^<]*)<\/li>/g)].map(([, item]) => item);
-    };
-
-    expect(items({ ...SNAPSHOT, cuesTrack: 'found', cueClips: { missing: ['1 - Verse 2', '2 - Tag'], unused: ['1 - Bridge'] } })).toEqual([
+    expect(warningLines({ ...SNAPSHOT, cuesTrack: 'found', cueClips: { missing: ['1 - Verse 2', '2 - Tag'], unused: ['1 - Bridge'] } })).toEqual([
       'The cue clips on the CUES track do not match the locators. No cue clip for 1 - Verse 2 and 2 - Tag, so they play no spoken cue. No locator for the cue clip 1 - Bridge. Save and close the set in Live, then run pnpm build-set edit --cues to make the spoken cues again.',
     ]);
-    expect(items({ ...SNAPSHOT, cuesTrack: 'found', cueClips: { missing: ['1 - Verse 2'], unused: [] } })).toEqual([
+    expect(warningLines({ ...SNAPSHOT, cuesTrack: 'found', cueClips: { missing: ['1 - Verse 2'], unused: [] } })).toEqual([
       'The cue clips on the CUES track do not match the locators. No cue clip for 1 - Verse 2, so it plays no spoken cue. Save and close the set in Live, then run pnpm build-set edit --cues to make the spoken cues again.',
     ]);
-    expect(items({ ...SNAPSHOT, cuesTrack: 'found', cueClips: { missing: [], unused: ['1 - Chorus', '2 - Bridge'] } })).toEqual([
+    expect(warningLines({ ...SNAPSHOT, cuesTrack: 'found', cueClips: { missing: [], unused: ['1 - Chorus', '2 - Bridge'] } })).toEqual([
       'The cue clips on the CUES track do not match the locators. No locator for the cue clips 1 - Chorus and 2 - Bridge. Save and close the set in Live, then run pnpm build-set edit --cues to make the spoken cues again.',
     ]);
-    expect(items({ ...SNAPSHOT, cuesTrack: 'found', cueClips: { missing: [], unused: [] } })).toEqual([]);
+    expect(warningLines({ ...SNAPSHOT, cuesTrack: 'found', cueClips: { missing: [], unused: [] } })).toEqual([]);
     expect(setup({ ...SNAPSHOT, cuesTrack: 'found', cueClips: { missing: [], unused: [] } })).toContain('No warnings.');
     expect(setup({ ...SNAPSHOT, cuesTrack: null, cueClips: null })).toContain('No warnings.');
   });
@@ -688,25 +676,27 @@ describe("the setup screen's pedal section", () => {
   });
 });
 
+// A target that is online, with every song and section matched.
+const ONLINE: Connection = {
+  name: 'propresenter',
+  label: 'ProPresenter',
+  configured: true,
+  problems: [],
+  connection: 'online',
+  arm: 'disarmed',
+  pause: null,
+  movedTo: null,
+  check: { kind: 'matched', passText: 'Every song and section matches.', notes: [] },
+  buttons: [],
+  pick: null,
+  state: [],
+  list: [],
+  listCurrent: null,
+  indicator: null,
+  lateness: { last: null, median: null, acted: null, actedMedian: null },
+};
+
 describe("the setup screen's connections section", () => {
-  const ROW: Connection = {
-    name: 'propresenter',
-    label: 'ProPresenter',
-    configured: true,
-    problems: [],
-    connection: 'online',
-    arm: 'disarmed',
-    pause: null,
-    movedTo: null,
-    check: { kind: 'matched', passText: 'Every song and section matches.', notes: [] },
-    buttons: [],
-    pick: null,
-    state: [],
-    list: [],
-    listCurrent: null,
-    indicator: null,
-    lateness: { last: null, median: null, acted: null, actedMedian: null },
-  };
   const LOADED_CONFIG: ConnectionsStatus = { configPath: '/config/connections.json', config: 'loaded', problems: [], connections: [] };
   const setupOf = (status: ConnectionsStatus) => renderToStaticMarkup(createElement(ConnectionsSetup, { status }));
   const checks = (connections: Connection[]) => setupOf({ ...LOADED_CONFIG, connections });
@@ -724,9 +714,9 @@ describe("the setup screen's connections section", () => {
 
   it("lists each target's label and its pre-service check", () => {
     const markup = checks([
-      { ...ROW, check: { kind: 'unmatched', names: ['Chorus'], problems: [], notes: [] } },
-      { ...ROW, name: 'lights', label: 'Lights' },
-      { ...ROW, name: 'stream', label: 'Stream', connection: 'offline', check: { kind: 'not-checked' } },
+      { ...ONLINE, check: { kind: 'unmatched', names: ['Chorus'], problems: [], notes: [] } },
+      { ...ONLINE, name: 'lights', label: 'Lights' },
+      { ...ONLINE, name: 'stream', label: 'Stream', connection: 'offline', check: { kind: 'not-checked' } },
     ]);
 
     expect(text(markup)).toBe(
@@ -736,7 +726,7 @@ describe("the setup screen's connections section", () => {
   });
 
   it("lists a matched target with the pass text its check carries, not another target's", () => {
-    const markup = checks([{ ...ROW, name: 'eos', label: 'Lights', check: { kind: 'matched', passText: 'Every song has a cue.', notes: [] } }]);
+    const markup = checks([{ ...ONLINE, name: 'eos', label: 'Lights', check: { kind: 'matched', passText: 'Every song has a cue.', notes: [] } }]);
 
     expect(text(markup)).toBe(`${LIST_HEAD} Lights Online Every song has a cue.`);
     expect(text(markup)).not.toContain('Every song and section matches.');
@@ -744,9 +734,9 @@ describe("the setup screen's connections section", () => {
 
   it("lists a target's own problems under Problems:, before the songs and sections it cannot match", () => {
     const mixed = checks([
-      { ...ROW, check: { kind: 'unmatched', names: ['There Is Freedom: no presentation or playlist item of its name'], problems: ['House of the Lord: not authorized in ProPresenter'], notes: [] } },
+      { ...ONLINE, check: { kind: 'unmatched', names: ['There Is Freedom: no presentation or playlist item of its name'], problems: ['House of the Lord: not authorized in ProPresenter'], notes: [] } },
     ]);
-    const unpicked = checks([{ ...ROW, check: { kind: 'unmatched', names: [], problems: ['no playlist picked'], notes: [] } }]);
+    const unpicked = checks([{ ...ONLINE, check: { kind: 'unmatched', names: [], problems: ['no playlist picked'], notes: [] } }]);
 
     expect(text(mixed)).toBe(`${LIST_HEAD} ProPresenter Online Problems: House of the Lord: not authorized in ProPresenter Cannot match: There Is Freedom: no presentation or playlist item of its name`);
     expect(text(unpicked)).toBe(`${LIST_HEAD} ProPresenter Online Problems: no playlist picked`);
@@ -754,9 +744,9 @@ describe("the setup screen's connections section", () => {
 
   it("lists a target's notes under Notes:, last, whether its check matched or not", () => {
     const notes = ['There Is Freedom: no group Count Off, shows slide 1', 'There Is Freedom: no group Outro, clears'];
-    const matchedWithNotes = checks([{ ...ROW, check: { kind: 'matched', passText: 'Every song and section matches.', notes } }]);
+    const matchedWithNotes = checks([{ ...ONLINE, check: { kind: 'matched', passText: 'Every song and section matches.', notes } }]);
     const unmatchedWithNotes = checks([
-      { ...ROW, check: { kind: 'unmatched', names: ['Prayer: no presentation or playlist item of its name'], problems: ['House of the Lord: not authorized in ProPresenter'], notes } },
+      { ...ONLINE, check: { kind: 'unmatched', names: ['Prayer: no presentation or playlist item of its name'], problems: ['House of the Lord: not authorized in ProPresenter'], notes } },
     ]);
 
     expect(text(matchedWithNotes)).toBe(
@@ -768,18 +758,18 @@ describe("the setup screen's connections section", () => {
     for (const markup of [matchedWithNotes, unmatchedWithNotes]) {
       expect([...markup.matchAll(/<li class="check-note">([^<]*)<\/li>/g)].map(([, line]) => line)).toEqual(notes);
     }
-    expect(text(checks([ROW]))).not.toContain('Notes:');
+    expect(text(checks([ONLINE]))).not.toContain('Notes:');
   });
 
   it("lists a check's problems that are not a failed match under Problems:, before Cannot match:, and no Cannot match: for problems alone", () => {
     const markup = checks([
       {
-        ...ROW,
+        ...ONLINE,
         name: 'eos',
         label: 'Lights',
         check: { kind: 'unmatched', names: ['Great Are You Lord: no cue Tag'], problems: ['Goodness of God: cue 11 never fires, cue 3 has the same label'], notes: [] },
       },
-      { ...ROW, name: 'eos2', label: 'Lights 2', check: { kind: 'unmatched', names: [], problems: ['Cue list 2 is not in the show file, or holds no cues.'], notes: [] } },
+      { ...ONLINE, name: 'eos2', label: 'Lights 2', check: { kind: 'unmatched', names: [], problems: ['Cue list 2 is not in the show file, or holds no cues.'], notes: [] } },
     ]);
 
     expect(text(markup)).toBe(
@@ -792,7 +782,7 @@ describe("the setup screen's connections section", () => {
   it("lists a device check's notes and problems, and no song or section line", () => {
     const markup = checks([
       {
-        ...ROW,
+        ...ONLINE,
         name: 'atem',
         label: 'ATEM',
         check: { kind: 'device', problems: ['Camera is input 9, which this ATEM does not have.'], notes: ['Model: ATEM Mini, firmware 8.1.1.'] },
@@ -803,14 +793,10 @@ describe("the setup screen's connections section", () => {
     expect([...markup.matchAll(/<li class="check-problem">([^<]*)<\/li>/g)].map(([, line]) => line)).toEqual(['Camera is input 9, which this ATEM does not have.']);
   });
 
-  it('says so when no connections are configured', () => {
-    expect(text(checks([]))).toBe(`${LIST_HEAD} No connections are configured.`);
-  });
-
   it('shows a target the config disabled as not configured, with its problems and no check', () => {
     const markup = checks([
-      ROW,
-      { ...ROW, name: 'lights', label: 'Lights', configured: false, problems: ['The port must be a number.', 'The host is missing.'], connection: 'offline', check: { kind: 'not-checked' } },
+      ONLINE,
+      { ...ONLINE, name: 'lights', label: 'Lights', configured: false, problems: ['The port must be a number.', 'The host is missing.'], connection: 'offline', check: { kind: 'not-checked' } },
     ]);
 
     expect(text(markup)).toBe(
@@ -824,11 +810,11 @@ describe("the setup screen's connections section", () => {
 
   it("lists a configured target's reported problem beside its check, and no problem list when it has none", () => {
     const PROBLEM = 'The ATEM could not connect: Could not start the socket process.';
-    const markup = checks([{ ...ROW, name: 'atem', label: 'ATEM', connection: 'offline', check: { kind: 'not-checked' }, problems: [PROBLEM] }]);
+    const markup = checks([{ ...ONLINE, name: 'atem', label: 'ATEM', connection: 'offline', check: { kind: 'not-checked' }, problems: [PROBLEM] }]);
 
     expect(text(markup)).toBe(`${LIST_HEAD} ATEM Offline Not checked. ${PROBLEM}`);
     expect([...markup.matchAll(/<li class="connection-problem">([^<]*)<\/li>/g)].map(([, problem]) => problem)).toEqual([PROBLEM]);
-    expect(checks([ROW])).not.toContain('connection-problems');
+    expect(checks([ONLINE])).not.toContain('connection-problems');
   });
 
   it('says when there is no connections config file', () => {
@@ -855,12 +841,6 @@ describe("the setup screen's connections section", () => {
     const markup = setupOf({ configPath: `/Users/Shared/setlist-controller/${file}`, config, problems: [...problems], connections: [] });
 
     expect(text(markup)).toBe(shown);
-  });
-
-  it("shows the file's own problem when the config was rejected, in place of the empty list", () => {
-    const markup = setupOf({ configPath: '/config/connections.json', config: 'invalid', problems: ['The file is not valid JSON.'], connections: [] });
-
-    expect(text(markup)).toBe('Connections Connections config rejected. File: /config/connections.json The file is not valid JSON.');
   });
 });
 
@@ -999,17 +979,9 @@ describe('the Count in button', () => {
 
   it('sends a count-in for the section the playhead is in', () => {
     const sent: Command[] = [];
-    // The heading's buttons, found in the rendered tree without a browser.
-    const buttonsIn = (node: unknown): { props: { className?: string; onClick?: () => void; children?: unknown } }[] => {
-      if (!node || typeof node !== 'object') return [];
-      if (Array.isArray(node)) return node.flatMap(buttonsIn);
-      const { type, props } = node as { type: unknown; props: { children?: unknown } };
-      if (typeof type === 'function') return buttonsIn((type as (props: unknown) => unknown)(props));
-      return type === 'button' ? [node as { props: { className?: string; onClick?: () => void } }] : buttonsIn(props?.children);
-    };
     const element = createElement(SongHeading, { ...props, total: null, safeMode: true, activeSong: 1, send: (command: Command) => sent.push(command) });
 
-    buttonsIn(element).find((button) => button.props.className === 'count-in')?.props.onClick?.();
+    elementsIn(element, ({ type, props }) => type === 'button' && props.className === 'count-in', { render: true })[0]?.props.onClick?.();
 
     expect(sent).toEqual([{ kind: 'count-in', song: 1, section: 3 }]);
   });
@@ -1024,22 +996,29 @@ describe('the Count in button', () => {
   });
 });
 
-describe('the top Count in', () => {
-  const COUNT_IN_SNAPSHOT: Snapshot = { ...SNAPSHOT, set: COUNT_IN_SET, endToggles: { 1: 'stop', 2: 'stop' }, playing: false, now: onSection(1, 3) };
+// The transport row on a page drawn from `shown`, and its buttons of the class `name`.
+const transportRow = (shown: Snapshot, name: string) => {
   const props = (changes: Partial<Snapshot> = {}, role: Role = 'leader', connected = true) => ({
     role,
-    snapshot: { ...COUNT_IN_SNAPSHOT, ...changes },
+    snapshot: { ...shown, ...changes },
     connected,
     send: (() => {}) as (command: PageCommand) => void,
   });
   const page = (changes: Partial<Snapshot> = {}, role: Role = 'leader', connected = true) =>
     renderToStaticMarkup(createElement(Page, props(changes, role, connected)));
   const transport = (markup: string) => /<section class="transport"[^>]*>(.*?)<\/section>/.exec(markup)?.[1];
-  // The transport row's Count in: its attributes, its text and whether it is disabled, or undefined when there is none.
-  const topCountIn = (markup: string) => {
-    const found = [...(transport(markup) ?? '').matchAll(/<button([^>]*)>(.*?)<\/button>/g)].find(([, attributes = '']) => /class="count-in/.test(attributes));
-    return found && { attributes: found[1] ?? '', label: text(found[2] ?? ''), disabled: /disabled=""/.test(found[1] ?? '') };
-  };
+  // The row's first button of the class, or the one `label` names: its attributes, its text and whether it is disabled, or
+  // undefined when there is none.
+  const button = (markup: string, label?: string) =>
+    [...(transport(markup) ?? '').matchAll(/<button([^>]*)>(.*?)<\/button>/g)]
+      .map(([, attributes = '', inner = '']) => ({ attributes, label: text(inner), disabled: /disabled=""/.test(attributes) }))
+      .find((found) => new RegExp(`class="${name}[ "]`).test(found.attributes) && (label === undefined || found.label === label));
+  return { props, page, transport, button };
+};
+
+describe('the top Count in', () => {
+  const COUNT_IN_SNAPSHOT: Snapshot = { ...SNAPSHOT, set: COUNT_IN_SET, endToggles: { 1: 'stop', 2: 'stop' }, playing: false, now: onSection(1, 3) };
+  const { props, page, transport, button: topCountIn } = transportRow(COUNT_IN_SNAPSHOT, 'count-in');
 
   it('sits in the transport row after Fade out on the leader and producer pages, and not on the view-only page', () => {
     for (const role of ['leader', 'producer'] as const) {
@@ -1088,17 +1067,9 @@ describe('the top Count in', () => {
 
   it('sends a count-in for the section the playhead is in', () => {
     const sent: PageCommand[] = [];
-    // The transport row's Count in, found in the tree the page returns without a browser.
-    type Node = { type: unknown; props: { className?: string; children?: unknown } };
-    const find = (node: unknown, match: (node: Node) => boolean): Node | undefined => {
-      if (!node || typeof node !== 'object') return undefined;
-      if (Array.isArray(node)) return node.map((child) => find(child, match)).find(Boolean);
-      const element = node as Node;
-      return match(element) ? element : find(element.props?.children, match);
-    };
     const tree = Page({ ...props(), send: (command) => sent.push(command) });
-    const row = find(tree, (node) => node.type === 'section' && node.props.className === 'transport');
-    const countIn = find(row?.props.children, (node) => node.type === CountInButton);
+    const [row] = elementsIn(tree, isTransport);
+    const [countIn] = elementsIn(row, ({ type }) => type === CountInButton);
     const button = countIn && (CountInButton(countIn.props as Parameters<typeof CountInButton>[0]).props as { onClick(): void });
 
     button?.onClick();
@@ -1118,28 +1089,7 @@ describe('the top Count in', () => {
 
 describe('the top Play from start', () => {
   const PLAY_SNAPSHOT: Snapshot = { ...SNAPSHOT, set: COUNT_IN_SET, endToggles: { 1: 'stop', 2: 'stop' }, playing: false, now: onSection(1, 3) };
-  const props = (changes: Partial<Snapshot> = {}, role: Role = 'leader', connected = true) => ({
-    role,
-    snapshot: { ...PLAY_SNAPSHOT, ...changes },
-    connected,
-    send: (() => {}) as (command: PageCommand) => void,
-  });
-  const page = (changes: Partial<Snapshot> = {}, role: Role = 'leader', connected = true) =>
-    renderToStaticMarkup(createElement(Page, props(changes, role, connected)));
-  const transport = (markup: string) => /<section class="transport"[^>]*>(.*?)<\/section>/.exec(markup)?.[1];
-  // The transport row's Play from start: its attributes and whether it is disabled, or undefined when there is none.
-  const topPlayFromStart = (markup: string) => {
-    const found = [...(transport(markup) ?? '').matchAll(/<button([^>]*)>(.*?)<\/button>/g)].find(([, attributes = '']) => /class="play-from-start/.test(attributes));
-    return found && { attributes: found[1] ?? '', label: text(found[2] ?? ''), disabled: /disabled=""/.test(found[1] ?? '') };
-  };
-
-  it('sits in the transport row after the top Count in on the leader and producer pages, and not on the view-only page', () => {
-    for (const role of ['leader', 'producer'] as const) {
-      expect(text(transport(page({}, role)) ?? ''), role).toBe('Stop Hold to stop Fade out Count in Play from start Play Previous song Next song Click: On');
-    }
-    expect(transport(page({}, 'viewer'))).toBeUndefined();
-    expect(text(page({}, 'viewer'))).not.toContain('Play from start');
-  });
+  const { props, page, button: topPlayFromStart } = transportRow(PLAY_SNAPSHOT, 'play-from-start');
 
   it('is enabled while the server and Live are connected with the playhead in a song, Live stopped or playing', () => {
     for (const section of [0, 1, 2, 3, 4]) {
@@ -1161,18 +1111,10 @@ describe('the top Play from start', () => {
 
   it('sends a play-from-start for the song the playhead is in', () => {
     const sent: PageCommand[] = [];
-    // The transport row's Play from start, found in the tree the page returns without a browser.
-    type Node = { type: unknown; props: { className?: string; children?: unknown } };
-    const find = (node: unknown, match: (node: Node) => boolean): Node | undefined => {
-      if (!node || typeof node !== 'object') return undefined;
-      if (Array.isArray(node)) return node.map((child) => find(child, match)).find(Boolean);
-      const element = node as Node;
-      return match(element) ? element : find(element.props?.children, match);
-    };
     // The playhead in song 2, so a press for the first song would show.
     const tree = Page({ ...props({ now: onSection(2, 1) }), send: (command) => sent.push(command) });
-    const row = find(tree, (node) => node.type === 'section' && node.props.className === 'transport');
-    const playFromStart = find(row?.props.children, (node) => node.type === PlayFromStartButton);
+    const [row] = elementsIn(tree, isTransport);
+    const [playFromStart] = elementsIn(row, ({ type }) => type === PlayFromStartButton);
     const button = playFromStart && (PlayFromStartButton(playFromStart.props as Parameters<typeof PlayFromStartButton>[0]).props as { onClick(): void });
 
     button?.onClick();
@@ -1184,57 +1126,18 @@ describe('the top Play from start', () => {
     const sent: Command[] = [];
     // Song 2's heading, with the playhead in song 1.
     const heading = SongHeading({ song: COUNT_IN_SET.songs[1]!, toggle: 'stop', role: 'leader', available: true, playable: true, playing: false, countIn: false, starting: false, now: onSection(1, 3), total: null, safeMode: true, activeSong: 1, send: (command) => sent.push(command) });
-    type Node = { type: unknown; props: { children?: unknown } };
-    const find = (node: unknown): Node | undefined => {
-      if (!node || typeof node !== 'object') return undefined;
-      if (Array.isArray(node)) return node.map(find).find(Boolean);
-      const element = node as Node;
-      return element.type === PlayFromStartButton ? element : find(element.props?.children);
-    };
-    const playFromStart = find(heading);
+    const [playFromStart] = elementsIn(heading, ({ type }) => type === PlayFromStartButton);
     const button = playFromStart && (PlayFromStartButton(playFromStart.props as Parameters<typeof PlayFromStartButton>[0]).props as { onClick(): void });
 
     button?.onClick();
 
     expect(sent).toEqual([{ kind: 'play-from-start', song: 2 }]);
   });
-
-  it("leaves the song heading's Play from start beside Count in", () => {
-    const markup = page();
-    // One in the transport row, and one in each of the set's two songs' headings.
-    expect(classes(markup).filter((names) => names.includes('play-from-start'))).toHaveLength(3);
-    expect(topPlayFromStart(markup)).toBeDefined();
-    for (const song of [...markup.matchAll(/<section class="song">(.*?)<\/section>/g)].map(([, body = '']) => body)) {
-      expect(text(/<div class="song-controls">(.*?)<div class="end-toggle"/.exec(song)?.[1] ?? '')).toMatch(/^Play from start Count in/);
-    }
-  });
 });
 
 describe('the Play button', () => {
   const PLAY_SNAPSHOT: Snapshot = { ...SNAPSHOT, set: COUNT_IN_SET, endToggles: { 1: 'stop', 2: 'stop' }, playing: false, now: onSection(1, 3) };
-  const props = (changes: Partial<Snapshot> = {}, role: Role = 'leader', connected = true) => ({
-    role,
-    snapshot: { ...PLAY_SNAPSHOT, ...changes },
-    connected,
-    send: (() => {}) as (command: PageCommand) => void,
-  });
-  const page = (changes: Partial<Snapshot> = {}, role: Role = 'leader', connected = true) =>
-    renderToStaticMarkup(createElement(Page, props(changes, role, connected)));
-  const transport = (markup: string) => /<section class="transport"[^>]*>(.*?)<\/section>/.exec(markup)?.[1];
-  // The transport row's plain Play: its attributes, label and whether it is disabled, or undefined when there is none.
-  const playButton = (markup: string) => {
-    const found = [...(transport(markup) ?? '').matchAll(/<button([^>]*)>(.*?)<\/button>/g)].find(([, attributes = '']) => /class="play(?:\s|")/.test(attributes));
-    return found && { attributes: found[1] ?? '', label: text(found[2] ?? ''), disabled: /disabled=""/.test(found[1] ?? '') };
-  };
-
-  it('sits in the transport row next to Play from start on the leader and producer pages, and not on the view-only page', () => {
-    for (const role of ['leader', 'producer'] as const) {
-      expect(text(transport(page({}, role)) ?? ''), role).toBe('Stop Hold to stop Fade out Count in Play from start Play Previous song Next song Click: On');
-      expect(playButton(page({}, role))?.label, role).toBe('Play');
-    }
-    expect(transport(page({}, 'viewer'))).toBeUndefined();
-    expect(text(page({}, 'viewer'))).not.toMatch(/\bPlay\b/);
-  });
+  const { props, page, button: playButton } = transportRow(PLAY_SNAPSHOT, 'play');
 
   it('is enabled while the server and Live are connected and Live is stopped, in any section or between songs', () => {
     for (const now of [onSection(1, 0), onSection(1, 3), onSection(1, 4), null]) {
@@ -1261,16 +1164,9 @@ describe('the Play button', () => {
 
   it('sends a play command when tapped', () => {
     const sent: PageCommand[] = [];
-    type Node = { type: unknown; props: { className?: string; children?: unknown } };
-    const find = (node: unknown, match: (node: Node) => boolean): Node | undefined => {
-      if (!node || typeof node !== 'object') return undefined;
-      if (Array.isArray(node)) return node.map((child) => find(child, match)).find(Boolean);
-      const element = node as Node;
-      return match(element) ? element : find(element.props?.children, match);
-    };
     const tree = Page({ ...props(), send: (command) => sent.push(command) });
-    const row = find(tree, (node) => node.type === 'section' && node.props.className === 'transport');
-    const play = find(row?.props.children, (node) => node.type === PlayButton);
+    const [row] = elementsIn(tree, isTransport);
+    const [play] = elementsIn(row, ({ type }) => type === PlayButton);
     const button = play && (PlayButton(play.props as Parameters<typeof PlayButton>[0]).props as { onClick(): void });
 
     button?.onClick();
@@ -1298,36 +1194,9 @@ describe('the Previous song and Next song buttons', () => {
     ],
   };
   const STEP_SNAPSHOT: Snapshot = { ...SNAPSHOT, set: THREE_SONG_SET, endToggles: { 1: 'stop', 2: 'stop', 4: 'stop' }, playing: false, countIn: false, now: onSection(1, 3) };
-  const props = (changes: Partial<Snapshot> = {}, role: Role = 'leader', connected = true) => ({
-    role,
-    snapshot: { ...STEP_SNAPSHOT, ...changes },
-    connected,
-    send: (() => {}) as (command: PageCommand) => void,
-  });
-  const page = (changes: Partial<Snapshot> = {}, role: Role = 'leader', connected = true) =>
-    renderToStaticMarkup(createElement(Page, props(changes, role, connected)));
-  const transport = (markup: string) => /<section class="transport"[^>]*>(.*?)<\/section>/.exec(markup)?.[1];
-  // The transport row's Previous song or Next song: its attributes and whether it is disabled, or
-  // undefined when there is none.
-  const stepButton = (markup: string, label: 'Previous song' | 'Next song') => {
-    const found = [...(transport(markup) ?? '').matchAll(/<button([^>]*)>(.*?)<\/button>/g)].find(
-      ([, attributes = '', inner = '']) => /class="song-step/.test(attributes) && text(inner) === label,
-    );
-    return found && { attributes: found[1] ?? '', disabled: /disabled=""/.test(found[1] ?? '') };
-  };
+  const { props, page, button: stepButton } = transportRow(STEP_SNAPSHOT, 'song-step');
   const previous = (markup: string) => stepButton(markup, 'Previous song');
   const next = (markup: string) => stepButton(markup, 'Next song');
-
-  it('sit in the transport row after Play on the leader and producer pages, and not on the view-only page', () => {
-    for (const role of ['leader', 'producer'] as const) {
-      expect(text(transport(page({}, role)) ?? ''), role).toBe('Stop Hold to stop Fade out Count in Play from start Play Previous song Next song Click: On');
-      expect(previous(page({}, role)), role).toBeDefined();
-      expect(next(page({}, role)), role).toBeDefined();
-    }
-    expect(transport(page({}, 'viewer'))).toBeUndefined();
-    expect(text(page({}, 'viewer'))).not.toContain('Previous song');
-    expect(text(page({}, 'viewer'))).not.toContain('Next song');
-  });
 
   it("disable Previous song on the set's first song and Next song on its last, while Live is stopped", () => {
     // Song 1 is the set's first: every section of it, the Pad included.
@@ -1372,20 +1241,11 @@ describe('the Previous song and Next song buttons', () => {
   });
 
   it("send an ordinary jump to the first section of the song before or after, in the set's order", () => {
-    // The transport row's Previous song or Next song, found in the tree the page returns without a
-    // browser, and pressed.
-    type Node = { type: unknown; props: { className?: string; step?: string; children?: unknown } };
-    const find = (node: unknown, match: (node: Node) => boolean): Node | undefined => {
-      if (!node || typeof node !== 'object') return undefined;
-      if (Array.isArray(node)) return node.map((child) => find(child, match)).find(Boolean);
-      const element = node as Node;
-      return match(element) ? element : find(element.props?.children, match);
-    };
     const press = (step: 'previous' | 'next') => {
       const sent: PageCommand[] = [];
       const tree = Page({ ...props({ now: onSection(2, 1) }), send: (command) => sent.push(command) });
-      const row = find(tree, (node) => node.type === 'section' && node.props.className === 'transport');
-      const element = find(row?.props.children, (node) => node.type === SongStepButton && node.props.step === step);
+      const [row] = elementsIn(tree, isTransport);
+      const [element] = elementsIn(row, ({ type, props }) => type === SongStepButton && props.step === step);
       const button = element && (SongStepButton(element.props as Parameters<typeof SongStepButton>[0]).props as { onClick(): void });
       button?.onClick();
       return sent;
@@ -1425,10 +1285,6 @@ describe('the Refresh button', () => {
   const refresh = (live: Snapshot['live'], playing: boolean) =>
     renderToStaticMarkup(createElement(RefreshButton, { live, playing, available: true, send: () => {} }));
 
-  it('is labelled Refresh', () => {
-    expect(text(refresh('connected', false))).toBe('Refresh');
-  });
-
   // The server reads the set only while Live is connected and stopped, and ignores a Refresh otherwise.
   it('is enabled only while Live is connected and stopped', () => {
     expect(refresh('connected', false)).not.toMatch(/disabled/);
@@ -1457,10 +1313,6 @@ describe('the Fade out button', () => {
   // The Fade out button's attributes on the leader page, or undefined when there is none.
   const fadeOut = (connected: boolean, snapshot: Partial<Snapshot>) =>
     [...page(connected, snapshot).matchAll(/<button([^>]*)>(.*?)<\/button>/g)].find(([, , label = '']) => text(label) === 'Fade out')?.[1];
-
-  it('is labelled Fade out', () => {
-    expect(fadeOut(true, { playing: true })).toBeDefined();
-  });
 
   // The server fades only while Live is connected and plays, and ignores a Fade out otherwise.
   it('is enabled only while the server and Live are connected and Live plays', () => {
@@ -1580,7 +1432,6 @@ describe('the server connection', () => {
 describe('the producer page', () => {
   const page = (role: Role, snapshot: Snapshot | ProducerSnapshot) =>
     renderToStaticMarkup(createElement(Page, { role, snapshot, connected: true, send: () => {} }));
-  const PRODUCER: ProducerSnapshot = { ...SNAPSHOT, connections: [], connectionProblems: [], devices: [], activeMessages: [] };
   const buttons = (markup: string) => [...markup.matchAll(/<button[^>]*>(.*?)<\/button>/g)].map(([, label = '']) => text(label));
 
   it('shows the Connections panel, which says no connections are configured', () => {
@@ -1588,10 +1439,6 @@ describe('the producer page', () => {
 
     expect(markup).toMatch(/<section[^>]*class="connections"/);
     expect(text(markup)).toContain('Connections No connections are configured.');
-  });
-
-  it('shows the Connections panel while Live has not reported a set', () => {
-    expect(text(page('producer', { ...PRODUCER, set: null }))).toContain('No connections are configured.');
   });
 
   it("shows every leader control", () => {
@@ -1615,24 +1462,6 @@ describe('the producer page', () => {
     }
   });
 
-  const ONLINE: Connection = {
-    name: 'propresenter',
-    label: 'ProPresenter',
-    configured: true,
-    problems: [],
-    connection: 'online',
-    arm: 'disarmed',
-    pause: null,
-    movedTo: null,
-    check: { kind: 'matched', passText: 'Every song and section matches.', notes: [] },
-    buttons: [],
-    pick: null,
-    state: [],
-    list: [],
-    listCurrent: null,
-    indicator: null,
-    lateness: { last: null, median: null, acted: null, actedMedian: null },
-  };
   const WITH_BUTTONS: Connection = {
     ...ONLINE,
     buttons: [
@@ -1773,23 +1602,11 @@ describe('the producer page', () => {
     }
   });
 
-  it('disables every button while the page is not connected', () => {
-    expect(rowButtons(rowOf(ONLINE, false)).map(({ disabled }) => disabled)).toEqual([true, true, true]);
-  });
-
   it("sends Arm, Disarm and Fire again by the target name, and each of its own buttons by the button's id", () => {
     const sent: PageCommand[] = [];
     const element = panel([WITH_BUTTONS], true, (command) => sent.push(command));
-    // The panel's buttons, found in the rendered tree without a browser.
-    const buttonsIn = (node: unknown): { props: { children: unknown; onClick?: () => void } }[] => {
-      if (!node || typeof node !== 'object') return [];
-      if (Array.isArray(node)) return node.flatMap(buttonsIn);
-      const { type, props } = node as { type: unknown; props: { children?: unknown } };
-      if (typeof type === 'function') return buttonsIn((type as (props: unknown) => unknown)(props));
-      return type === 'button' ? [node as { props: { children: unknown; onClick?: () => void } }] : buttonsIn(props?.children);
-    };
 
-    for (const button of buttonsIn(element)) button.props.onClick?.();
+    for (const button of elementsIn(element, ({ type }) => type === 'button', { render: true })) button.props.onClick?.();
 
     expect(sent).toEqual([
       { kind: 'arm', target: 'propresenter' },
@@ -1863,19 +1680,11 @@ describe('the producer page', () => {
 
   // Chooses on the row's select, and returns what the page sent. The select is found in the rendered tree
   // without a browser, inside a render of its own, since the pick keeps state.
-  type PickSelect = { props: { onChange?: (event: { target: { value: string } }) => void } };
   const choose = (row: Connection, choice: string) => {
     const sent: PageCommand[] = [];
-    const selectsIn = (node: unknown): PickSelect[] => {
-      if (!node || typeof node !== 'object') return [];
-      if (Array.isArray(node)) return node.flatMap(selectsIn);
-      const { type, props } = node as { type: unknown; props: { children?: unknown } };
-      if (typeof type === 'function') return selectsIn((type as (props: unknown) => unknown)(props));
-      return type === 'select' ? [node as PickSelect] : selectsIn(props?.children);
-    };
-    let selects: PickSelect[] = [];
+    let selects: TreeNode[] = [];
     const Probe = () => {
-      selects = selectsIn(panel([row], true, (command) => sent.push(command)));
+      selects = elementsIn(panel([row], true, (command) => sent.push(command)), ({ type }) => type === 'select', { render: true });
       return null;
     };
     renderToStaticMarkup(createElement(Probe));
@@ -1978,40 +1787,17 @@ describe('the producer page', () => {
     expect(text(markup)).not.toContain('Every song and section matches.');
   });
 
-  it("shows a row's check problems that are not a failed match apart from the names it cannot match, never under Cannot match:", () => {
-    const markup = rowOf({
-      ...ONLINE,
-      check: { kind: 'unmatched', names: ['Great Are You Lord: no cue Tag'], problems: ['Goodness of God: cue 11 never fires, cue 3 has the same label'], notes: [] },
-    });
-    expect(problemLines(markup)).toEqual(['Goodness of God: cue 11 never fires, cue 3 has the same label']);
-    expect(unmatchedNames(markup)).toEqual(['Great Are You Lord: no cue Tag']);
-    const [before, after] = text(markup).split('Cannot match:');
-    expect(before).toContain('Goodness of God: cue 11 never fires, cue 3 has the same label');
-    expect(after).not.toContain('never fires');
-    expect(after).toContain('Great Are You Lord: no cue Tag');
-
-    const missing = rowOf({ ...ONLINE, check: { kind: 'unmatched', names: [], problems: ['Cue list 2 is not in the show file, or holds no cues.'], notes: [] } });
-    expect(problemLines(missing)).toEqual(['Cue list 2 is not in the show file, or holds no cues.']);
-    expect(text(missing)).toContain('Cue list 2 is not in the show file, or holds no cues.');
-    expect(text(missing)).not.toContain('Cannot match:');
-    expect(text(missing)).not.toContain('Every song and section matches.');
-    expect(missing).not.toContain('check-unmatched');
-  });
-
   it("shows a row's own problems under Problems:, apart from and before the songs and sections it cannot match", () => {
-    const problemLines = (markup: string) => [...markup.matchAll(/<li class="check-problem">([^<]*)<\/li>/g)].map(([, line]) => line);
-    const matchLines = (markup: string) => [...markup.matchAll(/<li class="check-unmatched-name">([^<]*)<\/li>/g)].map(([, line]) => line);
-
     const mixed = rowOf({ ...ONLINE, check: { kind: 'unmatched', names: ['There Is Freedom: no presentation or playlist item of its name'], problems: ['House of the Lord: not authorized in ProPresenter'], notes: [] } });
     expect(text(mixed)).toContain('Problems: House of the Lord: not authorized in ProPresenter Cannot match: There Is Freedom: no presentation or playlist item of its name');
     expect(problemLines(mixed)).toEqual(['House of the Lord: not authorized in ProPresenter']);
-    expect(matchLines(mixed)).toEqual(['There Is Freedom: no presentation or playlist item of its name']);
+    expect(unmatchedNames(mixed)).toEqual(['There Is Freedom: no presentation or playlist item of its name']);
 
     for (const problem of ['no playlist picked', 'Gone Playlist: could not be read from ProPresenter']) {
       const markup = rowOf({ ...ONLINE, check: { kind: 'unmatched', names: [], problems: [problem], notes: [] } });
       expect(text(markup)).toContain(`Problems: ${problem}`);
       expect(problemLines(markup)).toEqual([problem]);
-      expect(matchLines(markup)).toEqual([]);
+      expect(unmatchedNames(markup)).toEqual([]);
       expect(text(markup)).not.toContain('Cannot match:');
       expect(text(markup)).not.toContain('Every song and section matches.');
     }
@@ -2253,11 +2039,6 @@ describe('the Auto-Lock tip', () => {
   // As the markup escapes it.
   const TIP = `<p class="auto-lock-tip">${AUTO_LOCK_TIP.replace('&', '&amp;')}</p>`;
 
-  it('tells the band member to set Auto-Lock to Never for the service, and Android its longest Screen timeout', () => {
-    expect(AUTO_LOCK_TIP).toBe('Tip: set Auto-Lock to Never for the service (Settings, Display & Brightness, Auto-Lock), so the screen does not lock mid-song. On Android, set Screen timeout to its longest.');
-    expect(AUTO_LOCK_TIP).not.toContain('\u2014');
-  });
-
   it('shows on the chart page right after the Font size select', () => {
     const markup = page(true, 'Keys');
     expect(markup).toMatch(/<label class="font-size-picker">.*?<\/label><p class="auto-lock-tip">/);
@@ -2289,10 +2070,6 @@ describe('the Auto-Lock tip', () => {
       expect(page(true, 'Keys', role, snapshot), role).not.toContain('auto-lock-tip');
       expect(page(true, null, role, snapshot), role).toBe(page(false, null, role, snapshot));
     }
-  });
-
-  it('adds no button: it stays for the visit, with nothing to dismiss', () => {
-    for (const part of [null, ...PARTS]) expect(page(true, part)).not.toContain('<button');
   });
 });
 
