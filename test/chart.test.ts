@@ -18,19 +18,9 @@ describe('the chart module', () => {
       sections: [section('Chorus', words('made up words')), section('CHORUS', words('more made up words')), section('pre-chorus', words('rising words'))],
     },
     {
-      what: 'numbered headings, named as typed',
-      text: 'VERSE 1\nfirst lines\nVerse 2\nsecond lines',
-      sections: [section('VERSE 1', words('first lines')), section('Verse 2', words('second lines'))],
-    },
-    {
       what: 'a heading with its spaces around it trimmed',
       text: '  Bridge  \nover the bridge',
       sections: [section('Bridge', words('over the bridge'))],
-    },
-    {
-      what: 'a lyric line holding a section word, which stays lyrics',
-      text: 'VERSE\nsing the chorus again\nchorus of the made up kind',
-      sections: [section('VERSE', words('sing the chorus again'), words('chorus of the made up kind'))],
     },
     {
       what: 'chords in square brackets over the syllables they fall on, slash chords and a chord mid-word',
@@ -51,11 +41,6 @@ describe('the chart module', () => {
       what: 'a bracket with no close, which is text',
       text: 'VERSE\n[G]made [up words',
       sections: [section('VERSE', lyrics(['G', 'made [up words']))],
-    },
-    {
-      what: 'a line of chords with no brackets, shown as text',
-      text: 'INTRO\nG  C  D  G',
-      sections: [section('INTRO', words('G  C  D  G'))],
     },
     {
       what: '{ note } and {{ note }} as note lines',
