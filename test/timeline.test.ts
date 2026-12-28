@@ -136,6 +136,30 @@ describe('timeline layout geometry', () => {
     expect(layout.songs[1]!.left).toBe(288);
     expect(layout.sections[1]!.width).toBe(288);
   });
+
+  it('sizes a silent gap before a song in another meter using the entered song meter', () => {
+    const set: SetList = {
+      songs: [
+        {
+          number: 1,
+          title: 'Four',
+          sections: [{ name: 'Verse', time: 0, end: 16, cue: 0 }],
+          end: 16,
+          endCue: 1,
+        },
+        {
+          number: 2,
+          title: 'Six Eight',
+          sections: [{ name: 'Intro', time: 28, end: 40, cue: 2 }],
+          end: 40,
+          endCue: 3,
+        },
+      ],
+      warnings: [],
+    };
+    const [gap] = buildTimeline(set, { 1: 4, 2: 3 }).gaps;
+    expect(gap!.width).toBe(288);
+  });
 });
 
 describe('leader view switcher and Timeline markup', () => {
