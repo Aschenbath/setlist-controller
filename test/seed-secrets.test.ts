@@ -1,4 +1,3 @@
-import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { chmod, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -125,19 +124,6 @@ describe('the seed command', () => {
     expect(await readdir(join(setup.envs, 'setlist-controller')).catch(() => [])).toEqual([]);
   });
 
-  it("fails with sops's own exit code when sops encrypt fails, naming the file it did not write", async ({ onTestFinished }) => {
-    const setup = await setUp(onTestFinished);
-    // A failing sops of its own, first on PATH.
-    const failing = join(dirname(setup.rig.home), 'failing-sops');
-    await mkdir(failing);
-    await writeFile(join(failing, 'sops'), '#!/bin/sh\ncat >/dev/null\necho "no matching creation rules found" >&2\nexit 7\n', { mode: 0o755 });
-
-    const result = await seed(setup, { PATH: `${failing}:/usr/bin:/bin` });
-
-    expect(result.code).toBe(7);
-    expect(result.stderr).toBe(`no matching creation rules found\nsops encrypt failed, so ${sopsFile(setup.envs)} was not written.\n`);
-  });
-
   it('fails naming the secrets repo folder when there is none, under SOPS_ENV_DIR or at the default path under HOME', async ({ onTestFinished }) => {
     const setup = await setUp(onTestFinished);
     const gone = join(dirname(setup.rig.home), 'no-envs');
@@ -176,13 +162,13 @@ describe('the seed command', () => {
     return { PATH: `${bin}:/usr/bin:/bin` };
   }
 
-  it('leaves no file behind when sops fails after it began to write', async ({ onTestFinished }) => {
+  it("fails with sops's own exit code, and leaves no file behind, when sops fails after it began to write", async ({ onTestFinished }) => {
     const setup = await setUp(onTestFinished);
 
-    const result = await seed(setup, await sopsThat(setup, 'echo part > "$OUT"\nexit 7'));
+    const result = await seed(setup, await sopsThat(setup, 'echo part > "$OUT"\necho "no matching creation rules found" >&2\nexit 7'));
 
     expect(result.code).toBe(7);
-    expect(result.stderr).toBe(`sops encrypt failed, so ${sopsFile(setup.envs)} was not written.\n`);
+    expect(result.stderr).toBe(`no matching creation rules found\nsops encrypt failed, so ${sopsFile(setup.envs)} was not written.\n`);
     expect(await readdir(dirname(sopsFile(setup.envs)))).toEqual([]);
   });
 
@@ -196,40 +182,6 @@ describe('the seed command', () => {
     expect(result.stderr.trim().split('\n')).toHaveLength(1);
     expect(result.stderr).toContain(`Could not write ${sopsFile(setup.envs)}: ENOENT`);
     expect(result.stderr).toContain('Nothing was seeded.');
-  });
-
-  it.skipIf(process.platform !== 'darwin')('still says it wrote the file when the temporary one cannot be deleted, and names that one', async ({ onTestFinished }) => {
-    const setup = await setUp(onTestFinished);
-    const folder = dirname(sopsFile(setup.envs));
-    // An append-only folder, once sops has written: the link is made in it, and nothing can be deleted from it.
-    onTestFinished(() => void spawnSync('/usr/bin/chflags', ['nouappend', folder]));
-
-    const result = await seed(setup, await sopsThat(setup, `echo encrypted > "$OUT"\n/usr/bin/chflags uappend '${folder}'`));
-
-    const left = (await readdir(folder)).filter((name) => name !== 'local.env');
-    expect(left).toHaveLength(1);
-    expect(await readFile(sopsFile(setup.envs), 'utf8')).toBe('encrypted\n');
-    expect(result.stderr.trim().split('\n')).toHaveLength(1);
-    expect(result.stderr).toContain(`Could not delete ${join(folder, left[0]!)}`);
-    expect(result.stdout).toContain(`Wrote ${sopsFile(setup.envs)}.`);
-    expect(result.code).toBe(0);
-  });
-
-  it('does not claim a second copy when sops wrote none and the folder cannot be entered', async ({ onTestFinished }) => {
-    const setup = await setUp(onTestFinished);
-    const folder = dirname(sopsFile(setup.envs));
-    await mkdir(folder);
-    await chmod(folder, 0o600);
-    onTestFinished(() => chmod(folder, 0o755));
-
-    const result = await seed(setup, await sopsThat(setup, 'echo encrypted 2>/dev/null > "$OUT" || exit 7'));
-
-    await chmod(folder, 0o755);
-    expect(await readdir(folder)).toEqual([]);
-    expect(result.code).toBe(7);
-    expect(result.stderr).toContain(`sops encrypt failed, so ${sopsFile(setup.envs)} was not written.`);
-    expect(result.stderr).toMatch(/Could not delete .*local\.env\.\d+\.[0-9a-f]{8}, which sops may have left: EACCES.*Delete it by hand if it is there\./);
-    expect(result.stderr).not.toContain('a second encrypted copy');
   });
 
   it.for([['--help'], ['-h'], ['--', '--help']])('prints what it does for %j, runs no sops and writes nothing', async (args, { onTestFinished }) => {

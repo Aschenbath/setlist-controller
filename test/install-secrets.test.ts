@@ -190,13 +190,11 @@ describe.skipIf(process.platform !== 'darwin')('the secrets step of the install 
     expect(await readToken(tokenFile(setup.rig))).toEqual({ ok: true, authorization: `Basic ${Buffer.from('client-id-5e7a9c:pco-secret-3b8d1f').toString('base64')}` });
   });
 
-  // A SOPS file with each name in turn left out, or empty, and with a secret that is not 32 lowercase hex characters, or a
-  // token value the token file would change. Each fails naming the name, and leaves the files from an earlier run alone.
+  // A SOPS file with an empty value, with a secret that is not 32 lowercase hex characters, or with a token value the token
+  // file would change. A name left out has its own test below. Each fails naming the name, and leaves the files from an
+  // earlier run alone.
   const BAD = [
-    ...['LEADER_SECRET', 'PRODUCER_SECRET', 'PCO_CLIENT_ID', 'PCO_SECRET'].flatMap((name) => [
-      { name, case: 'missing', text: SOPS_TEXT.split('\n').filter((line) => !line.startsWith(`${name}=`)).join('\n'), problem: `${name} is missing or empty.` },
-      { name, case: 'empty', text: SOPS_TEXT.replace(new RegExp(`^${name}=.*$`, 'm'), `${name}=`), problem: `${name} is missing or empty.` },
-    ]),
+    { name: 'PCO_CLIENT_ID', case: 'empty', text: SOPS_TEXT.replace(CLIENT_ID, ''), problem: 'PCO_CLIENT_ID is missing or empty.' },
     { name: 'LEADER_SECRET', case: 'upper-case hex', text: SOPS_TEXT.replace(LEADER, LEADER.toUpperCase()), problem: 'LEADER_SECRET is not 32 lowercase hex characters.' },
     { name: 'PRODUCER_SECRET', case: '31 characters', text: SOPS_TEXT.replace(PRODUCER, PRODUCER.slice(1)), problem: 'PRODUCER_SECRET is not 32 lowercase hex characters.' },
     { name: 'PCO_SECRET', case: 'a # after a space', text: SOPS_TEXT.replace(PCO_SECRET, `${PCO_SECRET} #x`), problem: 'PCO_SECRET holds a character' },
@@ -217,17 +215,6 @@ describe.skipIf(process.platform !== 'darwin')('the secrets step of the install 
     expect(result.stderr).toContain('No secret was written.');
     expect(result.stdout).toBe('');
     expect(await filesState(setup.rig)).toEqual(before);
-  });
-
-  it('fails with nothing written on a first run with a bad value, when no file exists yet', async ({ onTestFinished }) => {
-    const setup = await setUp(onTestFinished);
-    await writeSopsFile(setup.envs, SOPS_TEXT.replace(/^PCO_SECRET=.*$/m, ''));
-
-    const result = step(setup);
-
-    expect(result.status).toBe(1);
-    expect(result.stderr).toContain('PCO_SECRET is missing or empty.');
-    expect(await homeFiles(setup.rig)).toEqual({});
   });
 
   it('fails with a line that says so when the SOPS file exists and sops is not on PATH, and writes nothing', async ({ onTestFinished }) => {

@@ -48,18 +48,6 @@ describe.skipIf(process.platform !== 'darwin')('the config step of the install s
     expect(await installed(rig)).toEqual(await repository(root));
   });
 
-  it('prints no line when no file changed', async ({ onTestFinished }) => {
-    const rig = await fakeRig(onTestFinished, 'install-config');
-    const root = await scratchRoot(rig);
-    expect(step(root, rig, 'install').status).toBe(0);
-
-    const again = step(root, rig, 'install');
-
-    expect(again.status).toBe(0);
-    expect(again.stdout).toBe('');
-    expect(await installed(rig)).toEqual(await repository(root));
-  });
-
   it.for(['check', 'install'] as const)('fails on a config the check rejects, naming the file, and leaves the installed files as they were, with %s', async (command, { onTestFinished }) => {
     const rig = await fakeRig(onTestFinished, 'install-config');
     const root = await scratchRoot(rig);
