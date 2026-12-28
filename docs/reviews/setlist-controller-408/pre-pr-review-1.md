@@ -275,3 +275,15 @@ tests added: 0 · green against `$BASE` (assert nothing new): not run (non-Claud
 
 ## Verdict
 **Not ready to open PR.** Gate: fix **Finding 1 (MEDIUM)** and **Finding 2 (MEDIUM)** before opening the PR so every deleted test in production/secrets paths has a surviving test that fails for the same mistake and every fallback path keeps its failure test. **Finding 3 (LOW)** can be restored in the same pass or accepted as a follow-up / documented helper-script cut.
+
+## Remediation: 2026-12-27
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `5d75939a` | the two restored tests in `test/seed-secrets.test.ts` fail with the `.catch` on the delete removed, and pass on the real code | 0 new, 1 restored with its test | fixed |
+| 2 (MEDIUM) | `51c2878c` | the restored test in `test/atem.test.ts` is the only one that fails when a Start's failure is swallowed after a refused name, and passes on the real code | 0 | fixed |
+| 3 (LOW) | not fixed | | | deferred |
+
+## Approach decisions
+
+- A removed test that alone holds an error path comes back as it was, rather than as a new test.
