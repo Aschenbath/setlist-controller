@@ -137,6 +137,19 @@ describe('the display a device stores for each part', () => {
     }
   });
 
+  it('keeps a display stored for one part away from the other parts and from the part key', () => {
+    const storage = mapStorage();
+    storePart(storage, 'Keys');
+    storeDisplay(storage, 'Keys', 'section-map');
+    expect(readDisplay(storage, 'Keys')).toBe('section-map');
+    expect(readDisplay(storage, 'Vocals')).toBe('lyrics-only');
+    expect(readDisplay(storage, 'Guitar')).toBe('chords-over-lyrics');
+    expect(readPart(storage)).toBe('Keys');
+    storeDisplay(storage, 'Vocals', 'chords-over-lyrics');
+    expect(readDisplay(storage, 'Keys')).toBe('section-map');
+    expect(readDisplay(storage, 'Vocals')).toBe('chords-over-lyrics');
+  });
+
   it("reads a stored value that is not a display as the part's default", () => {
     const storage = mapStorage();
     storeDisplay(storage, 'Vocals', 'section-map');
