@@ -27,6 +27,7 @@ describe('the chart module shows a capo in its shape key', () => {
     { what: 'stems in Ab, capo 1, in G shapes', chart: IN_AB, chartKey: 'Ab', stemsKey: 'Ab', capo: 1, expected: ['G', 'C', 'D/F#', 'Em', 'Am7', 'F', 'Bb'] },
     { what: 'stems in A, capo 7, in D shapes', chart: IN_A, chartKey: 'A', stemsKey: 'A', capo: 7, expected: ['D', 'G', 'A/C#', 'Bm', 'Em7', 'C', 'F'] },
     { what: 'a chart in G for stems in Bb, capo 3, back in G shapes as typed', chart: IN_G, chartKey: 'G', stemsKey: 'Bb', capo: 3, expected: ['G', 'C', 'D/F#', 'Em', 'Am7', 'F', 'Bb'] },
+    { what: 'a chart in G for stems in Bb, capo 1, in A shapes', chart: IN_G, chartKey: 'G', stemsKey: 'Bb', capo: 1, expected: ['A', 'D', 'E/G#', 'F#m', 'Bm7', 'G', 'C'] },
     { what: 'stems in Bm, capo 2, in Am shapes', chart: IN_BM, chartKey: 'Bm', stemsKey: 'Bm', capo: 2, expected: ['Am', 'Dm7', 'E7', 'F', 'G', 'C'] },
     { what: 'stems in F#m, capo 2, in Em shapes', chart: IN_FSM, chartKey: 'F#m', stemsKey: 'F#m', capo: 2, expected: ['Em', 'Am7', 'B7', 'C', 'D', 'G'] },
     { what: 'no chart key, a chart typed in the stems key G, capo 3', chart: IN_G, chartKey: undefined, stemsKey: 'G', capo: 3, expected: ['E', 'A', 'B/D#', 'C#m', 'F#m7', 'D', 'G'] },
