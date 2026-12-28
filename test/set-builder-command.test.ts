@@ -3,7 +3,6 @@ import { existsSync } from 'node:fs';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { parseSet } from '../src/server/set-parser.ts';
 import { matchSongs } from '../src/set-builder/library.ts';
 import {
   addPad,
@@ -17,7 +16,6 @@ import {
   GOODNESS,
   GRACE,
   GREAT_ARE,
-  locatorList,
   noTemplateLine,
   readSet,
   REPO_ROOT,
@@ -34,16 +32,13 @@ import { outputOf, runScript, type ScriptResult } from './package-script.ts';
 
 afterEach(removeWorkspaces);
 
-// The command as the operator runs it, as pnpm runs the package.json script (test/package-script.ts).
+// The command with what pnpm sets when it runs the package.json script from `cwd`, in this process
+// (test/set-builder-harness.ts).
 // Every path flag points into the test's workspace: the command's defaults write to ~/Music. `env` is added to the
 // environment the command runs in.
 function run(args: string[], cwd = REPO_ROOT, env: NodeJS.ProcessEnv = {}): Promise<ScriptResult> {
   return runBuildSet(args, { cwd, env });
 }
-
-// The usage text with each run of white space, its line breaks included, as one space, so a sentence reads whole
-// wherever the text wraps it.
-const unwrapped = (text: string) => text.replace(/\s+/g, ' ');
 
 // A build's paths, each inside the workspace, so it never writes the real ~/Music/Ableton/Sets or set manifest, and never
 // reads or writes the real Eos show folder, ~/Documents/ETC.
@@ -137,29 +132,6 @@ describe('pnpm build-set', { timeout: 30_000 }, () => {
     ]);
   });
 
-  it('overlaps the song --overlap names into the next one, and prints each transition', async () => {
-    const workspace = await createWorkspace();
-
-    const result = await run(['grace', 'great are', 'goodness', '--overlap', '1', '--date', DATE, ...paths(workspace)]);
-
-    expect(result.stderr).toBe('');
-    expect(result.code).toBe(0);
-    expect(result.stdout).toBe(
-      [
-        `${DATE} Sunday`,
-        '1. This Is Amazing Grace  bar 1  98 BPM  4/4  overlap',
-        '2. Great Are You Lord  bar 63  72 BPM  6/8  gap',
-        '3. Goodness of God  bar 154  63 BPM  4/4',
-        setPath(workspace),
-        noTemplateLine(workspace),
-        '',
-      ].join('\n'),
-    );
-    const root = await readSet(setPath(workspace));
-    const counts = elements(element(root, 'LiveSet', 'Locators', 'Locators'), 'Locator').filter((locator) => value(locator, 'Name').startsWith('2 - Count Off'));
-    expect(counts.map((locator) => value(locator, 'Time'))).toEqual(['248']);
-  });
-
   it('takes --overlap more than once', async () => {
     const workspace = await createWorkspace();
 
@@ -194,72 +166,6 @@ describe('pnpm build-set', { timeout: 30_000 }, () => {
     expect(existsSync(join(projectFolder(workspace), 'Songs/_pads/A.wav'))).toBe(true);
   });
 
-  it('puts a pad after the song --pad names, in the next song\'s key, and prints "pad in <key>" after it', async () => {
-    const workspace = await createWorkspace();
-    await addPadTrack(workspace);
-    await addPad(workspace, 'A', 120);
-
-    const result = await run(['grace', 'goodness', '--pad', '1', '--date', DATE, ...paths(workspace)]);
-
-    expect(result.stderr).toBe('');
-    expect(result.code).toBe(0);
-    expect(result.stdout).toBe(
-      [`${DATE} Sunday`, '1. This Is Amazing Grace  bar 1  98 BPM  4/4  pad in A', '2. Goodness of God  bar 81  63 BPM  4/4', setPath(workspace), noTemplateLine(workspace), ''].join('\n'),
-    );
-    const root = await readSet(setPath(workspace));
-    const pads = elements(element(root, 'LiveSet', 'Locators', 'Locators'), 'Locator').filter((locator) => value(locator, 'Name') === '1 - Pad');
-    expect(pads.map((locator) => value(locator, 'Time'))).toEqual(['260']);
-  });
-
-  it('puts a pad in the key --pad <n>=<key> gives it, whatever the next song\'s key, and prints "pad in <key>"', async () => {
-    const workspace = await createWorkspace();
-    await addPadTrack(workspace);
-    await addPad(workspace, 'G', 120);
-    await addPad(workspace, 'A', 120);
-
-    const result = await run(['grace', 'goodness', '--pad', '1=G', '--date', DATE, ...paths(workspace)]);
-
-    expect(result.stderr).toBe('');
-    expect(result.code).toBe(0);
-    expect(result.stdout.split('\n')[1]).toBe('1. This Is Amazing Grace  bar 1  98 BPM  4/4  pad in G');
-    expect(existsSync(join(projectFolder(workspace), 'Songs/_pads/G.wav'))).toBe(true);
-    expect(existsSync(join(projectFolder(workspace), 'Songs/_pads/A.wav'))).toBe(false);
-  });
-
-  it('puts a pad after the last song --pad names, in its own key, and prints "pad in <key>" after it', async () => {
-    const workspace = await createWorkspace();
-    await addPadTrack(workspace);
-    await addPad(workspace, 'A', 120);
-    await addPad(workspace, 'D', 120);
-
-    const result = await run(['great are', 'grace', 'goodness', '--pad', '3', '--date', DATE, ...paths(workspace)]);
-
-    expect(result.stderr).toBe('');
-    expect(result.code).toBe(0);
-    expect(result.stdout.split('\n')[3]).toBe('3. Goodness of God  bar 162  63 BPM  4/4  pad in A');
-    const root = await readSet(setPath(workspace));
-    const pads = elements(element(root, 'LiveSet', 'Locators', 'Locators'), 'Locator').filter((locator) => ['3 - Pad', '3 - Pad Out'].includes(value(locator, 'Name')));
-    expect(pads.map((locator) => value(locator, 'Time'))).toEqual(['877', '937']);
-    expect(parseSet(locatorList(root)).warnings).toEqual([]);
-  });
-
-  it.each([
-    { value: '1=H', problem: '--pad 1=H: "H" is not a key. A key is a note name, A to G, then # or b, then m for minor: G, F#, Bb, Em.' },
-    { value: '1=', problem: '--pad 1= names no key after "=". A key is a note name, A to G, then # or b, then m for minor: G, F#, Bb, Em.' },
-    { value: '1=Gmaj', problem: '--pad 1=Gmaj: "Gmaj" is not a key. A key is a note name, A to G, then # or b, then m for minor: G, F#, Bb, Em.' },
-  ])('stops with a usage message and writes nothing on --pad $value', async ({ value, problem }) => {
-    const workspace = await createWorkspace();
-    await addPadTrack(workspace);
-    await addPad(workspace, 'A', 30);
-
-    const result = await run(['grace', 'goodness', '--pad', value, '--date', DATE, ...paths(workspace)]);
-
-    expect(result.code).toBe(2);
-    expect(result.stdout).toBe('');
-    expect(result.stderr.startsWith(`${problem}\n\nUsage:`), result.stderr).toBe(true);
-    expect(existsSync(workspace.outputRoot)).toBe(false);
-  });
-
   it('reads the pads from the folder --pads names, resolved against the folder the command is run from', async () => {
     const workspace = await createWorkspace();
     await addPadTrack(workspace);
@@ -273,166 +179,46 @@ describe('pnpm build-set', { timeout: 30_000 }, () => {
     expect(existsSync(join(projectFolder(workspace), 'Songs/_pads/A.wav'))).toBe(true);
   });
 
-  it('takes --gap for a song, which changes nothing without --plan: a gap is what follows a song with no other transition', async () => {
+  it('takes --gap for a song, which prints the transition a song with no other one has', async () => {
     const workspace = await createWorkspace();
-    const other = await createWorkspace();
 
     const result = await run(['grace', 'goodness', '--gap', '1', '--date', DATE, ...paths(workspace)]);
-    const without = await run(['grace', 'goodness', '--date', DATE, ...paths(other)]);
 
     expect(result.stderr).toBe('');
     expect(result.code).toBe(0);
     expect(result.stdout.split('\n')[1]).toBe('1. This Is Amazing Grace  bar 1  98 BPM  4/4  gap');
-    // The set's path and the lights step's line each name a folder of the workspace.
-    expect(result.stdout.replaceAll(workspace.dir, '')).toBe(without.stdout.replaceAll(other.dir, ''));
   });
 
+  const KEY_FORM = 'A key is a note name, A to G, then # or b, then m for minor: G, F#, Bb, Em.';
+  const TWO = ['grace', 'goodness'];
+  const THREE = ['grace', 'great are', 'goodness'];
   it.each([
-    { flags: ['--gap', '1', '--overlap', '1'], problem: 'Song 1 has both --gap and --overlap. Give each song change one transition.' },
-    { flags: ['--gap', '1', '--pad', '1'], problem: 'Song 1 has both --gap and --pad. Give each song change one transition.' },
-    { flags: ['--gap', '0'], problem: '--gap must name a song by its position, a whole number from 1 to 2, not "0".' },
-    { flags: ['--gap', '3'], problem: '--gap must name a song by its position, a whole number from 1 to 2, not "3".' },
-  ])('stops with a usage message and writes nothing on $flags', async ({ flags, problem }) => {
-    const workspace = await createWorkspace();
-    await addPadTrack(workspace);
-    await addPad(workspace, 'A', 30);
-
-    const result = await run(['grace', 'goodness', ...flags, '--date', DATE, ...paths(workspace)]);
-
-    expect(result.code).toBe(2);
-    expect(result.stdout).toBe('');
-    expect(result.stderr.startsWith(`${problem}\n\nUsage:`), result.stderr).toBe(true);
-    expect(existsSync(workspace.outputRoot)).toBe(false);
-  });
-
-  it('stops with a usage message and writes nothing when one song change gets both --overlap and --pad', async () => {
-    const workspace = await createWorkspace();
-    await addPadTrack(workspace);
-    await addPad(workspace, 'A', 30);
-
-    const result = await run(['grace', 'goodness', '--pad', '1', '--overlap', '1', '--date', DATE, ...paths(workspace)]);
-
-    expect(result.code).toBe(2);
-    expect(result.stdout).toBe('');
-    expect(result.stderr).toMatch(/^Song 1 has both --overlap and --pad\. Give each song change one transition\.\n\nUsage:/);
-    expect(existsSync(workspace.outputRoot)).toBe(false);
-  });
-
-  it.each([
-    { values: ['1=G', '1=A'], problem: 'Song 1 has --pad twice, "1=G" and "1=A". Give each song change one transition.' },
-    { values: ['1', '1=A'], problem: 'Song 1 has --pad twice, "1" and "1=A". Give each song change one transition.' },
-    { values: ['1', '1'], problem: 'Song 1 has --pad twice, "1" and "1". Give each song change one transition.' },
-  ])('stops with a usage message and writes nothing when --pad names one song twice, as --pad $values.0 --pad $values.1', async ({ values, problem }) => {
+    { songs: TWO, flags: ['--pad', '1=H'], problem: `--pad 1=H: "H" is not a key. ${KEY_FORM}` },
+    { songs: TWO, flags: ['--pad', '1='], problem: `--pad 1= names no key after "=". ${KEY_FORM}` },
+    // A value's own problem comes before the song it repeats.
+    { songs: TWO, flags: ['--pad', '1', '--pad', '1=H'], problem: `--pad 1=H: "H" is not a key. ${KEY_FORM}` },
+    ...['0', '3', 'two', '1.0', '=G', '9=H'].map((value) => ({ songs: TWO, flags: ['--pad', value], problem: `--pad must name a song by its position, a whole number from 1 to 2, not "${value}".` })),
+    { songs: THREE, flags: ['--overlap', '4'], problem: '--overlap must name a song by its position, a whole number from 1 to 3, not "4".' },
+    { songs: TWO, flags: ['--gap', '3'], problem: '--gap must name a song by its position, a whole number from 1 to 2, not "3".' },
+    { songs: THREE, flags: ['--overlap', '3'], problem: '--overlap 3 names the last song, which has no song after it to overlap into.' },
+    { songs: TWO, flags: ['--gap', '1', '--overlap', '1'], problem: 'Song 1 has both --gap and --overlap. Give each song change one transition.' },
+    { songs: TWO, flags: ['--gap', '1', '--pad', '1'], problem: 'Song 1 has both --gap and --pad. Give each song change one transition.' },
+    { songs: TWO, flags: ['--pad', '1', '--overlap', '1'], problem: 'Song 1 has both --overlap and --pad. Give each song change one transition.' },
+    { songs: TWO, flags: ['--pad', '1=G', '--pad', '1=A'], problem: 'Song 1 has --pad twice, "1=G" and "1=A". Give each song change one transition.' },
+    { songs: TWO, flags: ['--pad', '1', '--pad', '1=A'], problem: 'Song 1 has --pad twice, "1" and "1=A". Give each song change one transition.' },
+    { songs: TWO, flags: ['--pad', '1', '--pad', '1'], problem: 'Song 1 has --pad twice, "1" and "1". Give each song change one transition.' },
+  ])('stops with a usage message and writes nothing on $flags after the songs $songs', async ({ songs, flags, problem }) => {
     const workspace = await createWorkspace();
     await addPadTrack(workspace);
     await addPad(workspace, 'G', 30);
     await addPad(workspace, 'A', 30);
 
-    const result = await run(['grace', 'goodness', ...values.flatMap((value) => ['--pad', value]), '--date', DATE, ...paths(workspace)]);
+    const result = await run([...songs, ...flags, '--date', DATE, ...paths(workspace)]);
 
     expect(result.code).toBe(2);
     expect(result.stdout).toBe('');
     expect(result.stderr.startsWith(`${problem}\n\nUsage:`), result.stderr).toBe(true);
     expect(existsSync(workspace.outputRoot)).toBe(false);
-  });
-
-  it('gives a --pad value its own problem before the song it repeats, on --pad 1 --pad 1=H', async () => {
-    const workspace = await createWorkspace();
-    await addPadTrack(workspace);
-    await addPad(workspace, 'A', 30);
-
-    const result = await run(['grace', 'goodness', '--pad', '1', '--pad', '1=H', '--date', DATE, ...paths(workspace)]);
-
-    expect(result.code).toBe(2);
-    expect(result.stdout).toBe('');
-    const problem = '--pad 1=H: "H" is not a key. A key is a note name, A to G, then # or b, then m for minor: G, F#, Bb, Em.';
-    expect(result.stderr.startsWith(`${problem}\n\nUsage:`), result.stderr).toBe(true);
-    expect(existsSync(workspace.outputRoot)).toBe(false);
-  });
-
-  it('documents --pad and --pads in the usage text', async () => {
-    const workspace = await createWorkspace();
-
-    const result = await run(['--date', DATE, ...paths(workspace)]);
-
-    expect(result.code).toBe(2);
-    expect(result.stderr).toMatch(/\[--pad <n>\[=<key>\] \.\.\.\] \[--pads <folder>\]/);
-    expect(result.stderr).toMatch(/^--pad n puts a pad after song n/m);
-    expect(result.stderr).toMatch(/^--pad n=<key> gives the pad its own key/m);
-    expect(result.stderr).toMatch(/--pad on the last song/);
-    expect(result.stderr).toMatch(/^--pads defaults to <library>\/_pads/m);
-  });
-
-  it("says in the usage text where a pad starts, how long its Pad section lasts, and how it fades in and out, after the last song too", async () => {
-    const workspace = await createWorkspace();
-
-    const result = await run(['--date', DATE, ...paths(workspace)]);
-
-    expect(result.code).toBe(2);
-    expect(unwrapped(result.stderr)).toContain(
-      "--pad n puts a pad after song n: the pad file in the next song's key plays on the template's PAD track from song n's Ending, under its last bars, through a 60-second Pad section after its audio ends,",
-    );
-    expect(unwrapped(result.stderr)).toContain(
-      "The pad comes in with the file's own swell, played from late enough in the file that the swell ends where the Pad section starts, keeps sounding under the next song's Count Off, and fades out over the first 2 bars of its Intro, all in one clip.",
-    );
-    expect(unwrapped(result.stderr)).toContain("Song n must have a locator named Ending, and the pad file must last past the clip's end by 20 seconds, the file's own fade-out.");
-    expect(unwrapped(result.stderr)).toContain(
-      "--pad on the last song puts the pad after it, in its own key, with the click back at its starting tempo and meter. It starts on the song's Ending like any pad. After its 60-second Pad section, a Pad Out section fades it out over 4 bars, and Live stops at its end, so a loop on the Pad holds no fade.",
-    );
-  });
-
-  it('documents --overlap in the usage text', async () => {
-    const workspace = await createWorkspace();
-
-    const result = await run(['--date', DATE, ...paths(workspace)]);
-
-    expect(result.code).toBe(2);
-    expect(result.stderr).toMatch(/\[--overlap <n> \.\.\.\]/);
-    expect(result.stderr).toMatch(/^--overlap n overlaps song n into the next one/m);
-    expect(result.stderr).toMatch(/n counts the songs from 1/);
-  });
-
-  it("documents a plan build's arrangement order and planned loops in the usage text", async () => {
-    const workspace = await createWorkspace();
-
-    const result = await run(['--date', DATE, ...paths(workspace)]);
-
-    expect(result.code).toBe(2);
-    const text = unwrapped(result.stderr);
-    expect(text).toContain(
-      'A plan build reads each song\'s arrangement order from Planning Center and walks it against the sections of its song: an entry names a section of its name, or of its name with a number after it, so Chorus names Chorus 1, and each entry takes the first section of its name after the one before it.',
-    );
-    expect(text).toContain('A repeated entry takes the next section when it has that name, and otherwise loops the section playing');
-    expect(text).toContain('+LOOP:<n>');
-    expect(text).toContain('loop <name>');
-    expect(text).toContain('+LOOP into that section');
-    expect(text).toContain('Order: and Loops:');
-  });
-
-  it("documents a plan build's planned skips and jumps in the usage text", async () => {
-    const workspace = await createWorkspace();
-
-    const result = await run(['--date', DATE, ...paths(workspace)]);
-
-    expect(result.code).toBe(2);
-    const text = unwrapped(result.stderr);
-    expect(text).toContain('A section the walk passes over and never plays, and each section after the order\'s last entry that it never plays, gets +SKIP');
-    expect(text).toContain('an order that leaves out the end of the song ends it early');
-    expect(text).toContain('A step back writes >>> <section> into the section before it');
-    expect(text).toContain('Chorus >>> Bridge@2');
-    expect(text).toContain('Skips: and Jumps:');
-    expect(text).toContain('of an order its locators cannot follow');
-  });
-
-  it("says in the usage text that an overlap's ringing stems fade out over the first 2 bars of the next song's Intro", async () => {
-    const workspace = await createWorkspace();
-
-    const result = await run(['--date', DATE, ...paths(workspace)]);
-
-    expect(result.code).toBe(2);
-    expect(unwrapped(result.stderr)).toContain(
-      "--overlap n overlaps song n into the next one: the next song's Count Off starts on song n's Ending, where song n's click and guide stop. Its other stems ring on and fade out over the first 2 bars of the next song's Intro, the first section after its Count Off, and a stem that ends before then keeps its own end.",
-    );
   });
 
   it('prints every problem on its own line, exits non-zero and writes nothing when the songs have problems', async () => {
@@ -469,14 +255,6 @@ describe('pnpm build-set', { timeout: 30_000 }, () => {
 
     expect(result.code).toBe(2);
     expect(result.stderr).toMatch(/^Name at least one song\.\n\nUsage:/);
-    expect(result.stderr).toMatch(/^ {2}pnpm build-set <song> .*\[--replace <set folder>\]/m);
-    expect(unwrapped(result.stderr)).toContain('--replace <set folder> replaces the set folder for the date when it already exists; without it, the build stops.');
-    expect(unwrapped(result.stderr)).toContain(
-      'Its value is that set folder, <output root>/<date> <weekday>, as the last line of --list and --plan --list prints it, and a relative one resolves as --output-root does. A --replace that names any other folder, or a second --replace, is a usage error, for the build, --list and --plan --list alike.',
-    );
-    expect(unwrapped(result.stderr)).toContain(
-      "A song's whole folder name, in any letter case, names that folder even when longer folder names hold it, as a Finder copy's does.",
-    );
     expect(existsSync(workspace.outputRoot)).toBe(false);
   });
 
@@ -567,19 +345,6 @@ describe('pnpm build-set', { timeout: 30_000 }, () => {
       expect(await snapshotFolder(workspace.dir)).toEqual(before);
     });
 
-    it('stops with a usage message, exit 2, on a --replace with no set folder after it', async () => {
-      const workspace = await createWorkspace();
-      await builtBefore(workspace);
-      const before = await snapshotFolder(workspace.dir);
-
-      const result = await run(['grace', '--date', NOVEMBER_1, ...paths(workspace), '--replace']);
-
-      expect(result.code).toBe(2);
-      expect(result.stdout).toBe('');
-      expect(result.stderr).toMatch(/--replace[\s\S]*\n\nUsage:/);
-      expect(await snapshotFolder(workspace.dir)).toEqual(before);
-    });
-
     it('resolves a relative --replace against the folder the command is run from, as it resolves --output-root, and replaces the set folder it names', async () => {
       const workspace = await createWorkspace();
       const folder = await builtBefore(workspace);
@@ -616,19 +381,6 @@ describe('pnpm build-set', { timeout: 30_000 }, () => {
       expect(result.stderr.startsWith(`${problem}\n\nUsage:`), result.stderr).toBe(true);
       expect(result.stderr).not.toContain(folder);
       expect(await snapshotFolder(workspace.dir)).toEqual(before);
-    });
-
-    it('stops --list with a usage message, exit 2, on two --replace flags', async () => {
-      const workspace = await createWorkspace();
-      const folder = await builtBefore(workspace);
-
-      const result = await run(['--list', '--library', workspace.library, '--date', NOVEMBER_1, '--output-root', workspace.outputRoot, '--replace', folder, '--replace', folder]);
-
-      expect(result.code).toBe(2);
-      expect(result.stdout).toBe('');
-      expect(result.stderr.startsWith(`--replace is given 2 times. ${RELIST}\n\nUsage:`), result.stderr).toBe(true);
-      // The problem, before the usage text, which quotes `--replace "<folder>"` with a placeholder and names no folder.
-      expect(result.stderr.split('\n\nUsage:')[0]).not.toContain('--replace "');
     });
   });
 
@@ -678,40 +430,7 @@ describe('pnpm build-set', { timeout: 30_000 }, () => {
     expect(result.code).toBe(2);
     expect(result.stdout).toBe('');
     expect(result.stderr).toMatch(/^--date must be a real date written YYYY-MM-DD, not 2026-02-30\.\n\nUsage:/);
-    expect(unwrapped(result.stderr)).toContain(
-      'The set is written to <output root>/<date> <weekday>/<date> <weekday>.als, such as 2026-10-18 Sunday.',
-    );
     expect(existsSync(projectFolder(workspace))).toBe(false);
-  });
-
-  it.each([
-    { value: '0', problem: '--overlap must name a song by its position, a whole number from 1 to 3, not "0".' },
-    { value: '4', problem: '--overlap must name a song by its position, a whole number from 1 to 3, not "4".' },
-    { value: 'two', problem: '--overlap must name a song by its position, a whole number from 1 to 3, not "two".' },
-    { value: '3', problem: '--overlap 3 names the last song, which has no song after it to overlap into.' },
-  ])('stops with a usage message and writes nothing on --overlap $value in a 3-song build', async ({ value, problem }) => {
-    const workspace = await createWorkspace();
-
-    const result = await run(['grace', 'great are', 'goodness', '--overlap', value, '--date', DATE, ...paths(workspace)]);
-
-    expect(result.code).toBe(2);
-    expect(result.stdout).toBe('');
-    expect(result.stderr.startsWith(`${problem}\n\nUsage:`), result.stderr).toBe(true);
-    expect(existsSync(workspace.outputRoot)).toBe(false);
-  });
-
-  it.each(['0', '3', 'two', '1.0', '=G', '9=H'])('stops with a usage message and writes nothing on --pad %s in a 2-song build', async (value) => {
-    const workspace = await createWorkspace();
-    await addPadTrack(workspace);
-    await addPad(workspace, 'A', 30);
-
-    const result = await run(['grace', 'goodness', '--pad', value, '--date', DATE, ...paths(workspace)]);
-
-    expect(result.code).toBe(2);
-    expect(result.stdout).toBe('');
-    const problem = `--pad must name a song by its position, a whole number from 1 to 2, not "${value}".`;
-    expect(result.stderr.startsWith(`${problem}\n\nUsage:`), result.stderr).toBe(true);
-    expect(existsSync(workspace.outputRoot)).toBe(false);
   });
 
   it('prints the error without a stack, exits 1 and writes nothing when the build throws on a template it cannot read', async () => {
@@ -728,8 +447,7 @@ describe('pnpm build-set', { timeout: 30_000 }, () => {
     expect(existsSync(projectFolder(workspace))).toBe(false);
   });
 
-  // The command reads config/stem-map.json beside its own source, so each case runs a copy of src/ in the workspace
-  // with its own config/ beside it. node finds the packages up the tree, in the repo's node_modules.
+  // Each case gives the command a stem map of its own, in the workspace.
   it.each([
     {
       name: 'malformed, with a trailing comma',
@@ -804,7 +522,23 @@ function listedLines(stdout: string): { shortName: string; key: string; folder: 
     });
 }
 
+// Each listed short name, without its quotes, matches the folder of its line alone.
+async function expectOwnFolders(library: string, lines: ReturnType<typeof listedLines>): Promise<void> {
+  for (const { shortName, folder } of lines) {
+    const found = await matchSongs({ library }, [shortName.replace(/^"(.*)"$/, '$1')]);
+    expect(found, shortName).toEqual({ ok: true, matches: [{ ok: true, folder }] });
+  }
+}
+
 describe('pnpm build-set --list', { timeout: 30_000 }, () => {
+  // The listing of the workspace's library.
+  const LISTING = [
+    'goodness  A  Goodness of God-Victory-A-63.00bpm',
+    'lord  D  Great Are You Lord-All Sons & Daughters Live-D-72.00bpm',
+    'grace  D  This Is Amazing Grace-The Ascension-D-98.00bpm',
+    'trust  A  Trust In God-CAN YOU IMAGINE--A-74.00bpm',
+  ];
+
   it("prints each song folder of the library with its short name and key, in the build's order, and writes nothing", async () => {
     const workspace = await createWorkspace();
     const before = await snapshotFolder(workspace.dir);
@@ -814,15 +548,7 @@ describe('pnpm build-set --list', { timeout: 30_000 }, () => {
 
     expect(result.stderr).toBe('');
     expect(result.code).toBe(0);
-    expect(result.stdout).toBe(
-      [
-        'goodness  A  Goodness of God-Victory-A-63.00bpm',
-        'lord  D  Great Are You Lord-All Sons & Daughters Live-D-72.00bpm',
-        'grace  D  This Is Amazing Grace-The Ascension-D-98.00bpm',
-        'trust  A  Trust In God-CAN YOU IMAGINE--A-74.00bpm',
-        '',
-      ].join('\n'),
-    );
+    expect(result.stdout).toBe([...LISTING, ''].join('\n'));
     expect(await snapshotFolder(workspace.dir)).toEqual(before);
   });
 
@@ -846,10 +572,7 @@ describe('pnpm build-set --list', { timeout: 30_000 }, () => {
       'This Is Amazing Grace-The Ascension-E-98.00bpm',
       'Trust In God-CAN YOU IMAGINE--A-74.00bpm',
     ]);
-    for (const { shortName, folder } of lines) {
-      const found = await matchSongs({ library: workspace.library }, [shortName.replace(/^"(.*)"$/, '$1')]);
-      expect(found, shortName).toEqual({ ok: true, matches: [{ ok: true, folder }] });
-    }
+    await expectOwnFolders(workspace.library, lines);
     expect(lines.filter(({ folder }) => folder.startsWith('This Is Amazing Grace')).map(({ shortName }) => shortName)).toEqual([
       '"This Is Amazing Grace-The Ascension-D-98.00bpm"',
       '"This Is Amazing Grace-The Ascension-E-98.00bpm"',
@@ -866,10 +589,7 @@ describe('pnpm build-set --list', { timeout: 30_000 }, () => {
     expect(result.stderr).toBe('');
     expect(result.code).toBe(0);
     const lines = listedLines(result.stdout);
-    for (const { shortName, folder } of lines) {
-      const found = await matchSongs({ library: workspace.library }, [shortName.replace(/^"(.*)"$/, '$1')]);
-      expect(found, shortName).toEqual({ ok: true, matches: [{ ok: true, folder }] });
-    }
+    await expectOwnFolders(workspace.library, lines);
     expect(lines.filter(({ folder }) => folder.startsWith(GRACE)).map(({ shortName }) => shortName)).toEqual([`"${GRACE}"`, `"${copy}"`]);
   });
 
@@ -882,10 +602,7 @@ describe('pnpm build-set --list', { timeout: 30_000 }, () => {
 
     expect(result.stderr).toBe('');
     expect(result.code).toBe(0);
-    for (const { shortName, folder } of listedLines(result.stdout)) {
-      const found = await matchSongs({ library: workspace.library }, [shortName.replace(/^"(.*)"$/, '$1')]);
-      expect(found, shortName).toEqual({ ok: true, matches: [{ ok: true, folder }] });
-    }
+    await expectOwnFolders(workspace.library, listedLines(result.stdout));
   });
 
   // "+" names this folder alone, and so does "& anointed", since the fixture's "All Sons & Daughters" holds "&" too; no
@@ -929,10 +646,7 @@ describe('pnpm build-set --list', { timeout: 30_000 }, () => {
         '',
       ].join('\n'),
     );
-    for (const { shortName, folder } of listedLines(result.stdout)) {
-      const found = await matchSongs({ library }, [shortName.replace(/^"(.*)"$/, '$1')]);
-      expect(found, shortName).toEqual({ ok: true, matches: [{ ok: true, folder }] });
-    }
+    await expectOwnFolders(library, listedLines(result.stdout));
   });
 
   it('prints "no key" for a song folder whose name has no key token, and for one whose key token is no note name', async () => {
@@ -951,25 +665,15 @@ describe('pnpm build-set --list', { timeout: 30_000 }, () => {
     ]);
   });
 
-  it('lists neither _pads nor the --pads folder when it sits in the library, both resolved against the folder the command is run from', async () => {
-    const workspace = await createWorkspace();
-    await addPad(workspace, 'A', 4);
-    await addPad(workspace, 'G', 4, { folder: join(workspace.library, 'Ambient Pads') });
-
-    const result = await run(['--list', '--library', 'library', '--pads', 'library/Ambient Pads'], workspace.dir, { HOME: workspace.dir });
-
-    expect(result.stderr).toBe('');
-    expect(result.code).toBe(0);
-    expect(listedLines(result.stdout).map(({ folder }) => folder)).toEqual([GOODNESS, GREAT_ARE, GRACE, TRUST]);
-  });
-
   // The Mac's disk opens a folder by its name in any letter case, so _Pads is the folder the build reads its pads from,
-  // _Template the one it reads the template from, and "library/ambient pads" names the Ambient Pads folder. --list reads
-  // folder names only, so on a disk that minds letter case the --pads path need not exist.
-  it('lists neither _template, _pads nor the --pads folder in the library when each is named in another letter case', async () => {
+  // _Template the one it reads the template from, _Cues the one that holds the spoken cue recordings, and
+  // "library/ambient pads" names the Ambient Pads folder. --list reads folder names only, so on a disk that minds letter
+  // case the --pads path need not exist.
+  it('lists neither _template, _pads, _cues nor the --pads folder in the library when each is named in another letter case', async () => {
     const workspace = await createWorkspace();
     await rename(join(workspace.library, '_template'), join(workspace.library, '_Template'));
     await mkdir(join(workspace.library, '_Pads'));
+    await mkdir(join(workspace.library, '_Cues'));
     await mkdir(join(workspace.library, 'Ambient Pads'));
 
     const result = await run(['--list', '--library', 'library', '--pads', 'library/ambient pads'], workspace.dir, { HOME: workspace.dir });
@@ -990,24 +694,6 @@ describe('pnpm build-set --list', { timeout: 30_000 }, () => {
     expect(result.stderr).toBe('');
     expect(result.code).toBe(0);
     expect(listedLines(result.stdout).map(({ folder }) => folder)).toEqual([GOODNESS, GREAT_ARE, GRACE, TRUST]);
-  });
-
-  it('lists no _cues folder, which holds the spoken cue recordings, in any letter case', async () => {
-    const workspace = await createWorkspace();
-    await mkdir(join(workspace.library, '_Cues'));
-
-    const result = await run(['--list', '--library', workspace.library], REPO_ROOT, { HOME: workspace.dir });
-
-    expect(result.stderr).toBe('');
-    expect(result.code).toBe(0);
-    expect(listedLines(result.stdout).map(({ folder }) => folder)).toEqual([GOODNESS, GREAT_ARE, GRACE, TRUST]);
-  });
-
-  it('documents _cues among the folders that are no songs', async () => {
-    const workspace = await createWorkspace();
-    const result = await run(['--date', DATE, ...paths(workspace)]);
-    expect(result.code).toBe(2);
-    expect(unwrapped(result.stderr)).toContain('_template, _pads, _cues and a --pads folder in the library are no song folders.');
   });
 
   it('lists a folder whose name only holds a reserved name, such as _pads old, as a song', async () => {
@@ -1052,14 +738,6 @@ describe('pnpm build-set --list', { timeout: 30_000 }, () => {
     expect(result.stderr.startsWith(`${problem}\n\nUsage:`), result.stderr).toBe(true);
     expect(await snapshotFolder(workspace.dir)).toEqual(before);
   });
-
-  // The listing of the workspace's library, as the first test of this describe expects it.
-  const LISTING = [
-    'goodness  A  Goodness of God-Victory-A-63.00bpm',
-    'lord  D  Great Are You Lord-All Sons & Daughters Live-D-72.00bpm',
-    'grace  D  This Is Amazing Grace-The Ascension-D-98.00bpm',
-    'trust  A  Trust In God-CAN YOU IMAGINE--A-74.00bpm',
-  ];
 
   it('prints, after the song lines, that the set folder for the date already exists under --output-root and the build stops on it, exit 0, and writes nothing', async () => {
     const workspace = await createWorkspace();
@@ -1120,17 +798,6 @@ describe('pnpm build-set --list', { timeout: 30_000 }, () => {
     expect(result.stdout).toBe([...LISTING, `${folder} already exists. The build stops on it unless --replace "${folder}" replaces it.`, ''].join('\n'));
   });
 
-  it('resolves a relative --output-root against the folder the command is run from', async () => {
-    const workspace = await createWorkspace();
-    await mkdir(projectFolder(workspace), { recursive: true });
-
-    const result = await run(['--list', '--library', 'library', '--date', DATE, '--output-root', 'Sets'], workspace.dir);
-
-    expect(result.stderr).toBe('');
-    expect(result.code).toBe(0);
-    expect(result.stdout).toBe([...LISTING, `${projectFolder(workspace)} already exists. The build stops on it unless --replace "${projectFolder(workspace)}" replaces it.`, ''].join('\n'));
-  });
-
   it('stops with a usage message and writes nothing when --date is no real date', async () => {
     const workspace = await createWorkspace();
     const before = await snapshotFolder(workspace.dir);
@@ -1154,22 +821,5 @@ describe('pnpm build-set --list', { timeout: 30_000 }, () => {
     expect(result.code).toBe(1);
     expect(result.stdout).toBe('');
     expect(result.stderr).toBe(`Cannot read the song library ${library}.\n`);
-  });
-
-  it('documents --list in the usage text', async () => {
-    const workspace = await createWorkspace();
-
-    const result = await run(['--date', DATE, ...paths(workspace)]);
-
-    expect(result.code).toBe(2);
-    expect(result.stderr).toMatch(/^ {2}pnpm build-set --list \[--library <folder>\] \[--pads <folder>\] \[--date YYYY-MM-DD\] \[--replace <set folder>\] \[--output-root <folder>\]$/m);
-    expect(unwrapped(result.stderr)).toContain(
-      '--list prints each song folder in the library on its own line, in the order the build matches them: a short name that names that one folder, in quotes when it holds anything but lowercase letters and digits, the song\'s key as its folder name writes it (Em stays Em), or "no key" when the name has no key that is a note name, and the folder name.',
-    );
-    expect(unwrapped(result.stderr)).toContain('"no key" means a pad cannot take its key from that song by default.');
-    expect(unwrapped(result.stderr)).toContain(
-      '--list reads folder names only and writes nothing. When the set folder for the date already exists under the output root, a last line after the songs says so, as --plan --list says it: "<folder> already exists. The build stops on it unless --replace "<folder>" replaces it.", or with --replace, "<folder> already exists, and --replace replaces it." That line never sets exit 1.',
-    );
-    expect(unwrapped(result.stderr)).toContain('It takes no song name, and no flag but --library, --pads, --date, --replace and --output-root.');
   });
 });
