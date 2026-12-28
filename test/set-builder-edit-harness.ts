@@ -1,15 +1,16 @@
-import { readFile, writeFile } from 'node:fs/promises';
-import { gzipSync } from 'node:zlib';
+import { readFile } from 'node:fs/promises';
 import { afterEach, expect } from 'vitest';
 import { recipePath, type SetRecipe } from '../src/set-builder/recipe.ts';
 import type { SetManifest } from '../src/shared/set-manifest.ts';
 import type { Rig } from './harness.ts';
-import { readSetXml, removeWorkspaces, runBuildSet, type Workspace } from './set-builder-harness.ts';
+import { removeWorkspaces, runBuildSet } from './set-builder-harness.ts';
 import type { ScriptResult } from './package-script.ts';
 
 // What the test files of `pnpm build-set edit` share: the run of the command, the reads of the recipe and the manifest,
 // and the edits a person makes in Live, written into the Live set. The tests sit in several files so that the shards
 // and the workers run them side by side. Each test file calls closeAfterEach.
+
+export { buildPaths, editSet as mutateAlsXml } from './set-builder-harness.ts';
 
 export const fakes: { close(): Promise<void> }[] = [];
 export let rig: Rig | undefined;
@@ -24,19 +25,6 @@ export const closeAfterEach = () => afterEach(async () => {
 export function run(args: string[], env: NodeJS.ProcessEnv = {}): Promise<ScriptResult> {
   return runBuildSet(args, { env });
 }
-
-export const buildPaths = (workspace: Workspace) => [
-  '--library',
-  workspace.library,
-  '--template',
-  workspace.template,
-  '--output-root',
-  workspace.outputRoot,
-  '--set-manifest',
-  workspace.setManifest,
-  '--show-folder',
-  workspace.showFolder,
-];
 
 export async function readRecipeJson(folder: string): Promise<SetRecipe> {
   return JSON.parse(await readFile(recipePath(folder), 'utf8')) as SetRecipe;
@@ -54,13 +42,6 @@ export async function readManifestJson(path: string): Promise<SetManifest> {
       return copy;
     }),
   };
-}
-
-export async function mutateAlsXml(alsPath: string, edit: (xml: string) => string): Promise<void> {
-  const xml = await readSetXml(alsPath);
-  const next = edit(xml);
-  if (next === xml) throw new Error(`No XML change applied to ${alsPath}`);
-  await writeFile(alsPath, gzipSync(next));
 }
 
 // Replaces the first (or `occurrence`th, 0-based) locator whose Name equals `from` with `to`.

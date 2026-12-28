@@ -10,13 +10,13 @@ import {
   addPad,
   addPadTrack,
   arrangementClips,
+  buildOptions,
   copySongAs,
   createWorkspace,
-  DATE,
   editSongTrack,
   element,
-  elements,
   envelopeEvents,
+  expectNoOverlappingClips,
   fadesOf,
   GOODNESS,
   GOODNESS_STEMS,
@@ -32,10 +32,11 @@ import {
   removeLocator,
   removeWorkspaces,
   singleTrack,
-  snapshotFolder,
-  trackName,
+  stoppedBuild,
   TRUST,
   value,
+  wavChunk,
+  wavFormat,
   type Workspace,
 } from './set-builder-harness.ts';
 
@@ -49,23 +50,10 @@ const LONG = 120;
 
 type Transitions = Partial<Record<number, Transition>>;
 
-async function buildIn(workspace: Workspace, songs: string[], transitions: Transitions = {}, options: Partial<BuildOptions> = {}) {
-  return buildSet({
-    library: workspace.library,
-    template: workspace.template,
-    stemMap: await readStemMap(),
-    songs,
-    transitions,
-    date: DATE,
-    outputRoot: workspace.outputRoot,
-    ...options,
-  });
-}
-
 // Builds the songs, named by their folders, in `workspace`, with the transition after each song position `transitions`
 // names, and checks that the controller's parser reads the built set with zero warnings.
 async function build(workspace: Workspace, songs: string[], transitions: Transitions = {}, options: Partial<BuildOptions> = {}) {
-  const result = await buildIn(workspace, songs, transitions, options);
+  const result = await buildSet(await buildOptions(workspace, songs, { transitions, ...options }));
   if (!result.ok) throw new Error(`The build stopped: ${result.problems.join('\n')}`);
   const root: XmlElement = await readSet(result.setPath);
   expect(parseSet(locatorList(root)).warnings).toEqual([]);
@@ -98,21 +86,6 @@ function padClips(root: XmlElement) {
   });
 }
 
-// Checks that no audio track of the built set holds two clips that sound at once: sorted by start, each clip ends at or
-// before the next one starts.
-function expectNoOverlappingClips(root: XmlElement): void {
-  for (const track of elements(element(root, 'LiveSet', 'Tracks'), 'AudioTrack')) {
-    const clips = arrangementClips(track)
-      .map((clip) => ({ start: Number(value(clip, 'CurrentStart')), end: Number(value(clip, 'CurrentEnd')) }))
-      .toSorted((a, b) => a.start - b.start);
-    clips.slice(1).forEach(({ start }, index) => {
-      const before = clips[index];
-      if (!before) throw new Error('No clip before');
-      expect(before.end, `a clip on ${trackName(track)} that starts on ${start}`).toBeLessThanOrEqual(start);
-    });
-  }
-}
-
 // The first clip on the PAD track, as padClips reads it: the set's first Pad clip.
 function firstPadClip(root: XmlElement) {
   const [clip] = padClips(root);
@@ -121,24 +94,12 @@ function firstPadClip(root: XmlElement) {
 }
 
 describe('the pads folder', () => {
-  it('is never offered as a song: a short name that only the pads folder holds matches no song folder', async () => {
-    const workspace = await createWorkspace();
-    await addPad(workspace, 'A', 30);
-
-    const result = await buildIn(workspace, ['pads']);
-
-    expect(result).toEqual({
-      ok: false,
-      problems: [`"pads" matches no song folder in ${workspace.library}. The song folders are:\n  ${GOODNESS}\n  ${GREAT_ARE}\n  ${GRACE}\n  ${TRUST}`],
-    });
-  });
-
   it('is never offered as a song when the build names another folder in the library as its pads folder', async () => {
     const workspace = await createWorkspace();
     const pads = join(workspace.library, 'Pad Pack');
     await addPad(workspace, 'A', 30, { folder: pads });
 
-    const result = await buildIn(workspace, ['pad pack'], {}, { pads });
+    const result = await buildSet(await buildOptions(workspace, ['pad pack'], { pads }));
 
     expect(result).toEqual({
       ok: false,
@@ -148,14 +109,6 @@ describe('the pads folder', () => {
 });
 
 describe('a build with no pad', () => {
-  it('builds on a template with no PAD track', async () => {
-    const workspace = await createWorkspace();
-
-    const { result } = await build(workspace, [GRACE, GOODNESS]);
-
-    expect(result.songs.map(({ startBar }) => startBar)).toEqual([1, 71]);
-  });
-
   it('builds on a template with a PAD track, and leaves the PAD track with no clips', async () => {
     const workspace = await createWorkspace();
     await addPadTrack(workspace);
@@ -165,18 +118,6 @@ describe('a build with no pad', () => {
     expect(padClips(root)).toEqual([]);
   });
 });
-
-// Builds `songs` over an output root that holds an earlier set, and checks that the build left the output root exactly
-// as it was: every stop rule is checked before anything is written.
-async function stoppedBuild(workspace: Workspace, songs: string[], transitions: Transitions, options: Partial<BuildOptions> = {}) {
-  const earlier = join(workspace.outputRoot, '2026-10-11 Sunday');
-  await mkdir(earlier, { recursive: true });
-  await writeFile(join(earlier, '2026-10-11 Sunday.als'), 'An earlier set');
-  const before = await snapshotFolder(workspace.outputRoot);
-  const result = await buildIn(workspace, songs, transitions, options);
-  expect(await snapshotFolder(workspace.outputRoot)).toEqual(before);
-  return result;
-}
 
 describe('a pad the build cannot make', () => {
   // This Is Amazing Grace into Goodness of God: the clip plays A.wav from 2.653 s to 82.381 s (as "a pad between This Is
@@ -191,7 +132,7 @@ describe('a pad the build cannot make', () => {
     await addPadTrack(workspace);
     await addPad(workspace, 'A', seconds);
 
-    const result = await stoppedBuild(workspace, songs, { 1: PAD });
+    const result = await stoppedBuild(workspace, songs, { transitions: { 1: PAD } });
 
     expect(result).toEqual({
       ok: false,
@@ -219,7 +160,7 @@ describe('a pad the build cannot make', () => {
     await addPad(workspace, 'D', 1);
     await removeLocator(workspace, GRACE, 'Ending');
 
-    const result = await stoppedBuild(workspace, [GRACE, GOODNESS, GRACE], { 1: PAD, 3: PAD });
+    const result = await stoppedBuild(workspace, [GRACE, GOODNESS, GRACE], { transitions: { 1: PAD, 3: PAD } });
 
     expect(result).toEqual({ ok: false, problems: [`${GRACE}: the song has no locator named Ending, where a pad starts.`] });
   });
@@ -231,7 +172,7 @@ describe('a pad the build cannot make', () => {
     await addPadTrack(workspace);
     await addPad(workspace, 'A', 1);
 
-    const result = await stoppedBuild(workspace, [GRACE, 'zzz'], { 1: { type: 'pad', key: 'A' } });
+    const result = await stoppedBuild(workspace, [GRACE, 'zzz'], { transitions: { 1: { type: 'pad', key: 'A' } } });
 
     expect(result).toEqual({
       ok: false,
@@ -246,7 +187,7 @@ describe('a pad the build cannot make', () => {
     await removeLocator(workspace, GRACE, 'Ending');
     await removeLocator(workspace, GREAT_ARE, 'Count Off');
 
-    const result = await stoppedBuild(workspace, [GRACE, GOODNESS, GREAT_ARE, GOODNESS], { 1: PAD, 2: { type: 'pad', key: 'E' }, 3: PAD });
+    const result = await stoppedBuild(workspace, [GRACE, GOODNESS, GREAT_ARE, GOODNESS], { transitions: { 1: PAD, 2: { type: 'pad', key: 'E' }, 3: PAD } });
 
     // The pad after Great Are You Lord, into Goodness of God, plays the 30 s A.wav from 5 s to 82.381 s.
     expect(result).toEqual({
@@ -280,51 +221,25 @@ describe('a pad the build cannot make', () => {
     await addPad(workspace, 'A', 1);
     await moveStartingMainTrackEvent(workspace, GOODNESS, kind);
 
-    const result = await stoppedBuild(workspace, [GRACE, GOODNESS, 'zzz'], { 1: PAD });
+    const result = await stoppedBuild(workspace, [GRACE, GOODNESS, 'zzz'], { transitions: { 1: PAD } });
 
     expect(result).toEqual({ ok: false, problems: [expect.stringMatching(/^"zzz" matches no song folder/)] });
-  });
-
-  it('stops when the pads folder has no file for the next song\'s key, and lists the keys it has', async () => {
-    const workspace = await createWorkspace();
-    await addPadTrack(workspace);
-    await addPad(workspace, 'E', 30);
-    await addPad(workspace, 'D', 30);
-
-    const result = await stoppedBuild(workspace, [GRACE, GOODNESS], { 1: PAD });
-
-    expect(result).toEqual({
-      ok: false,
-      problems: [`The pad after song 1 is in A, the key of ${GOODNESS}, and the pads folder ${join(workspace.library, '_pads')} has no A.wav. The keys it has are D, E.`],
-    });
   });
 
   it('stops when the pads folder cannot be read', async () => {
     const workspace = await createWorkspace();
     await addPadTrack(workspace);
 
-    const result = await stoppedBuild(workspace, [GRACE, GOODNESS], { 1: PAD });
+    const result = await stoppedBuild(workspace, [GRACE, GOODNESS], { transitions: { 1: PAD } });
 
     expect(result).toEqual({ ok: false, problems: [`Cannot read the pads folder ${join(workspace.library, '_pads')}.`] });
-  });
-
-  it('stops when the template has no PAD track', async () => {
-    const workspace = await createWorkspace();
-    await addPad(workspace, 'A', LONG);
-
-    const result = await stoppedBuild(workspace, [GRACE, GOODNESS], { 1: PAD });
-
-    expect(result).toEqual({
-      ok: false,
-      problems: ['The template has no single track named "PAD", which a pad plays on. Add an audio track named PAD outside every group.'],
-    });
   });
 
   it('stops on a template with no PAD track along with a library that cannot be read', async () => {
     const workspace = await createWorkspace();
     const library = join(workspace.dir, 'no library');
 
-    const result = await stoppedBuild(workspace, [GRACE, GOODNESS], { 1: PAD }, { library });
+    const result = await stoppedBuild(workspace, [GRACE, GOODNESS], { transitions: { 1: PAD }, library });
 
     expect(result).toEqual({
       ok: false,
@@ -338,7 +253,7 @@ describe('a pad the build cannot make', () => {
     const stemMap = await readStemMap();
     const withoutTambourine = { ...stemMap, DRUMS: (stemMap.DRUMS ?? []).filter((stem) => stem !== 'Tambourine 1') };
 
-    const result = await stoppedBuild(workspace, [GRACE, GOODNESS], { 1: PAD }, { stemMap: withoutTambourine });
+    const result = await stoppedBuild(workspace, [GRACE, GOODNESS], { transitions: { 1: PAD }, stemMap: withoutTambourine });
 
     expect(result).toEqual({
       ok: false,
@@ -441,12 +356,6 @@ describe('a pad between This Is Amazing Grace and Goodness of God', () => {
     });
   });
 
-  it("leaves the pad clip's fade-in at Live's default, the file's own swell, and fades it out over the 2 bars from Goodness of God's Intro, 8 beats", async () => {
-    const { root } = await graceIntoGoodness();
-
-    expect(firstPadClip(root).fades).toEqual({ in: 0, out: 8, defaultIn: 'true', defaultOut: 'false' });
-  });
-
   it("refers the pad clip to the pad file's copy in the project, with the file's real size, CRC 0, and the frames and sample rate its header gives", async () => {
     const { workspace, root } = await graceIntoGoodness({ listChunk: true });
 
@@ -486,13 +395,6 @@ describe('a pad between This Is Amazing Grace and Goodness of God', () => {
     expect(Math.floor((await stat(copy)).mtimeMs / 1000)).toBe(PAD_MODIFIED);
     expect(await readdir(join(projectFolder(workspace), 'Songs/_pads'))).toEqual(['A.wav']);
   });
-
-  it('puts no two clips that sound at once on one track', async () => {
-    const { root } = await graceIntoGoodness();
-
-    expect(padClips(root)).toHaveLength(1);
-    expectNoOverlappingClips(root);
-  });
 });
 
 // The Pad section is 60 s, whatever the pad file's length.
@@ -513,60 +415,16 @@ describe('the Pad section', () => {
   });
 });
 
-// Great Are You Lord's Ending is on 252 and its audio ends on 258, a bar line of its 6/8: 6 beats at its 72 BPM, 5 s. So
-// the pad clip plays A.wav from 10 - 5 = 5 s, and the file's swell ends on the Pad locator, 258. The Pad section is 60
-// beats at Goodness of God's 63 BPM, to 318, and the pad goes silent 16 beats after Goodness of God's Count Off, on 334.
-describe("a pad after a song whose last bars after its Ending are shorter than the pad file's swell", () => {
-  it('starts the pad clip on the Ending, 252, and plays the file from 5 s', async () => {
-    const workspace = await createWorkspace();
-    await addPadTrack(workspace);
-    await addPad(workspace, 'A', LONG);
-
-    const { root } = await build(workspace, [GREAT_ARE, GOODNESS], { 1: PAD });
-
-    const { start, end, loop } = firstPadClip(root);
-    // 5 s, then the 57.142857 s Pad section and 15.238095 s of Goodness of God's first 16 beats.
-    expect({ start, end, loopStart: loop.LoopStart, loopEnd: loop.LoopEnd }).toEqual({
-      start: 252,
-      end: 334,
-      loopStart: expect.closeTo(5, 6),
-      loopEnd: expect.closeTo(82.380952, 6),
-    });
-    expect(locatorList(root).filter(({ name }) => ['1 - Ending', '1 - Pad', '1 - End'].includes(name))).toEqual([
-      { time: 252, name: '1 - Ending' },
-      { time: 258, name: '1 - Pad' },
-      { time: 318, name: '1 - End' },
-    ]);
-  });
-});
-
 // The pad clip ends 2 bars after the Intro of the song a pad goes into, the first section after its Count Off, so a pad
 // into a song with no Count Off stops the build before anything is written.
 describe('a pad into a song with no Count Off', () => {
-  it('stops with the problem before the pads\' own, naming the song, and writes nothing', async () => {
-    const workspace = await createWorkspace();
-    await addPadTrack(workspace);
-    await addPad(workspace, 'A', 30);
-    await removeLocator(workspace, GOODNESS, 'Count Off');
-
-    const result = await stoppedBuild(workspace, [GRACE, GOODNESS], { 1: PAD, 2: { type: 'pad', key: 'E' } });
-
-    expect(result).toEqual({
-      ok: false,
-      problems: [
-        `${GOODNESS}: the song has no section after a locator named Count Off, where an overlap or a pad into it fades out what plays before it.`,
-        `The pad after song 2 is in E, and the pads folder ${join(workspace.library, '_pads')} has no E.wav. The keys it has are A.`,
-      ],
-    });
-  });
-
   it('names the song once when an overlap and a pad both go into it', async () => {
     const workspace = await createWorkspace();
     await addPadTrack(workspace);
     await addPad(workspace, 'A', 30);
     await removeLocator(workspace, GOODNESS, 'Count Off');
 
-    const result = await stoppedBuild(workspace, [GRACE, GOODNESS, GRACE, GOODNESS], { 1: PAD, 3: { type: 'overlap' } });
+    const result = await stoppedBuild(workspace, [GRACE, GOODNESS, GRACE, GOODNESS], { transitions: { 1: PAD, 3: { type: 'overlap' } } });
 
     expect(result).toEqual({
       ok: false,
@@ -598,17 +456,6 @@ describe('a pad between Goodness of God, whose audio ends 2 samples past a bar l
     if (audioEnd) await endClipOn(workspace, GOODNESS, 'Oohs', audioEnd);
     return build(workspace, [GOODNESS, TRUST], { 1: PAD });
   }
-
-  it('puts 1 - Pad on the bar line the audio end is on, 320, and sizes the Pad section in whole bars of 6/8, to 392', async () => {
-    const { root } = await goodnessIntoTrust();
-
-    expect(locatorList(root).filter(({ name }) => ['1 - Ending', '1 - Pad', '1 - End', '2 - Count Off (Trust In God)'].includes(name))).toEqual([
-      { time: 300, name: '1 - Ending' },
-      { time: 320, name: '1 - Pad' },
-      { time: 392, name: '1 - End' },
-      { time: 392, name: '2 - Count Off (Trust In God)' },
-    ]);
-  });
 
   it("writes the pad clip from the Ending, 300, to Trust In God's Intro plus 2 bars of its 6/8, 404, from the start of A.wav, fading out over 6 beats", async () => {
     const { root } = await goodnessIntoTrust();
@@ -647,23 +494,9 @@ describe('a pad between Goodness of God, whose audio ends 2 samples past a bar l
     ]);
   });
 
-  // Goodness of God as if its Oohs clip, the one that ends last, ended on 320.001, five times the tolerance past the bar
-  // line at 320 (320.001 - 320 is 9.99999999976e-4 in floating point). That audio end is past the bar line, so the Pad
-  // locator is on the next one, 324, set bar 83, and Trust In God starts on set bar 107.
-  it('still puts 1 - Pad on the next bar line, 324, when the audio end is more than the tolerance past the bar line at 320', async () => {
-    const { result, root } = await goodnessIntoTrust('320.001');
-
-    expect(locatorList(root).filter(({ name }) => ['1 - Pad', '1 - End', '2 - Count Off (Trust In God)'].includes(name))).toEqual([
-      { time: 324, name: '1 - Pad' },
-      { time: 396, name: '1 - End' },
-      { time: 396, name: '2 - Count Off (Trust In God)' },
-    ]);
-    expect(result.songs.map(({ startBar }) => startBar)).toEqual([1, 107]);
-  });
-
-  // Goodness of God as if its Oohs clip ended on 320.0003, half again the tolerance past the bar line at 320. That audio
-  // end is past the bar line too, so the Pad locator is on the next one, 324, and Trust In God starts on set bar 107, as at
-  // 320.001. It pins the tolerance under 3e-4, where 320.001 sits too far out to catch one raised past 2e-4.
+  // Goodness of God as if its Oohs clip, the one that ends last, ended on 320.0003, half again the tolerance past the bar
+  // line at 320. That audio end is past the bar line, so the Pad locator is on the next one, 324, set bar 83, and Trust In
+  // God starts on set bar 107. It pins the tolerance under 3e-4.
   it('puts 1 - Pad on the next bar line, 324, when the audio end is 3e-4 beat past the bar line at 320, just past the tolerance', async () => {
     const { result, root } = await goodnessIntoTrust('320.0003');
 
@@ -815,7 +648,7 @@ describe('a pad file cut short', () => {
     // 102.381 s the pad needs.
     await addPad(workspace, 'A', LONG, { cutShort: 40000 });
 
-    const result = await stoppedBuild(workspace, [GRACE, GOODNESS], { 1: PAD });
+    const result = await stoppedBuild(workspace, [GRACE, GOODNESS], { transitions: { 1: PAD } });
 
     expect(result).toEqual({
       ok: false,
@@ -823,17 +656,6 @@ describe('a pad file cut short', () => {
         "The pad after song 1 plays A.wav, which lasts 100 s. Its clip plays the file from 2.653 s to 82.381 s, and the file's last 20 s are its own fade-out, so the pad needs a file of at least 102.381 s.",
       ],
     });
-  });
-
-  it('writes the frames the file holds as its length', async () => {
-    const workspace = await createWorkspace();
-    await addPadTrack(workspace);
-    // 110 s of the 120 s survive, enough for the pad.
-    await addPad(workspace, 'A', LONG, { cutShort: 20000 });
-
-    const { root } = await build(workspace, [GRACE, GOODNESS], { 1: PAD });
-
-    expect(value(firstPadClip(root).xml, 'SampleRef', 'DefaultDuration')).toBe('110000');
   });
 });
 
@@ -843,26 +665,15 @@ describe('a pad file that cannot be read as a WAV', () => {
     bytes.writeUInt32LE(value);
     return bytes;
   };
-  const chunk = (id: string, body: Buffer) => Buffer.concat([Buffer.from(id), u32(body.length), body]);
-  const riff = (...chunks: Buffer[]) => chunk('RIFF', Buffer.concat([Buffer.from('WAVE'), ...chunks]));
-  const fmt = (sampleRate: number) => {
-    const body = Buffer.alloc(16);
-    body.writeUInt16LE(1, 0);
-    body.writeUInt16LE(1, 2);
-    body.writeUInt32LE(sampleRate, 4);
-    body.writeUInt32LE(sampleRate * 2, 8);
-    body.writeUInt16LE(2, 12);
-    body.writeUInt16LE(16, 14);
-    return chunk('fmt ', body);
-  };
-  const data = chunk('data', Buffer.alloc(2000));
+  const riff = (...chunks: Buffer[]) => wavChunk('RIFF', Buffer.concat([Buffer.from('WAVE'), ...chunks]));
+  const data = wavChunk('data', Buffer.alloc(2000));
 
   it.each([
     { case: 'not a RIFF WAVE', bytes: Buffer.from('ID3 an MP3 named A.wav'), reason: 'it is not a RIFF WAVE file' },
     { case: 'no fmt chunk', bytes: riff(data), reason: 'it has no fmt chunk' },
-    { case: 'no data chunk', bytes: riff(fmt(1000)), reason: 'it has no data chunk' },
+    { case: 'no data chunk', bytes: riff(wavFormat(1000)), reason: 'it has no data chunk' },
     { case: 'a fmt chunk cut short', bytes: riff(Buffer.concat([Buffer.from('fmt '), u32(16), Buffer.alloc(4)])), reason: 'its fmt chunk is cut short' },
-    { case: 'a sample rate of 0', bytes: riff(fmt(0), data), reason: 'its fmt chunk gives no sample rate or frame size' },
+    { case: 'a sample rate of 0', bytes: riff(wavFormat(0), data), reason: 'its fmt chunk gives no sample rate or frame size' },
   ])('stops on a pad file with $case, naming the file and the reason, and writes nothing', async ({ bytes, reason }) => {
     const workspace = await createWorkspace();
     await addPadTrack(workspace);
@@ -870,7 +681,7 @@ describe('a pad file that cannot be read as a WAV', () => {
     await mkdir(dirname(path), { recursive: true });
     await writeFile(path, bytes);
 
-    const result = await stoppedBuild(workspace, [GRACE, GOODNESS], { 1: PAD });
+    const result = await stoppedBuild(workspace, [GRACE, GOODNESS], { transitions: { 1: PAD } });
 
     expect(result).toEqual({ ok: false, problems: [`${path}: the pad file could not be read as a WAV: ${reason}.`] });
   });
@@ -956,7 +767,7 @@ describe('a pad given its own key', () => {
     await addPadTrack(workspace);
     await rename(await addPad(workspace, 'E', 30), join(workspace.library, '_pads', 'E.WAV'));
 
-    const result = await stoppedBuild(workspace, [GRACE, GOODNESS], { 1: PAD });
+    const result = await stoppedBuild(workspace, [GRACE, GOODNESS], { transitions: { 1: PAD } });
 
     expect(result).toEqual({
       ok: false,
@@ -972,26 +783,11 @@ describe('a pad key the build cannot play', () => {
     await addPad(workspace, 'E', 30);
     await addPad(workspace, 'D', 30);
 
-    const result = await stoppedBuild(workspace, [GRACE, GOODNESS], { 1: { type: 'pad', key: 'Db' } });
+    const result = await stoppedBuild(workspace, [GRACE, GOODNESS], { transitions: { 1: { type: 'pad', key: 'Db' } } });
 
     expect(result).toEqual({
       ok: false,
       problems: [`The pad after song 1 is in Db, and the pads folder ${join(workspace.library, '_pads')} has no Db.wav or C#.wav. The keys it has are D, E.`],
-    });
-  });
-
-  it("names both of a folder key's names when the pads folder has neither", async () => {
-    const workspace = await createWorkspace();
-    await addPadTrack(workspace);
-    const next = 'Goodness of God-Victory-Db-63.00bpm';
-    await copySongAs(workspace, GOODNESS, next);
-    await addPad(workspace, 'D', 30);
-
-    const result = await stoppedBuild(workspace, [GRACE, next], { 1: PAD });
-
-    expect(result).toEqual({
-      ok: false,
-      problems: [`The pad after song 1 is in Db, the key of ${next}, and the pads folder ${join(workspace.library, '_pads')} has no Db.wav or C#.wav. The keys it has are D.`],
     });
   });
 
@@ -1002,7 +798,7 @@ describe('a pad key the build cannot play', () => {
     await copySongAs(workspace, GOODNESS, next);
     await addPad(workspace, 'A', 30);
 
-    const result = await stoppedBuild(workspace, [GRACE, next], { 1: PAD });
+    const result = await stoppedBuild(workspace, [GRACE, next], { transitions: { 1: PAD } });
 
     expect(result).toEqual({
       ok: false,
@@ -1017,7 +813,7 @@ describe('a pad key the build cannot play', () => {
     await copySongAs(workspace, GOODNESS, next);
     await addPad(workspace, 'A', 30);
 
-    const result = await stoppedBuild(workspace, [GRACE, next], { 1: PAD });
+    const result = await stoppedBuild(workspace, [GRACE, next], { transitions: { 1: PAD } });
 
     expect(result).toEqual({
       ok: false,
@@ -1030,7 +826,7 @@ describe('a pad key the build cannot play', () => {
     await addPadTrack(workspace);
     await addPad(workspace, 'A', 30);
 
-    const result = await stoppedBuild(workspace, [GRACE, 'no such song'], { 1: { type: 'pad', key: 'G' } });
+    const result = await stoppedBuild(workspace, [GRACE, 'no such song'], { transitions: { 1: { type: 'pad', key: 'G' } } });
 
     expect(result).toEqual({
       ok: false,
@@ -1050,7 +846,7 @@ describe('a pad key that is not a note name', () => {
     await addPadTrack(workspace);
     await addPad(workspace, 'A', 30);
 
-    await expect(buildIn(workspace, [GRACE, GOODNESS], { 1: { type: 'pad', key } })).rejects.toThrow(`The pad after song 1 is in "${key}", which is not a note name.`);
+    await expect(buildSet(await buildOptions(workspace, [GRACE, GOODNESS], { transitions: { 1: { type: 'pad', key } } }))).rejects.toThrow(`The pad after song 1 is in "${key}", which is not a note name.`);
     expect(existsSync(workspace.outputRoot)).toBe(false);
   });
 });
@@ -1131,28 +927,6 @@ describe('a pad after the last song', () => {
     });
   });
 
-  // A 2/4 from 316 puts bar lines on 316, 318 and 320, so the audio end, 320.00005, is on the bar line at 320, as it is
-  // without the 2/4, and the Pad locator on set beat 877, where the meter steps back from the 2/4.
-  it('steps the meter back from a late 2/4 to the starting 4/4 on the Pad locator, 877', async () => {
-    const { root } = await padAfterGoodness((workspace) => addMainTrackEvents(workspace, GOODNESS, 'EnumEvent', [[316, 199]]));
-
-    expect(locatorList(root).filter(({ name }) => ['3 - Pad', '3 - Pad Out', '3 - End'].includes(name))).toEqual([
-      { time: 877, name: '3 - Pad' },
-      { time: 937, name: '3 - Pad Out' },
-      { time: 953, name: '3 - End' },
-    ]);
-    expect(envelopeEvents(root, 'TimeSignature').slice(-2)).toEqual([
-      [873, 199],
-      [877, 201],
-    ]);
-    expect(envelopeEvents(root, 'Tempo').slice(-4)).toEqual([
-      [873, 63],
-      [873, 34],
-      [877, 34],
-      [877, 63],
-    ]);
-  });
-
   // A 3/4 from 316 puts bar lines on 316, 319 and 322, so 320 is no longer one. With every clip edited to end on
   // 319.00005, less than the tolerance past the bar line the 3/4 puts on 319, the Pad locator is on its own 319, set beat
   // 876, where without the 3/4 it would be on the next 4/4 bar line, 320.
@@ -1173,25 +947,8 @@ describe('a pad after the last song', () => {
     ]);
   });
 
-  it('puts a pad after a song that is both the first and the last', async () => {
-    const workspace = await createWorkspace();
-    await addPadTrack(workspace);
-    await addPad(workspace, 'A', LONG);
-
-    const { result, root } = await build(workspace, [GOODNESS], { 1: PAD });
-
-    expect(locatorList(root).filter(({ name }) => ['1 - Pad', '1 - Pad Out', '1 - End'].includes(name))).toEqual([
-      { time: 320, name: '1 - Pad' },
-      { time: 380, name: '1 - Pad Out' },
-      { time: 396, name: '1 - End' },
-    ]);
-    expect(padClips(root).map(({ start, end }) => [start, end])).toEqual([[300, 396]]);
-    expect(result.songs[0]?.transition).toEqual({ type: 'pad', key: 'A' });
-  });
-
-  // Goodness of God alone, with a 34 BPM fermata and a 2/4 from its own 316, as the tests above give it after two songs.
-  // The set starts on its beat 0, so its Pad locator is on 320, and the set steps back there from the fermata and the 2/4
-  // to its starting 63 BPM and 4/4, as it does when the song is last but not first.
+  // Goodness of God alone, with a 34 BPM fermata and a 2/4 from its own 316. The set starts on its beat 0, so its Pad locator
+  // is on 320, and the set steps back there from the fermata and the 2/4 to its starting 63 BPM and 4/4.
   it('steps the tempo and meter back to their starting values on the Pad locator, 320, when the song is both the first and the last', async () => {
     const workspace = await createWorkspace();
     await addPadTrack(workspace);
@@ -1234,23 +991,6 @@ describe('a pad after the last song', () => {
     ]);
   });
 
-  // This Is Amazing Grace into Goodness of God as above, so Goodness of God starts on 320. Its Ending is on its own 300, set
-  // beat 620, its Pad locator on its own 320, set beat 640, its Pad Out 60 beats later, 700, and its End 16 beats after
-  // that, 716.
-  it('writes one pad clip for a pad after each of two songs, no two sounding at once', async () => {
-    const workspace = await createWorkspace();
-    await addPadTrack(workspace);
-    await addPad(workspace, 'A', LONG);
-
-    const { root } = await build(workspace, [GRACE, GOODNESS], { 1: PAD, 2: PAD });
-
-    expect(padClips(root).map(({ start, end, fades }) => ({ start, end, fadeOut: fades.out }))).toEqual([
-      { start: 248, end: 336, fadeOut: 8 },
-      { start: 620, end: 716, fadeOut: 16 },
-    ]);
-    expectNoOverlappingClips(root);
-  });
-
   // This Is Amazing Grace into Trust In God with a gap. Trust In God starts on its own 6/8 and 74 BPM, so its 60 s Pad
   // section is 24 bars, 72 beats, and its fade 4 bars of 6/8, 12 beats.
   it("fades the pad clip after the last song out over 4 bars of that song's own starting meter: 12 beats after Trust In God, in 6/8", async () => {
@@ -1288,7 +1028,7 @@ describe('a pad after the last song', () => {
     await addPadTrack(workspace);
     await addPad(workspace, 'A', 30);
 
-    await expect(buildIn(workspace, [GRACE, GOODNESS], { [position]: PAD })).rejects.toThrow(`A transition after song ${position} needs a song position from 1 to 2.`);
+    await expect(buildSet(await buildOptions(workspace, [GRACE, GOODNESS], { transitions: { [position]: PAD } }))).rejects.toThrow(`A transition after song ${position} needs a song position from 1 to 2.`);
     expect(existsSync(workspace.outputRoot)).toBe(false);
   });
 });

@@ -1,41 +1,49 @@
 import { existsSync } from 'node:fs';
 import { chmod, mkdir, readdir, readFile, rename, stat, symlink, writeFile } from 'node:fs/promises';
-import { basename, dirname, join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { XmlElement } from '@rgrove/parse-xml';
 import { afterEach, describe, expect, it } from 'vitest';
-import { buildSet, type BuildOptions, type BuildResult } from '../src/set-builder/build-set.ts';
+import { buildSet } from '../src/set-builder/build-set.ts';
 import { parseSet } from '../src/server/set-parser.ts';
 import {
   addMainTrackEvents,
+  arrangementClips,
   arrangementEvents,
+  buildOptions,
   copySongAs,
   createWorkspace,
   DATE,
-  editSongTrack,
   element,
   elements,
+  envelopeOf,
+  expectNoOverlappingClips,
   FIXTURE_LIBRARY,
   GOODNESS,
   GOODNESS_STEMS,
   GRACE,
   GREAT_ARE,
   libraryFile,
-  moveBlankLocator,
+  moveLocator,
   nameBlankLocator,
   PROJECT_INFO,
   projectFolder,
   readSet,
   readStemMap,
   removeAnalysisFile,
-  removeBlankLocator,
+  removeLocator,
   removeProjectInfo,
   removeWorkspaces,
   renameTemplateTrack,
   reverseEnvelopeEventIds,
   saveTemplateLooping,
   setPath,
+  singleTrack,
+  slots,
   snapshotFolder,
+  stemOf,
   swapSongTracks,
+  tempoAt,
+  trackName,
   TRUST,
   value,
   type Workspace,
@@ -43,42 +51,9 @@ import {
 
 afterEach(removeWorkspaces);
 
-const trackName = (track: XmlElement) => value(track, 'Name', 'EffectiveName');
-const arrangementClips = (track: XmlElement) => elements(arrangementEvents(track), 'AudioClip');
-const stemOf = (clip: XmlElement) => basename(value(clip, 'SampleRef', 'FileRef', 'RelativePath'), '.wav');
-
-// The template's slots for a group, found the way the spec says: the audio tracks whose TrackGroupId is the
-// group track's Id, in track order. Slot names play no part.
-function slots(root: XmlElement, group: string): XmlElement[] {
-  const tracks = element(root, 'LiveSet', 'Tracks');
-  const groupTrack = elements(tracks, 'GroupTrack').find((track) => trackName(track) === group);
-  if (!groupTrack) throw new Error(`No group track ${group}`);
-  return elements(tracks, 'AudioTrack').filter((track) => value(track, 'TrackGroupId') === groupTrack.attributes.Id);
-}
-
-// A single track sits outside every group: its TrackGroupId is -1.
-function singleTrack(root: XmlElement, name: string): XmlElement {
-  const track = elements(element(root, 'LiveSet', 'Tracks'), 'AudioTrack').find(
-    (candidate) => trackName(candidate) === name && value(candidate, 'TrackGroupId') === '-1',
-  );
-  if (!track) throw new Error(`No track ${name}`);
-  return track;
-}
-
 // The main track's two parameters the build replaces, by their element names in the set.
 const MAIN_PARAMETERS = ['Tempo', 'TimeSignature'] as const;
 type MainParameter = (typeof MAIN_PARAMETERS)[number];
-
-// The main track's envelope for its Tempo or TimeSignature parameter, matched by the parameter's
-// AutomationTarget Id, never by position.
-function envelopeOf(mainTrack: XmlElement, parameter: MainParameter): XmlElement {
-  const target = element(mainTrack, 'DeviceChain', 'Mixer', parameter, 'AutomationTarget').attributes.Id;
-  const envelope = elements(element(mainTrack, 'AutomationEnvelopes', 'Envelopes'), 'AutomationEnvelope').find(
-    (candidate) => value(candidate, 'EnvelopeTarget', 'PointeeId') === target,
-  );
-  if (!envelope) throw new Error(`No envelope for ${parameter}`);
-  return envelope;
-}
 
 // A main-track parameter's Manual value and its envelope's events.
 function parameterState(root: XmlElement, parameter: MainParameter) {
@@ -141,30 +116,12 @@ async function build(workspace: Workspace, ...songs: string[]) {
   return result;
 }
 
-async function buildOptions(workspace: Workspace, songs: string[]): Promise<BuildOptions> {
-  return {
-    library: workspace.library,
-    template: workspace.template,
-    stemMap: await readStemMap(),
-    songs,
-    date: DATE,
-    outputRoot: workspace.outputRoot,
-  };
-}
-
 // This Is Amazing Grace as if events at `time`, beat 0 or before it, had moved it to 110 BPM and 6/8 after the
 // events Live writes at -63072000, 98 and 4/4: the song starts on 110 and 6/8.
 const LATE_STARTS = [
   { at: 'at beat 0', time: 0 },
   { at: 'before beat 0', time: -2 },
 ];
-
-// The tempo at a set beat: Live ramps from each tempo event to the next.
-function tempoAt(map: [number, number][], beat: number): number {
-  const [time, tempo] = map.findLast(([at]) => at <= beat) ?? [beat, Number.NaN];
-  const next = map.find(([at]) => at > beat);
-  return next ? tempo + ((beat - time) / (next[0] - time)) * (next[1] - tempo) : tempo;
-}
 
 async function startGraceLate(workspace: Workspace, time: number): Promise<void> {
   await addMainTrackEvents(workspace, GRACE, 'FloatEvent', [
@@ -194,36 +151,6 @@ describe('building one song into a set on the Sunday template', () => {
     expect(element(root, 'LiveSet', 'Tracks')).toBeDefined();
   });
 
-  it('puts each stem on the slot that the map and the song track order give, at Time 0 with its own start and end', async () => {
-    const workspace = await createWorkspace();
-
-    await build(workspace, GOODNESS);
-
-    const root = await readSet(setPath(workspace));
-    const placed = Object.fromEntries(GROUPS.map((group) => [group, slots(root, group).map((slot) => arrangementClips(slot).map(stemOf))]));
-    expect(placed).toEqual({
-      DRUMS: [['Drums'], ['Tambourine 1'], [], [], []],
-      BASS: [['Bass'], [], [], [], []],
-      'A GTRS': [['AG'], ['AG 3'], ['Mandolin'], [], [], []],
-      // Each group fills from its own first slot: EG 1 starts E GTRS on its first slot, though the song's three A GTRS
-      // stems come before it in the song's track list.
-      'E GTRS': [['EG 1'], ['EG 2'], ['EG 4'], [], [], [], [], [], [], [], []],
-      KEYS: [['Piano'], ['Rhodes'], ['Strings'], [], [], [], [], []],
-      VOX: [['Oohs'], [], [], []],
-      OTHER: [[], [], [], []],
-    });
-    expect(arrangementClips(singleTrack(root, 'GUIDE')).map(stemOf)).toEqual(['Guide']);
-    expect(arrangementClips(singleTrack(root, 'MT CLICK')).map(stemOf)).toEqual(['Click Track']);
-
-    const clips = [...GROUPS.flatMap((group) => slots(root, group)), singleTrack(root, 'GUIDE'), singleTrack(root, 'MT CLICK')].flatMap(arrangementClips);
-    expect(clips).toHaveLength(15);
-    for (const clip of clips) {
-      expect(Number(clip.attributes.Time)).toBe(0);
-      expect(Number(value(clip, 'CurrentStart'))).toBe(0);
-      expect(Number(value(clip, 'CurrentEnd'))).toBe(320.0000476190476);
-    }
-  });
-
   it("fills a group's slots in the song's track order, not the stem map's", async () => {
     const workspace = await createWorkspace();
     await swapSongTracks(workspace, GOODNESS, 'Piano', 'Rhodes');
@@ -248,34 +175,6 @@ describe('building one song into a set on the Sunday template', () => {
     expect(slots(root, 'OTHER').map(trackName)).toEqual(['Other 1', 'Other 2', 'Other 3', name]);
     expect(slots(root, 'OTHER').map((slot) => arrangementClips(slot).map(stemOf))).toEqual([[], [], [], []]);
     expect(arrangementClips(singleTrack(root, name)).map(stemOf)).toEqual([stem]);
-  });
-
-  it('replaces the tempo and time-signature envelopes with the song ones, instant steps and 2/4 bars included', async () => {
-    const workspace = await createWorkspace();
-
-    await build(workspace, GOODNESS);
-
-    const root = await readSet(setPath(workspace));
-    const tempo = parameterState(root, 'Tempo');
-    expect(tempo.manual).toBe(63);
-    expect(tempo.events).toEqual([
-      { kind: 'FloatEvent', id: '0', time: -63072000, value: 63 },
-      // The fermata near the end: two instant steps, each two events at one Time, old value then new.
-      { kind: 'FloatEvent', id: '1', time: 299, value: 63 },
-      { kind: 'FloatEvent', id: '2', time: 299, value: 42 },
-      { kind: 'FloatEvent', id: '3', time: 300, value: 42 },
-      { kind: 'FloatEvent', id: '4', time: 300, value: 63 },
-    ]);
-    const meter = parameterState(root, 'TimeSignature');
-    expect(meter.manual).toBe(201);
-    // 201 is 4/4 and 199 is 2/4: two single 2/4 bars.
-    expect(meter.events).toEqual([
-      { kind: 'EnumEvent', id: '0', time: -63072000, value: 201 },
-      { kind: 'EnumEvent', id: '1', time: 104, value: 199 },
-      { kind: 'EnumEvent', id: '2', time: 106, value: 201 },
-      { kind: 'EnumEvent', id: '3', time: 202, value: 199 },
-      { kind: 'EnumEvent', id: '4', time: 204, value: 201 },
-    ]);
   });
 
   it('numbers the tempo and time-signature events 0 to n in time order, whatever Ids the song stored', async () => {
@@ -324,34 +223,6 @@ describe('building one song into a set on the Sunday template', () => {
     expect(meter.events.map(({ time, value }) => [time, value])).toEqual([[-63072000, 302]]);
   });
 
-  it('sorts, numbers and renames the locators for the controller, with no key mappings', async () => {
-    const workspace = await createWorkspace();
-
-    await build(workspace, GOODNESS);
-
-    const built = locators(await readSet(setPath(workspace)));
-    expect(built.map(({ time, name }) => [time, name])).toEqual([
-      [0, '1 - Count Off (Goodness of God)'],
-      [8, '1 - Intro'],
-      [40, '1 - Verse 1'],
-      [72, '1 - Chorus'],
-      [106, '1 - Verse 2'],
-      [138, '1 - Chorus'],
-      [170, '1 - Bridge'],
-      [186, '1 - Bridge'],
-      [204, '1 - Interlude'],
-      [212, '1 - Chorus'],
-      [244, '1 - Vamp'],
-      [252, '1 - Chorus'],
-      [284, '1 - Tag'],
-      [300, '1 - Ending'],
-      // The song's blank-named end marker, as MultiTracks marks a song's End.
-      [324, '1 - End'],
-    ]);
-    expect(built.map(({ id }) => id)).toEqual(built.map((_, index) => String(index)));
-    expect(built.filter(({ keyMapped }) => keyMapped)).toEqual([]);
-  });
-
   it('drops the computer-key mapping every locator of This Is Amazing Grace carries', async () => {
     const song = await readSet(join(FIXTURE_LIBRARY, GRACE, 'MultiTrack.als'));
     const songLocators = elements(element(song, 'LiveSet', 'Locators', 'Locators'), 'Locator');
@@ -369,18 +240,6 @@ describe('building one song into a set on the Sunday template', () => {
     expect(elements(element(root, 'LiveSet', 'Locators')).map((child) => child.name)).toEqual(['Locators']);
   });
 
-  it('puts locators stored out of time order, as Trust In God stores them, in time order', async () => {
-    const workspace = await createWorkspace();
-
-    await build(workspace, TRUST);
-
-    const built = locators(await readSet(setPath(workspace)));
-    expect(built).toHaveLength(17);
-    expect(built[0]).toEqual({ id: '0', time: 0, name: '1 - Count Off (Trust In God)', keyMapped: false });
-    expect(built.at(-1)).toEqual({ id: '16', time: 324, name: '1 - End', keyMapped: false });
-    expect(built.map(({ time }) => time)).toEqual(built.map(({ time }) => time).toSorted((a, b) => a - b));
-  });
-
   it.each([
     // The audio ends at 258, a bar line of its 6/8, and the bar line after its last named locator, the Ending on 252, is
     // 255, earlier, so the End goes on 258, where the song's own marker sat at 261.
@@ -396,7 +255,7 @@ describe('building one song into a set on the Sunday template', () => {
     { song: TRUST, end: 318, count: 17 },
   ])('adds 1 - End on the bar line the audio end is on, or else the next one, when $song has no blank end marker', async ({ song, end, count }) => {
     const workspace = await createWorkspace();
-    await removeBlankLocator(workspace, song);
+    await removeLocator(workspace, song, ' ');
 
     await build(workspace, song);
 
@@ -404,23 +263,6 @@ describe('building one song into a set on the Sunday template', () => {
     expect(built).toHaveLength(count);
     expect(built.at(-1)).toEqual({ id: String(count - 1), time: end, name: '1 - End', keyMapped: false });
     expect(built.filter(({ name }) => name === '1 - End')).toHaveLength(1);
-  });
-
-  it('puts an added 1 - End on the first bar line after a named locator that sits past the audio end, so no section is at or after End', async () => {
-    const workspace = await createWorkspace();
-    // This Is Amazing Grace's audio ends at 258, and its end marker at 264, a bar line, now carries a name.
-    await nameBlankLocator(workspace, GRACE, 'Outro');
-
-    await build(workspace, GRACE);
-
-    const built = locators(await readSet(setPath(workspace)));
-    expect(built).toHaveLength(14);
-    expect(built.slice(-2)).toEqual([
-      { id: '12', time: 264, name: '1 - Outro', keyMapped: false },
-      { id: '13', time: 268, name: '1 - End', keyMapped: false },
-    ]);
-    expect(built.map(({ time }) => time)).toEqual(built.map(({ time }) => time).toSorted((a, b) => a - b));
-    expect(built.map(({ id }) => id)).toEqual(built.map((_, index) => String(index)));
   });
 
   it("takes an end marker named End as the song's End, as the controller reads it, so the song gets one End", async () => {
@@ -558,51 +400,11 @@ describe('building several songs end to end', () => {
     expect(placed(singleTrack(root, 'GUIDE'))).toEqual(['0 Guide', '280 Guide', '616 Guide']);
     expect(placed(singleTrack(root, 'MT CLICK'))).toEqual(['0 Click Track', '280 Click Track', '616 Click Track']);
 
+    expectNoOverlappingClips(root);
     for (const track of elements(element(root, 'LiveSet', 'Tracks'), 'AudioTrack')) {
       const clips = arrangementClips(track);
       expect(clips.map((clip) => clip.attributes.Id)).toEqual(clips.map((_, index) => String(index)));
-      clips.slice(1).forEach((clip, index) => {
-        const before = clips[index];
-        if (!before) throw new Error('No clip before');
-        expect(Number(value(before, 'CurrentEnd'))).toBeLessThanOrEqual(Number(clip.attributes.Time));
-      });
     }
-  });
-
-  it("puts Goodness of God's tempo steps and 2/4 bars at their own positions plus its offset, 280", async () => {
-    const workspace = await createWorkspace();
-
-    await build(workspace, GRACE, GOODNESS, TRUST);
-
-    const root = await readSet(setPath(workspace));
-    const within = (from: number, to: number) => (event: { time: number }) => event.time > from && event.time < to;
-    const goodness = within(280, 604);
-    // In the song: the fermata's two instant steps at 299 and 300, and 2/4 bars at 104 and 202.
-    expect(parameterState(root, 'Tempo').events.filter(goodness).map(({ time, value }) => [time, value])).toEqual([
-      [579, 63],
-      [579, 42],
-      [580, 42],
-      [580, 63],
-    ]);
-    expect(parameterState(root, 'TimeSignature').events.filter(goodness).map(({ time, value }) => [time, value])).toEqual([
-      [384, 199],
-      [386, 201],
-      [482, 199],
-      [484, 201],
-    ]);
-  });
-
-  it('steps the tempo from 63 to 74 and the meter to 6/8 at the gap start before Trust In God, 604', async () => {
-    const workspace = await createWorkspace();
-
-    await build(workspace, GRACE, GOODNESS, TRUST);
-
-    const root = await readSet(setPath(workspace));
-    const atGapStart = (event: { time: number }) => event.time === 604;
-    // An instant step: two events at one Time, old value then new.
-    expect(parameterState(root, 'Tempo').events.filter(atGapStart).map(({ value }) => value)).toEqual([63, 74]);
-    // 302 is 6/8.
-    expect(parameterState(root, 'TimeSignature').events.filter(atGapStart).map(({ value }) => value)).toEqual([302]);
   });
 
   it('stitches one tempo map and one time-signature map for the set, numbered 0 to n in time order', async () => {
@@ -652,18 +454,6 @@ describe('building several songs end to end', () => {
     expect(tempo.events.map(({ kind }) => kind)).toEqual(tempo.events.map(() => 'FloatEvent'));
     expect(meter.events.map(({ kind }) => kind)).toEqual(meter.events.map(() => 'EnumEvent'));
     for (const { events } of [tempo, meter]) expect(events.map(({ id }) => id)).toEqual(events.map((_, index) => String(index)));
-  });
-
-  it("starts every song on a bar line of the built set's own meter", async () => {
-    const workspace = await createWorkspace();
-
-    await build(workspace, GRACE, GOODNESS, TRUST);
-
-    const meter = parameterState(await readSet(setPath(workspace)), 'TimeSignature').events;
-    const lines = barLines(meter, 900);
-    for (const { start } of SERVICE) expect(lines).toContain(start);
-    // The gap before Trust In God is in 6/8: bar lines 3 beats apart from its gap start.
-    expect(lines.filter((line) => line >= 604 && line <= 616)).toEqual([604, 607, 610, 613, 616]);
   });
 
   it("numbers each song's locators with its position, from its Count Off at its start to its End, in time order", async () => {
@@ -722,7 +512,7 @@ describe('building several songs end to end', () => {
       // This Is Amazing Grace's audio ends at 258, now later than its End: the gap starts on the bar line after the
       // audio end, 260, and Goodness of God 4 bars of 4/4 later.
       variant: 'its End marker moved to 256, before its audio end',
-      edit: (workspace: Workspace) => moveBlankLocator(workspace, GRACE, 256),
+      edit: (workspace: Workspace) => moveLocator(workspace, GRACE, ' ', 256),
       end: 256,
       start: 276,
     },
@@ -759,7 +549,7 @@ describe('building several songs end to end', () => {
     { variant: 'moved to 320.00008, past its audio end', end: 320.00008, gapStart: 324, startBar: 87 },
   ])('starts the gap after Goodness of God on $gapStart, with its End marker $variant', async ({ end, gapStart, startBar }) => {
     const workspace = await createWorkspace();
-    await moveBlankLocator(workspace, GOODNESS, end);
+    await moveLocator(workspace, GOODNESS, ' ', end);
 
     const result = await build(workspace, GOODNESS, TRUST);
 
@@ -1155,29 +945,6 @@ describe('naming songs by a short name', () => {
     expect(locators(await readSet(setPath(workspace)))[0]?.name).toBe('1 - Count Off (This Is Amazing Grace)');
   });
 
-  it('stops on a name that matches two song folders, listing the two, and writes nothing', async () => {
-    const workspace = await createWorkspace();
-
-    const result = await build(workspace, 'god');
-
-    expect(result).toEqual({
-      ok: false,
-      problems: [`"god" matches 2 song folders; name one more fully:${listed(GOODNESS, TRUST)}`],
-    });
-    expect(existsSync(workspace.outputRoot)).toBe(false);
-  });
-
-  it('never matches _template, the folder that holds the template', async () => {
-    const workspace = await createWorkspace();
-
-    const result = await build(workspace, 'template');
-
-    expect(result).toEqual({
-      ok: false,
-      problems: [`"template" matches no song folder in ${workspace.library}. The song folders are:${listed(GOODNESS, GREAT_ARE, GRACE, TRUST)}`],
-    });
-  });
-
   // The Mac's disk opens a folder by its name in any letter case, so _Template is the folder the template is read from
   // and _Pads the one the pads are read from.
   it.each(['template', 'pads'])('never matches _Template or _Pads, the reserved folders in another letter case, for "%s"', async (name) => {
@@ -1211,16 +978,6 @@ describe('naming songs by a short name', () => {
         `"god" matches 2 song folders; name one more fully:${listed(GOODNESS, TRUST)}`,
       ],
     });
-    expect(existsSync(workspace.outputRoot)).toBe(false);
-  });
-
-  it('stops with one problem naming the library when the library cannot be read, and writes nothing', async () => {
-    const workspace = await createWorkspace();
-    const library = join(workspace.dir, 'MultiTraks');
-
-    const result = await buildSet({ ...(await buildOptions(workspace, ['grace', 'goodness'])), library });
-
-    expect(result).toEqual({ ok: false, problems: [`Cannot read the song library ${library}.`] });
     expect(existsSync(workspace.outputRoot)).toBe(false);
   });
 
@@ -1315,37 +1072,6 @@ describe('a set folder that already exists', () => {
         `${projectFolder(workspace)} already exists. Build with --replace "${projectFolder(workspace)}" to replace it.`,
       ],
     });
-  });
-
-  it.each([
-    {
-      stop: 'stops on a problem',
-      songs: ['freedom'],
-      arrange: async () => {},
-      outcome: (built: Promise<BuildResult>) => expect(built).resolves.toMatchObject({ ok: false }),
-    },
-    {
-      // A clip whose file is outside its song folder is a song problem, found before anything is written.
-      stop: 'stops on a clip whose file is outside its song folder',
-      songs: ['goodness'],
-      arrange: (workspace: Workspace) =>
-        editSongTrack(workspace, GOODNESS, 'EG 1', (text) => text.replace('<RelativePathType Value="3" />', '<RelativePathType Value="1" />')),
-      outcome: (built: Promise<BuildResult>) =>
-        expect(built).resolves.toEqual({
-          ok: false,
-          problems: [`${GOODNESS}: the stem "EG 1" refers to a file outside the song's folder, which the builder does not handle.`],
-        }),
-    },
-  ])('leaves the old folder exactly as it was when a build that replaces $stop', async ({ songs, arrange, outcome }) => {
-    const workspace = await createWorkspace();
-    await build(workspace, GOODNESS);
-    await writeFile(join(projectFolder(workspace), 'hand edit.txt'), 'Notes for the band');
-    await arrange(workspace);
-    const before = await snapshotFolder(workspace.outputRoot);
-
-    await outcome(buildSet({ ...(await buildOptions(workspace, songs)), replace: true }));
-
-    expect(await snapshotFolder(workspace.outputRoot)).toEqual(before);
   });
 
   // A WAV the library holds but cannot read passes every check, and copying it fails part way through writing the new

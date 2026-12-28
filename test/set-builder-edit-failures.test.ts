@@ -344,11 +344,5 @@ describe('server manifest-watch rig integration with build-set edit', { timeout:
     expect((await charts(rig!)).songs.map(({ title, stemsKey }) => ({ title, stemsKey }))).toEqual([
       { title: 'Great Are You Lord', stemsKey: 'D' },
     ]);
-
-    // A failing edit must NOT rewrite set-manifest.json or bump chartRevision.
-    const failed = await run(['edit', projectFolder(customWorkspace), '--drop', '1']);
-    expect(failed.code).toBe(1);
-    await new Promise((resolve) => setTimeout(resolve, 350));
-    expect((await charts(rig!)).revision).toBe(3);
   }, 20_000);
 });

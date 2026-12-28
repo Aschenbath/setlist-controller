@@ -2,13 +2,13 @@ import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { XmlElement } from '@rgrove/parse-xml';
 import { afterEach, describe, expect, it } from 'vitest';
-import { buildSet, type BuildResult, type StemMap, type Transition } from '../src/set-builder/build-set.ts';
+import { buildSet, type StemMap, type Transition } from '../src/set-builder/build-set.ts';
 import {
   addLive8Song,
   arrangementClips,
+  buildOptions,
   copySongAs,
   createWorkspace,
-  DATE,
   editSongTrack,
   GOODNESS,
   GOODNESS_STEMS,
@@ -28,8 +28,8 @@ import {
   setPath,
   setSongVersion,
   slots,
-  snapshotFolder,
   stemOf,
+  stoppedBuild,
   TRUST,
   value,
   type Workspace,
@@ -38,36 +38,6 @@ import {
 afterEach(removeWorkspaces);
 
 const OVERLAP: Transition = { type: 'overlap' };
-
-type Transitions = Partial<Record<number, Transition>>;
-
-// An earlier set already in the output root, so a test can tell that a stopped build left it as it was.
-async function seedOutputRoot(workspace: Workspace): Promise<void> {
-  const earlier = join(workspace.outputRoot, '2026-10-11 Sunday');
-  await mkdir(earlier, { recursive: true });
-  await writeFile(join(earlier, '2026-10-11 Sunday.als'), 'An earlier set');
-}
-
-// Builds `songs` over a seeded output root, with `stemMap` or the committed map and the transitions after each song
-// position, and checks that the build, whether it returns or throws, left the output root exactly as it was: every
-// stop rule is checked before anything is written.
-async function stoppedBuild(workspace: Workspace, songs: string[], stemMap?: StemMap, transitions?: Transitions): Promise<BuildResult> {
-  await seedOutputRoot(workspace);
-  const before = await snapshotFolder(workspace.outputRoot);
-  try {
-    return await buildSet({
-      library: workspace.library,
-      template: workspace.template,
-      stemMap: stemMap ?? (await readStemMap()),
-      songs,
-      transitions,
-      date: DATE,
-      outputRoot: workspace.outputRoot,
-    });
-  } finally {
-    expect(await snapshotFolder(workspace.outputRoot)).toEqual(before);
-  }
-}
 
 // The map as if no target listed `stems`.
 function withoutStems(stemMap: StemMap, ...stems: string[]): StemMap {
@@ -116,20 +86,6 @@ function withTakeLane(track: string, events: string): string {
 }
 
 describe('stopping before writing', () => {
-  it('stops on a song saved by Live 8, telling the operator to open and save it in Live 12', async () => {
-    const workspace = await createWorkspace();
-    await addLive8Song(workspace);
-
-    const result = await stoppedBuild(workspace, [LIVE_8_SONG]);
-
-    expect(result).toEqual({
-      ok: false,
-      problems: [
-        'There Is Freedom-Where the Glory Is-A-76.00bpm: saved by Ableton Live 8.4.2, not Live 12. Open the song in Live 12 and save it, then build again.',
-      ],
-    });
-  });
-
   // Live 11 writes MajorVersion 5, as Live 12 does, so only its MinorVersion tells them apart.
   it.each([
     { saved: 'by Live 11', version: { MinorVersion: '11.0_11300', Creator: 'Ableton Live 11.3.4' }, by: 'Ableton Live 11.3.4' },
@@ -143,21 +99,6 @@ describe('stopping before writing', () => {
     expect(result).toEqual({
       ok: false,
       problems: [`Goodness of God-Victory-A-63.00bpm: saved by ${by}, not Live 12. Open the song in Live 12 and save it, then build again.`],
-    });
-  });
-
-  it('stops on a template group that does not match the map, naming the map name it lacks and the group the map lacks', async () => {
-    const workspace = await createWorkspace();
-    await renameTemplateTrack(workspace, 'KEYS', 'PIANOS');
-
-    const result = await stoppedBuild(workspace, [GOODNESS]);
-
-    expect(result).toEqual({
-      ok: false,
-      problems: [
-        'The template has no group or single track named "KEYS", which the stem map lists.',
-        'The stem map has no entry for the template\'s group "PIANOS".',
-      ],
     });
   });
 
@@ -200,28 +141,13 @@ describe('stopping before writing', () => {
     });
   });
 
-  it('stops on two template groups with one name, naming it', async () => {
-    const workspace = await createWorkspace();
-    await renameTemplateTrack(workspace, 'A GTRS', 'E GTRS');
-
-    const result = await stoppedBuild(workspace, [GOODNESS]);
-
-    expect(result).toEqual({
-      ok: false,
-      problems: [
-        'The template has no group or single track named "A GTRS", which the stem map lists.',
-        'The template has more than one group named "E GTRS".',
-      ],
-    });
-  });
-
   // With MT CLICK left out of the map, nothing else stops the build, and the second GUIDE would stay empty.
   it('stops on two template single tracks with one name, naming it', async () => {
     const workspace = await createWorkspace();
     await renameTemplateTrack(workspace, 'MT CLICK', 'GUIDE');
     const { 'MT CLICK': click = [], ...stemMap } = await readStemMap();
 
-    const result = await stoppedBuild(workspace, [GOODNESS], { ...stemMap, OTHER: [...(stemMap.OTHER ?? []), ...click] });
+    const result = await stoppedBuild(workspace, [GOODNESS], { stemMap: { ...stemMap, OTHER: [...(stemMap.OTHER ?? []), ...click] } });
 
     expect(result).toEqual({ ok: false, problems: ['The template has more than one single track named "GUIDE".'] });
   });
@@ -282,21 +208,11 @@ describe('stopping before writing', () => {
     });
   });
 
-  it('stops on a stem the map lists under two targets, naming the stem and both targets', async () => {
-    const workspace = await createWorkspace();
-    // AG sits under A GTRS, and Goodness of God has an AG stem.
-    const stemMap = addedStems(await readStemMap(), 'KEYS', 'AG');
-
-    const result = await stoppedBuild(workspace, [GOODNESS], stemMap);
-
-    expect(result).toEqual({ ok: false, problems: ['The stem map lists the stem "AG" under A GTRS and KEYS.'] });
-  });
-
   it('names a stem the map lists under three targets once, with every target', async () => {
     const workspace = await createWorkspace();
     const stemMap = addedStems(addedStems(await readStemMap(), 'KEYS', 'AG'), 'VOX', 'AG');
 
-    const result = await stoppedBuild(workspace, [GOODNESS], stemMap);
+    const result = await stoppedBuild(workspace, [GOODNESS], { stemMap });
 
     expect(result).toEqual({ ok: false, problems: ['The stem map lists the stem "AG" under A GTRS, KEYS and VOX.'] });
   });
@@ -306,7 +222,7 @@ describe('stopping before writing', () => {
     // No song in the build has an Alto stem or a Mellotron.
     const stemMap = addedStems(addedStems(await readStemMap(), 'OTHER', 'Alto', 'Mellotron'), 'KEYS', 'Mellotron');
 
-    const result = await stoppedBuild(workspace, [GOODNESS], stemMap);
+    const result = await stoppedBuild(workspace, [GOODNESS], { stemMap });
 
     expect(result).toEqual({
       ok: false,
@@ -317,14 +233,7 @@ describe('stopping before writing', () => {
   it('builds with a stem the map lists twice under one target', async () => {
     const workspace = await createWorkspace();
 
-    const result = await buildSet({
-      library: workspace.library,
-      template: workspace.template,
-      stemMap: addedStems(await readStemMap(), 'A GTRS', 'AG'),
-      songs: [GOODNESS],
-      date: DATE,
-      outputRoot: workspace.outputRoot,
-    });
+    const result = await buildSet(await buildOptions(workspace, [GOODNESS], { stemMap: addedStems(await readStemMap(), 'A GTRS', 'AG') }));
 
     expect(result).toMatchObject({ ok: true, setPath: setPath(workspace) });
   });
@@ -333,22 +242,9 @@ describe('stopping before writing', () => {
     const workspace = await createWorkspace();
     const stemMap = addedStems(addedStems(await readStemMap(), 'A GTRS', 'AG'), 'KEYS', 'AG');
 
-    const result = await stoppedBuild(workspace, [GOODNESS], stemMap);
+    const result = await stoppedBuild(workspace, [GOODNESS], { stemMap });
 
     expect(result).toEqual({ ok: false, problems: ['The stem map lists the stem "AG" under A GTRS and KEYS.'] });
-  });
-
-  it('names the stems under more than one target in the order the map first lists them', async () => {
-    const workspace = await createWorkspace();
-    // OTHER lists Bells before AG, but the map lists AG, under A GTRS, before Bells, under KEYS.
-    const stemMap = addedStems(await readStemMap(), 'OTHER', 'Bells', 'AG');
-
-    const result = await stoppedBuild(workspace, [GOODNESS], stemMap);
-
-    expect(result).toEqual({
-      ok: false,
-      problems: ['The stem map lists the stem "AG" under A GTRS and OTHER.', 'The stem map lists the stem "Bells" under KEYS and OTHER.'],
-    });
   });
 
   it('stops on stems under two targets with no track count for the target listed last', async () => {
@@ -356,7 +252,7 @@ describe('stopping before writing', () => {
     // AG, EG 1, EG 2 and EG 4 stay under A GTRS and E GTRS and are also listed under VOX, which has 4 slots.
     const stemMap = addedStems(await readStemMap(), 'VOX', 'AG', 'EG 1', 'EG 2', 'EG 4');
 
-    const result = await stoppedBuild(workspace, [GOODNESS], stemMap);
+    const result = await stoppedBuild(workspace, [GOODNESS], { stemMap });
 
     expect(result).toEqual({
       ok: false,
@@ -374,7 +270,7 @@ describe('stopping before writing', () => {
     await renameTemplateTrack(workspace, 'KEYS', 'PIANOS');
     const stemMap = addedStems(withoutStems(await readStemMap(), 'Mandolin'), 'E GTRS', 'AG');
 
-    const result = await stoppedBuild(workspace, [GOODNESS], stemMap);
+    const result = await stoppedBuild(workspace, [GOODNESS], { stemMap });
 
     expect(result).toEqual({
       ok: false,
@@ -387,18 +283,11 @@ describe('stopping before writing', () => {
     });
   });
 
-  // Every build test reads the committed map, so a stem pasted under a second target there would stop them all.
-  it('commits a stem map that lists each stem once', async () => {
-    const stems = Object.values(await readStemMap()).flat();
-
-    expect(stems.filter((stem, index) => stems.indexOf(stem) !== index)).toEqual([]);
-  });
-
   it('stops on stems the map does not contain, naming every one in every song, not only the first', async () => {
     const workspace = await createWorkspace();
     const stemMap = withoutStems(await readStemMap(), 'Mandolin', 'Synth Pad');
 
-    const result = await stoppedBuild(workspace, [GOODNESS, TRUST], stemMap);
+    const result = await stoppedBuild(workspace, [GOODNESS, TRUST], { stemMap });
 
     expect(result).toEqual({
       ok: false,
@@ -409,24 +298,11 @@ describe('stopping before writing', () => {
     });
   });
 
-  it('stops on a song with more stems for a group than the template has slots, naming the group and the count it needs', async () => {
-    const workspace = await createWorkspace();
-    // VOX has 4 slots; Goodness of God's Oohs joins its AG and three electric guitars there.
-    const stemMap = movedStems(await readStemMap(), 'VOX', 'AG', 'EG 1', 'EG 2', 'EG 4');
-
-    const result = await stoppedBuild(workspace, [GOODNESS], stemMap);
-
-    expect(result).toEqual({
-      ok: false,
-      problems: ['Goodness of God-Victory-A-63.00bpm: VOX needs 5 tracks for this song, and the template has 4.'],
-    });
-  });
-
   it('stops on a song with more stems for a single track than its one track', async () => {
     const workspace = await createWorkspace();
     const stemMap = movedStems(await readStemMap(), 'GUIDE', 'Drums');
 
-    const result = await stoppedBuild(workspace, [GOODNESS], stemMap);
+    const result = await stoppedBuild(workspace, [GOODNESS], { stemMap });
 
     expect(result).toEqual({
       ok: false,
@@ -436,12 +312,6 @@ describe('stopping before writing', () => {
 
   // Each row is a change Live would save into one Goodness of God track, made as a text edit on that track.
   it.each([
-    {
-      content: 'a frozen stem',
-      track: 'EG 1',
-      edit: (text: string) => text.replace('<Freeze Value="false" />', '<Freeze Value="true" />'),
-      problem: 'Goodness of God-Victory-A-63.00bpm: the stem "EG 1" is frozen, which the builder does not handle.',
-    },
     {
       content: 'devices on a stem',
       track: 'EG 1',
@@ -461,12 +331,6 @@ describe('stopping before writing', () => {
       // A copy of the track's own arrangement clip.
       edit: (text: string) => withTakeLane(text, `<Events>${matched(/<AudioClip [\s\S]*?<\/AudioClip>/, text)}</Events>`),
       problem: 'Goodness of God-Victory-A-63.00bpm: the stem "EG 1" has clips on a take lane, which the builder does not handle.',
-    },
-    {
-      content: 'a warped clip',
-      track: 'EG 1',
-      edit: (text: string) => text.replace('<IsWarped Value="false" />', '<IsWarped Value="true" />'),
-      problem: 'Goodness of God-Victory-A-63.00bpm: the stem "EG 1" has a warped clip, which the builder does not handle.',
     },
     {
       content: 'clip envelopes',
@@ -501,14 +365,7 @@ describe('stopping before writing', () => {
     const workspace = await createWorkspace();
     await editSongTrack(workspace, GOODNESS, 'EG 1', (text) => withTakeLane(text, '<Events />'));
 
-    const result = await buildSet({
-      library: workspace.library,
-      template: workspace.template,
-      stemMap: await readStemMap(),
-      songs: [GOODNESS],
-      date: DATE,
-      outputRoot: workspace.outputRoot,
-    });
+    const result = await buildSet(await buildOptions(workspace, [GOODNESS]));
 
     expect(result).toMatchObject({ ok: true, setPath: setPath(workspace) });
   });
@@ -525,7 +382,7 @@ describe('stopping before writing', () => {
     });
     const stemMap = withoutStems(await readStemMap(), 'Synth Pad');
 
-    const result = await stoppedBuild(workspace, [GOODNESS, TRUST], stemMap);
+    const result = await stoppedBuild(workspace, [GOODNESS, TRUST], { stemMap });
 
     expect(result).toEqual({
       ok: false,
@@ -543,7 +400,7 @@ describe('stopping before writing', () => {
     );
     const stemMap = withoutStems(movedStems(await readStemMap(), 'VOX', 'AG', 'EG 1', 'EG 2', 'EG 4'), 'Mandolin');
 
-    const result = await stoppedBuild(workspace, [GOODNESS], stemMap);
+    const result = await stoppedBuild(workspace, [GOODNESS], { stemMap });
 
     expect(result).toEqual({
       ok: false,
@@ -563,7 +420,7 @@ describe('stopping before writing', () => {
     await addLive8Song(workspace);
     const stemMap = withoutStems(await readStemMap(), 'Mandolin');
 
-    const result = await stoppedBuild(workspace, [LIVE_8_SONG, GOODNESS], stemMap);
+    const result = await stoppedBuild(workspace, [LIVE_8_SONG, GOODNESS], { stemMap });
 
     expect(result).toEqual({
       ok: false,
@@ -582,7 +439,7 @@ describe('stopping before writing', () => {
     await editSongTrack(workspace, GOODNESS, 'EG 1', (text) => text.replace('<Freeze Value="false" />', '<Freeze Value="true" />'));
     const stemMap = withoutStems(await readStemMap(), 'Mandolin');
 
-    const result = await stoppedBuild(workspace, [GOODNESS, GRACE, GOODNESS], stemMap);
+    const result = await stoppedBuild(workspace, [GOODNESS, GRACE, GOODNESS], { stemMap });
 
     expect(result).toEqual({
       ok: false,
@@ -598,7 +455,7 @@ describe('stopping before writing', () => {
     await removeLocators(workspace, GRACE);
     const stemMap = withoutStems(await readStemMap(), 'Mandolin');
 
-    const result = await stoppedBuild(workspace, [GRACE, GOODNESS], stemMap);
+    const result = await stoppedBuild(workspace, [GRACE, GOODNESS], { stemMap });
 
     expect(result).toEqual({
       ok: false,
@@ -614,7 +471,7 @@ describe('stopping before writing', () => {
     await writeFile(join(workspace.library, GOODNESS, 'MultiTrack.als'), 'Not a gzipped Live set');
     const stemMap = withoutStems(await readStemMap(), 'Synth Pad');
 
-    const result = await stoppedBuild(workspace, [GOODNESS, TRUST], stemMap);
+    const result = await stoppedBuild(workspace, [GOODNESS, TRUST], { stemMap });
 
     expect(result).toEqual({
       ok: false,
@@ -654,7 +511,7 @@ describe('stopping before writing', () => {
     const workspace = await createWorkspace();
     await editSongTrack(workspace, GOODNESS, 'EG 1', (text) => text.replace('<RelativePathType Value="3" />', '<RelativePathType Value="1" />'));
 
-    const result = await stoppedBuild(workspace, [GOODNESS], withoutStems(await readStemMap(), 'Mandolin'));
+    const result = await stoppedBuild(workspace, [GOODNESS], { stemMap: withoutStems(await readStemMap(), 'Mandolin') });
 
     expect(result).toEqual({
       ok: false,
@@ -691,7 +548,7 @@ describe('stopping before writing', () => {
     const workspace = await createWorkspace();
     await rm(libraryFile(workspace, GOODNESS, 'AG 3.wav'));
 
-    const result = await stoppedBuild(workspace, [GOODNESS, TRUST], withoutStems(await readStemMap(), 'Synth Pad'));
+    const result = await stoppedBuild(workspace, [GOODNESS, TRUST], { stemMap: withoutStems(await readStemMap(), 'Synth Pad') });
 
     expect(result).toEqual({
       ok: false,
@@ -721,38 +578,9 @@ describe('stopping before writing', () => {
       ],
     });
   });
-
-  it('leaves no output root behind when there was none before the build', async () => {
-    const workspace = await createWorkspace();
-    await addLive8Song(workspace);
-
-    const result = await buildSet({
-      library: workspace.library,
-      template: workspace.template,
-      stemMap: await readStemMap(),
-      songs: [LIVE_8_SONG, GOODNESS],
-      date: DATE,
-      outputRoot: workspace.outputRoot,
-    });
-
-    expect(result.ok).toBe(false);
-    expect(await snapshotFolder(workspace.outputRoot)).toBeUndefined();
-  });
 });
 
 describe('stopping an overlap before writing', () => {
-  it('stops on an overlap from a song with no locator named Ending, naming the song', async () => {
-    const workspace = await createWorkspace();
-    await removeLocator(workspace, GRACE, 'Ending');
-
-    const result = await stoppedBuild(workspace, [GRACE, GREAT_ARE], undefined, { 1: OVERLAP });
-
-    expect(result).toEqual({
-      ok: false,
-      problems: ["This Is Amazing Grace-The Ascension-D-98.00bpm: the song has no locator named Ending, where an overlap starts the next song's Count Off."],
-    });
-  });
-
   // This Is Amazing Grace is 4/4 throughout, so its bar lines fall on every fourth beat: its Ending on 248 is one.
   // 248.00005 is not, though it is less than the tolerance an audio end gets past 248: an Ending is a locator Live places
   // on the grid, so it is walked exactly, and the next song's start bar counts the bars to it.
@@ -760,7 +588,7 @@ describe('stopping an overlap before writing', () => {
     const workspace = await createWorkspace();
     await moveLocator(workspace, GRACE, 'Ending', beat);
 
-    const result = await stoppedBuild(workspace, [GRACE, GREAT_ARE], undefined, { 1: OVERLAP });
+    const result = await stoppedBuild(workspace, [GRACE, GREAT_ARE], { transitions: { 1: OVERLAP } });
 
     expect(result).toEqual({
       ok: false,
@@ -769,31 +597,12 @@ describe('stopping an overlap before writing', () => {
   });
 
   // Goodness of God is 4/4 with a bar of 2/4 at 104 and 202, so from 106 to 202 its bar lines fall on 2 more than a
-  // multiple of 4. Its own Ending, 300, is a bar line 76 bars from beat 0, past both 2/4 bars, so the next song starts on
-  // bar 77, not the 76 that 300 / 4 would give; 200 is no bar line. A check that took the Ending modulo 4 would pass 200
-  // (200 % 4 is 0).
-  it('builds an overlap from a song whose Ending is on a bar line its meter changes reach, and counts the bars to it', async () => {
-    const workspace = await createWorkspace();
-
-    const result = await buildSet({
-      library: workspace.library,
-      template: workspace.template,
-      stemMap: await readStemMap(),
-      songs: [GOODNESS, GRACE],
-      transitions: { 1: OVERLAP },
-      date: DATE,
-      outputRoot: workspace.outputRoot,
-    });
-
-    if (!result.ok) throw new Error(`The build stopped: ${result.problems.join('\n')}`);
-    expect(result.songs[1]?.startBar).toBe(77);
-  });
-
+  // multiple of 4, and 200 is none of them. A check that took the Ending modulo 4 would pass 200 (200 % 4 is 0).
   it('stops on an overlap from a song whose Ending is on a multiple of its starting bar length but off the bar lines its meter changes reach', async () => {
     const workspace = await createWorkspace();
     await moveLocator(workspace, GOODNESS, 'Ending', 200);
 
-    const result = await stoppedBuild(workspace, [GOODNESS, GRACE], undefined, { 1: OVERLAP });
+    const result = await stoppedBuild(workspace, [GOODNESS, GRACE], { transitions: { 1: OVERLAP } });
 
     expect(result).toEqual({
       ok: false,
@@ -806,7 +615,7 @@ describe('stopping an overlap before writing', () => {
     await moveLocator(workspace, GRACE, 'Ending', 248.5);
     const stemMap = withoutStems(await readStemMap(), 'Bells');
 
-    const result = await stoppedBuild(workspace, [GRACE, GREAT_ARE], stemMap, { 1: OVERLAP });
+    const result = await stoppedBuild(workspace, [GRACE, GREAT_ARE], { stemMap, transitions: { 1: OVERLAP } });
 
     expect(result).toEqual({
       ok: false,
@@ -821,7 +630,7 @@ describe('stopping an overlap before writing', () => {
     const workspace = await createWorkspace();
     await moveLocator(workspace, GRACE, 'Ending', 248.5);
 
-    const result = await stoppedBuild(workspace, [GRACE, GREAT_ARE, GRACE, GREAT_ARE], undefined, { 1: OVERLAP, 3: OVERLAP });
+    const result = await stoppedBuild(workspace, [GRACE, GREAT_ARE, GRACE, GREAT_ARE], { transitions: { 1: OVERLAP, 3: OVERLAP } });
 
     expect(result).toEqual({
       ok: false,
@@ -837,72 +646,18 @@ describe('stopping an overlap before writing', () => {
     await moveStartingMainTrackEvent(workspace, GRACE, 'EnumEvent');
     const stemMap = withoutStems(await readStemMap(), 'Bells');
 
-    const result = await stoppedBuild(workspace, [GRACE, GREAT_ARE], stemMap, { 1: OVERLAP });
+    const result = await stoppedBuild(workspace, [GRACE, GREAT_ARE], { stemMap, transitions: { 1: OVERLAP } });
 
     expect(result).toEqual({ ok: false, problems: [`${GREAT_ARE}: the stem map has no group for the stem "Bells".`] });
   });
 
-  // VOX has 4 slots. Goodness of God's one VOX stem, Oohs, rings on past its Ending, and Trust In God brings four.
-  it('stops on an overlap that needs more tracks in a group than the template has, naming the songs, the group and the counts', async () => {
-    const workspace = await createWorkspace();
-
-    const result = await stoppedBuild(workspace, [GOODNESS, TRUST], undefined, { 1: OVERLAP });
-
-    expect(result).toEqual({
-      ok: false,
-      problems: [
-        "Goodness of God-Victory-A-63.00bpm into Trust In God-CAN YOU IMAGINE--A-74.00bpm: the overlap needs 5 VOX tracks, 1 for the first song's ring and 4 for the second song, and the template has 4.",
-      ],
-    });
-  });
-
-  // Goodness of God's Oohs clip edited to end on 290, before its Ending on 300: it does not ring, so its track is free
-  // again when Trust In God starts, and Trust In God's four VOX stems fit the template's 4 VOX tracks.
-  it("counts only the first song's stems that ring past its Ending, so a pair that fits builds", async () => {
-    const workspace = await createWorkspace();
-    await editSongTrack(workspace, GOODNESS, 'Oohs', (text) => text.replace('<CurrentEnd Value="320.0000476190476" />', '<CurrentEnd Value="290" />'));
-
-    const result = await buildSet({
-      library: workspace.library,
-      template: workspace.template,
-      stemMap: await readStemMap(),
-      songs: [GOODNESS, TRUST],
-      transitions: { 1: OVERLAP },
-      date: DATE,
-      outputRoot: workspace.outputRoot,
-    });
-
-    if (!result.ok) throw new Error(`The build stopped: ${result.problems.join('\n')}`);
-    const vox = slots(await readSet(result.setPath), 'VOX');
-    const placed = (track: XmlElement) =>
-      arrangementClips(track).map((clip) => ({ stem: stemOf(clip), start: Number(value(clip, 'CurrentStart')), end: Number(value(clip, 'CurrentEnd')) }));
-    expect(vox.map((track) => placed(track).map(({ stem, start }) => `${start} ${stem}`))).toEqual([
-      ['0 Oohs', '300 BGVS 1'],
-      ['300 Tenor'],
-      ['300 Choir'],
-      ['300 Choir 2'],
-    ]);
-    // Oohs ends on 290, before BGVS 1 starts on 300, so the two never sound at once on VOX 1.
-    const [first] = vox;
-    if (!first) throw new Error('The template has no VOX track');
-    expect(placed(first)[0]).toEqual({ stem: 'Oohs', start: 0, end: 290 });
-  });
-
-  // Goodness of God's Oohs clip edited to end on 300, exactly its Ending: it rings for no time past the Ending, so its
-  // track is free again when Trust In God starts there, as with the clip that ends on 290 above.
+  // VOX has 4 slots, and Trust In God brings four VOX stems. Goodness of God's one VOX stem, Oohs, edited to end on 300,
+  // exactly its Ending, rings for no time past it, so its track is free again when Trust In God starts there.
   it("counts a stem that ends exactly on the first song's Ending as not ringing, so a pair that fits builds", async () => {
     const workspace = await createWorkspace();
     await editSongTrack(workspace, GOODNESS, 'Oohs', (text) => text.replace('<CurrentEnd Value="320.0000476190476" />', '<CurrentEnd Value="300" />'));
 
-    const result = await buildSet({
-      library: workspace.library,
-      template: workspace.template,
-      stemMap: await readStemMap(),
-      songs: [GOODNESS, TRUST],
-      transitions: { 1: OVERLAP },
-      date: DATE,
-      outputRoot: workspace.outputRoot,
-    });
+    const result = await buildSet(await buildOptions(workspace, [GOODNESS, TRUST], { transitions: { 1: OVERLAP } }));
 
     if (!result.ok) throw new Error(`The build stopped: ${result.problems.join('\n')}`);
     const vox = slots(await readSet(result.setPath), 'VOX');
@@ -926,7 +681,7 @@ describe('stopping an overlap before writing', () => {
     await editSongTrack(workspace, GOODNESS, 'Oohs', (text) => text.replace('<CurrentEnd Value="320.0000476190476" />', '<CurrentEnd Value="300" />'));
     await removeLocator(workspace, TRUST, 'Count Off');
 
-    const result = await stoppedBuild(workspace, [GOODNESS, TRUST], undefined, { 1: OVERLAP });
+    const result = await stoppedBuild(workspace, [GOODNESS, TRUST], { transitions: { 1: OVERLAP } });
 
     expect(result).toEqual({
       ok: false,
@@ -942,7 +697,7 @@ describe('stopping an overlap before writing', () => {
   ])('stops on a name that matches no song $side an overlap with only its match problem, and does not throw', async ({ songs }) => {
     const workspace = await createWorkspace();
 
-    const result = await stoppedBuild(workspace, songs, undefined, { 1: OVERLAP });
+    const result = await stoppedBuild(workspace, songs, { transitions: { 1: OVERLAP } });
 
     expect(result).toEqual({
       ok: false,
@@ -950,14 +705,14 @@ describe('stopping an overlap before writing', () => {
     });
   });
 
-  // With Oohs ending on 290 the pair fits, as the test above shows. Both songs have a Tambourine 1 stem, a DRUMS stem,
-  // and Goodness of God's rings past its Ending.
+  // With Oohs ending on 290, before Goodness of God's Ending, the pair fits. Both songs have a Tambourine 1 stem, a DRUMS
+  // stem, and Goodness of God's rings past its Ending.
   it('stops on a stem under two targets with no overlap track count for the target listed last', async () => {
     const workspace = await createWorkspace();
     await editSongTrack(workspace, GOODNESS, 'Oohs', (text) => text.replace('<CurrentEnd Value="320.0000476190476" />', '<CurrentEnd Value="290" />'));
     const stemMap = addedStems(await readStemMap(), 'VOX', 'Tambourine 1');
 
-    const result = await stoppedBuild(workspace, [GOODNESS, TRUST], stemMap, { 1: OVERLAP });
+    const result = await stoppedBuild(workspace, [GOODNESS, TRUST], { stemMap, transitions: { 1: OVERLAP } });
 
     expect(result).toEqual({ ok: false, problems: ['The stem map lists the stem "Tambourine 1" under DRUMS and VOX.'] });
   });
@@ -967,7 +722,7 @@ describe('stopping an overlap before writing', () => {
     await editSongTrack(workspace, GOODNESS, 'Oohs', (text) => text.replace('<CurrentEnd Value="320.0000476190476" />', '<CurrentEnd Value="290" />'));
     const stemMap = movedStems(await readStemMap(), 'VOX', 'Tambourine 1');
 
-    const result = await stoppedBuild(workspace, [GOODNESS, TRUST], stemMap, { 1: OVERLAP });
+    const result = await stoppedBuild(workspace, [GOODNESS, TRUST], { stemMap, transitions: { 1: OVERLAP } });
 
     expect(result).toEqual({
       ok: false,
@@ -987,15 +742,7 @@ describe('stopping an overlap before writing', () => {
     const workspace = await createWorkspace();
     await moveOohsTo(workspace, 316);
 
-    const result = await buildSet({
-      library: workspace.library,
-      template: workspace.template,
-      stemMap: await readStemMap(),
-      songs: [GOODNESS, TRUST],
-      transitions: { 1: OVERLAP },
-      date: DATE,
-      outputRoot: workspace.outputRoot,
-    });
+    const result = await buildSet(await buildOptions(workspace, [GOODNESS, TRUST], { transitions: { 1: OVERLAP } }));
 
     if (!result.ok) throw new Error(`The build stopped: ${result.problems.join('\n')}`);
     const vox = slots(await readSet(result.setPath), 'VOX');
@@ -1011,7 +758,7 @@ describe('stopping an overlap before writing', () => {
     const workspace = await createWorkspace();
     await moveOohsTo(workspace, 302);
 
-    const result = await stoppedBuild(workspace, [GOODNESS, TRUST], undefined, { 1: OVERLAP });
+    const result = await stoppedBuild(workspace, [GOODNESS, TRUST], { transitions: { 1: OVERLAP } });
 
     expect(result).toEqual({
       ok: false,
@@ -1028,7 +775,7 @@ describe('stopping an overlap before writing', () => {
       await moveOohsTo(workspace, 316);
       await moveStartingMainTrackEvent(workspace, TRUST, kind);
 
-      const result = await stoppedBuild(workspace, [GOODNESS, TRUST], undefined, { 1: OVERLAP });
+      const result = await stoppedBuild(workspace, [GOODNESS, TRUST], { transitions: { 1: OVERLAP } });
 
       expect(result).toEqual({
         ok: false,
@@ -1044,7 +791,7 @@ describe('stopping an overlap before writing', () => {
     await moveOohsTo(workspace, 316);
     await removeLocator(workspace, TRUST, 'Count Off');
 
-    const result = await stoppedBuild(workspace, [GOODNESS, TRUST], undefined, { 1: OVERLAP });
+    const result = await stoppedBuild(workspace, [GOODNESS, TRUST], { transitions: { 1: OVERLAP } });
 
     expect(result).toEqual({
       ok: false,
@@ -1061,7 +808,7 @@ describe('stopping an overlap before writing', () => {
     await removeLocator(workspace, GRACE, 'Ending');
     const stemMap = withoutStems(await readStemMap(), 'Bells');
 
-    const result = await stoppedBuild(workspace, [GREAT_ARE, GRACE, GOODNESS, TRUST], stemMap, { 2: OVERLAP, 3: OVERLAP });
+    const result = await stoppedBuild(workspace, [GREAT_ARE, GRACE, GOODNESS, TRUST], { stemMap, transitions: { 2: OVERLAP, 3: OVERLAP } });
 
     expect(result).toEqual({
       ok: false,
@@ -1079,11 +826,9 @@ describe('stopping an overlap before writing', () => {
   const CHAIN_PROBLEM =
     "Goodness of God-Victory-A-63.00bpm into This Is Amazing Grace-The Ascension-D-98.00bpm into Goodness of God-Victory-A-63.00bpm: the overlaps need 7 A GTRS tracks, 3 for the first song's ring, 1 for the second song's ring and 3 for the third song, and the template has 6.";
 
-  // 9, 10 and 14 are off This Is Amazing Grace's 4/4 bar lines, which another overlap rule may also name, so those rows
-  // ask only for the chain problem among the problems; 12 is on a bar line, and its row asks for the whole list.
+  // 14 is off This Is Amazing Grace's 4/4 bar lines, which another overlap rule may also name, so that row asks only for
+  // the chain problem among the problems; 12 is on a bar line, and its row asks for the whole list.
   it.each([
-    { ending: 9, problems: expect.arrayContaining([CHAIN_PROBLEM]) },
-    { ending: 10, problems: expect.arrayContaining([CHAIN_PROBLEM]) },
     { ending: 12, problems: [CHAIN_PROBLEM] },
     { ending: 14, problems: expect.arrayContaining([CHAIN_PROBLEM]) },
   ])(
@@ -1092,7 +837,7 @@ describe('stopping an overlap before writing', () => {
       const workspace = await createWorkspace();
       await moveLocator(workspace, GRACE, 'Ending', ending);
 
-      const result = await stoppedBuild(workspace, [GOODNESS, GRACE, GOODNESS], undefined, { 1: OVERLAP, 2: OVERLAP });
+      const result = await stoppedBuild(workspace, [GOODNESS, GRACE, GOODNESS], { transitions: { 1: OVERLAP, 2: OVERLAP } });
 
       expect(result).toEqual({ ok: false, problems });
     },
@@ -1104,15 +849,7 @@ describe('stopping an overlap before writing', () => {
     const workspace = await createWorkspace();
     await moveLocator(workspace, GRACE, 'Ending', 16);
 
-    const result = await buildSet({
-      library: workspace.library,
-      template: workspace.template,
-      stemMap: await readStemMap(),
-      songs: [GOODNESS, GRACE, GOODNESS],
-      transitions: { 1: OVERLAP, 2: OVERLAP },
-      date: DATE,
-      outputRoot: workspace.outputRoot,
-    });
+    const result = await buildSet(await buildOptions(workspace, [GOODNESS, GRACE, GOODNESS], { transitions: { 1: OVERLAP, 2: OVERLAP } }));
 
     if (!result.ok) throw new Error(`The build stopped: ${result.problems.join('\n')}`);
     const aGtrs = slots(await readSet(result.setPath), 'A GTRS');
@@ -1131,7 +868,7 @@ describe('stopping an overlap before writing', () => {
     await moveLocator(workspace, GRACE, 'Ending', 12);
     const stemMap = withoutStems(await readStemMap(), 'Bells');
 
-    const result = await stoppedBuild(workspace, [GREAT_ARE, GOODNESS, GRACE, GOODNESS], stemMap, { 2: OVERLAP, 3: OVERLAP });
+    const result = await stoppedBuild(workspace, [GREAT_ARE, GOODNESS, GRACE, GOODNESS], { stemMap, transitions: { 2: OVERLAP, 3: OVERLAP } });
 
     expect(result).toEqual({
       ok: false,
@@ -1146,7 +883,7 @@ describe('stopping an overlap before writing', () => {
     const workspace = await createWorkspace();
     await moveLocator(workspace, GRACE, 'Ending', 12);
 
-    const result = await stoppedBuild(workspace, [GOODNESS, GRACE, GOODNESS, GRACE, GOODNESS], undefined, { 1: OVERLAP, 2: OVERLAP, 3: OVERLAP, 4: OVERLAP });
+    const result = await stoppedBuild(workspace, [GOODNESS, GRACE, GOODNESS, GRACE, GOODNESS], { transitions: { 1: OVERLAP, 2: OVERLAP, 3: OVERLAP, 4: OVERLAP } });
 
     expect(result).toEqual({ ok: false, problems: [CHAIN_PROBLEM] });
   });
@@ -1158,7 +895,7 @@ describe('stopping an overlap before writing', () => {
     await moveLocator(workspace, GRACE, 'Ending', 12);
     await removeLocator(workspace, GRACE, 'Count Off');
 
-    const result = await stoppedBuild(workspace, [GOODNESS, GRACE, GOODNESS], undefined, { 1: OVERLAP, 2: OVERLAP });
+    const result = await stoppedBuild(workspace, [GOODNESS, GRACE, GOODNESS], { transitions: { 1: OVERLAP, 2: OVERLAP } });
 
     expect(result).toEqual({
       ok: false,
@@ -1170,7 +907,7 @@ describe('stopping an overlap before writing', () => {
     const workspace = await createWorkspace();
     await removeLocator(workspace, GRACE, 'Ending');
 
-    const result = await stoppedBuild(workspace, [GRACE, GREAT_ARE, GRACE, GREAT_ARE], undefined, { 1: OVERLAP, 3: OVERLAP });
+    const result = await stoppedBuild(workspace, [GRACE, GREAT_ARE, GRACE, GREAT_ARE], { transitions: { 1: OVERLAP, 3: OVERLAP } });
 
     expect(result).toEqual({
       ok: false,

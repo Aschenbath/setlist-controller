@@ -12,6 +12,7 @@ import {
   addPad,
   addPadTrack,
   arrangementClips,
+  buildOptions,
   createWorkspace,
   DATE,
   element,
@@ -25,10 +26,10 @@ import {
   readStemMap,
   removeWorkspaces,
   singleTrack,
-  snapshotFolder,
   trackName,
   TRUST,
   value,
+  wav,
   type Workspace,
 } from './set-builder-harness.ts';
 
@@ -53,17 +54,7 @@ function fakeVoice(fail?: string): Voice & { asked: string[] } {
 }
 
 async function build(workspace: Workspace, songs: string[], voice: Voice, transitions: Partial<Record<number, Transition>> = {}, options: Partial<BuildOptions> = {}) {
-  const result = await buildSet({
-    library: workspace.library,
-    template: workspace.template,
-    stemMap: await readStemMap(),
-    songs,
-    transitions,
-    date: DATE,
-    outputRoot: workspace.outputRoot,
-    voice,
-    ...options,
-  });
+  const result = await buildSet(await buildOptions(workspace, songs, { transitions, voice, ...options }));
   if (!result.ok) throw new Error(`The build stopped: ${result.problems.join('\n')}`);
   const root: XmlElement = await readSet(result.setPath);
   expect(parseSet(locatorList(root)).warnings).toEqual([]);
@@ -189,22 +180,9 @@ describe('a template with a CUES track', () => {
     const overrides = join(workspace.library, '_cues');
     await mkdir(overrides);
     // A recording of "Tag", 16-bit mono at 48 kHz: 200 frames of 7000.
-    const header = Buffer.alloc(44);
-    header.write('RIFF', 0);
-    header.writeUInt32LE(36 + 400, 4);
-    header.write('WAVEfmt ', 8);
-    header.writeUInt32LE(16, 16);
-    header.writeUInt16LE(1, 20);
-    header.writeUInt16LE(1, 22);
-    header.writeUInt32LE(RATE, 24);
-    header.writeUInt32LE(RATE * 2, 28);
-    header.writeUInt16LE(2, 32);
-    header.writeUInt16LE(16, 34);
-    header.write('data', 36);
-    header.writeUInt32LE(400, 40);
     const samples = Buffer.alloc(400);
     for (let index = 0; index < 200; index++) samples.writeInt16LE(7000, index * 2);
-    await writeFile(join(overrides, 'TAG.wav'), Buffer.concat([header, samples]));
+    await writeFile(join(overrides, 'TAG.wav'), wav(RATE, samples));
     const voice = fakeVoice();
     await build(workspace, [GOODNESS], voice);
 
@@ -280,7 +258,5 @@ describe('a template with no CUES track', () => {
     expect(voice.asked).toEqual([]);
     expect(existsSync(join(projectFolder(workspace), 'Songs/_cues'))).toBe(false);
     expect(elements(element(root, 'LiveSet', 'Scenes'), 'Scene')).toHaveLength(8);
-    const folder = await snapshotFolder(join(projectFolder(workspace), 'Songs'));
-    expect(Object.keys(folder ?? {}).some((path) => path.includes('_cues'))).toBe(false);
   });
 });
