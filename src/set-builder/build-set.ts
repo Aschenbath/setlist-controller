@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rename, rm } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { parseSet } from '../server/set-parser.ts';
 import type { Song as SetSong } from '../shared/snapshot.ts';
-import { withFlags, withLoopFlag, type SectionFlags } from '../shared/locator-flags.ts';
+import { withFlags, type SectionFlags } from '../shared/locator-flags.ts';
 import { itemsNamed, occurrenceAt } from '../shared/occurrence.ts';
 import { cueClipName, cueSlots } from '../shared/spoken-cues.ts';
 import { child, childElements, readAls, valueOf, writeAls, type AlsDocument, type Element } from './als.ts';
@@ -287,7 +287,7 @@ function orderSummary(placed: PlacedSong, given: SongOrder | undefined, orderWar
   });
   return {
     order: given.order,
-    loops: labelled.flatMap(({ label, flags: { loop } }) => (loop ? [withLoopFlag(label, loop)] : [])),
+    loops: labelled.flatMap(({ label, flags: { loop } }) => (loop ? [withFlags(label, { loop })] : [])),
     skips: labelled.flatMap(({ label, flags: { skip } }) => (skip ? [label] : [])),
     jumps: labelled.flatMap(({ label, flags: { jump } }) => (jump ? [withFlags(label, { jump })] : [])),
     orderWarnings,
@@ -326,7 +326,7 @@ export async function speakCues(
   const render = cueRenderer(voice ?? sayVoice(), join(library, CUES_FOLDER));
   const modified = Math.floor(Date.now() / 1000);
   const readings = await Promise.all(
-    cueSlots(songs).list.map(async ({ song: number, name, slot }) => {
+    cueSlots(songs).map(async ({ song: number, name, slot }) => {
       const label = cueClipName(number, name);
       const start = songs.find((song) => song.number === number)?.sections.find((section) => section.name === name)?.time;
       if (start === undefined) throw new Error(`The built set has no section ${label}.`);

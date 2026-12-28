@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type Ref } from 'react';
 import { parseChart, type ChartLine, type ChartSection } from '../../src/shared/chart.ts';
-import { namesMatch } from '../../src/shared/match-name.ts';
-import { beatsPerBar, chartForSong, type ManifestSong, type SetCharts } from '../../src/shared/set-manifest.ts';
+import { chartForSong, meterForSong, type ManifestSong, type SetCharts } from '../../src/shared/set-manifest.ts';
 import { songTitle, type SetList, type Snapshot } from '../../src/shared/snapshot.ts';
 import { chartBlocks, shownSong } from './chart-blocks.ts';
 import { ChartStrip } from './ChartStrip.tsx';
@@ -141,7 +140,7 @@ function SongChart({
   const { title } = song;
   const capo = title === null ? 0 : capoOf(title);
   const chart = sectionsOf(charted, set.songs.length, chordNames === 'numbers', capo);
-  const meterOf = (name: string | null) => beatsPerBar(charts?.songs.find((candidate) => name !== null && namesMatch(candidate.title, name))?.meter);
+  const meterOf = (name: string | null) => meterForSong(charts?.songs ?? [], name) ?? 4;
   const next = set.songs[set.songs.indexOf(song) + 1];
   // Not before the first fetch, so the line never flashes on a song that has a chart.
   const missing = charts !== null && chartText === undefined;

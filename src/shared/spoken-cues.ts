@@ -20,30 +20,24 @@ export const speaksCue = (name: string) => name !== COUNT_OFF && !isPad(name);
 
 export type CueSlot = { song: number; name: string; slot: number };
 
-export type CueSlots = {
-  // Every slot, in slot order.
-  list: CueSlot[];
-};
-
 type SongNames = { number: number; sections: readonly { name: string }[] };
 
 // One slot per distinct spoken section name per song: the songs in song-number order, each song's
 // names in order of first appearance, numbered from 0. Names are matched as the set parser reads them
 // from the locators, trimmed.
-export function cueSlots(songs: readonly SongNames[]): CueSlots {
+export function cueSlots(songs: readonly SongNames[]): CueSlot[] {
   const list: CueSlot[] = [];
-  const bySong = new Map<number, Map<string, number>>();
+  const taken = new Set<string>();
   for (const song of [...songs].sort((a, b) => a.number - b.number)) {
-    const names = bySong.get(song.number) ?? new Map<string, number>();
-    bySong.set(song.number, names);
     for (const { name } of song.sections) {
       const key = name.trim();
-      if (!speaksCue(key) || names.has(key)) continue;
-      names.set(key, list.length);
+      const clip = cueClipName(song.number, key);
+      if (!speaksCue(key) || taken.has(clip)) continue;
+      taken.add(clip);
       list.push({ song: song.number, name: key, slot: list.length });
     }
   }
-  return { list };
+  return list;
 }
 
 // The name of a spoken cue's clip on the CUES track, `<song number> - <section name>`, the name trimmed as cueSlots
@@ -57,7 +51,7 @@ export const cueClipName = (song: number, name: string) => `${song} - ${name.tri
 export type CueClipCheck = { missing: string[]; unused: string[] };
 
 export function checkCueClips(songs: readonly SongNames[], clips: readonly (string | null)[]): CueClipCheck {
-  const wanted = cueSlots(songs).list.map(({ song, name }) => cueClipName(song, name));
+  const wanted = cueSlots(songs).map(({ song, name }) => cueClipName(song, name));
   const present = new Set(clips.filter((clip): clip is string => clip !== null));
   const unused = [...present].filter((clip) => /^\d+ - /.test(clip) && !wanted.includes(clip));
   return { missing: wanted.filter((name) => !present.has(name)), unused };
@@ -69,7 +63,7 @@ export function checkCueClips(songs: readonly SongNames[], clips: readonly (stri
 // swap, and the set's own warnings name it: it reads as a song the build made no clips for, or as one that overlaps
 // another, and neither is counted.
 export function songsOutOfOrder({ songs, warnings }: SetList, { missing, unused }: CueClipCheck): Song[] {
-  const found = cueSlots(songs).list.filter(({ song, name }) => !missing.includes(cueClipName(song, name)));
+  const found = cueSlots(songs).filter(({ song, name }) => !missing.includes(cueClipName(song, name)));
   const built = new Set([...found.map(({ song }) => song), ...unused.map((clip) => Number.parseInt(clip, 10))]);
   const overlapping = new Set(warnings.flatMap((warning) => (warning.kind === 'overlapping-songs' ? [warning.song, warning.other] : [])));
   const placed = songs.filter(({ number }) => built.has(number) && !overlapping.has(number));

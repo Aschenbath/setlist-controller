@@ -76,8 +76,7 @@ export async function startUp(args: string[], natives: Natives): Promise<{ serve
     powerSource: natives.openPowerSource(),
   });
 
-  // The phones and the iPad find the laptop as setlist.local. The register is handed in, so a test
-  // passes a stand-in and never runs dns-sd.
+  // The phones and the iPad find the laptop as setlist.local.
   const advertiser = startAdvertising({ port: server.httpPort, clock: realClock, register: natives.register });
 
   console.log(`Setlist server on http://localhost:${server.httpPort}`);

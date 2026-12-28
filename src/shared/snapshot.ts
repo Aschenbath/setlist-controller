@@ -191,35 +191,26 @@ export type SongTiming = {
   source: 'build' | 'tempo';
 };
 
-// What the hub sends to every page: the playback state, the fade's phase, the chart revision, the CUES
-// track and each song's starting meter in beats per bar, by song number. The foot pedal's status is not in it;
-// the setup screen asks the laptop's server for that (see setup.ts). Nor are the charts, which a
-// page fetches from CHARTS_API (routes.ts) when chartRevision changes: the revision rises each time
-// the server reads a changed set manifest, from 1 at its start. Each song's meter comes from the
-// set manifest's per-song meter, falling back to Live's meter for that song or Live's current time
-// signature (4 for 4/4 before Live reports one), so the whole-set timeline draws accurate bar grids
-// before Live visits later songs. Empty until the set is known. The power is the playback Mac's, as
-// the server last read it, which the leader, producer and setup pages warn on (power.ts). Each song's timing, by song
-// number, holds the song's durations (SongTiming): every song the set manifest times, and, for a set it does not time,
-// each song once Live has played in it. A song with no timing is left out. Empty until the set is known.
-//
-// cuesTrack says whether Live's set has a CUES track, the track the spoken cues play on: 'found' or
-// 'missing', and null until Live has named its tracks since the set was read. A set with none plays no
-// spoken cue, and the setup screen warns of it. guideMissing says that Live has named its tracks and
-// none is the GUIDE track, so the guide is never muted, which the setup screen warns of too: false until
-// the tracks are known. The server always sends it; a page given none takes it for false. cueClips says how the clips on the CUES track match the
-// locators: each locator's cue clip name with no clip (missing) and each cue clip with no locator
-// (unused), 'failed' when Live never sent the clips' names, and null while the CUES track is not known
-// or the set has none. The setup screen warns of a mismatch and of a failed read. The server always
-// sends it; a page given none takes it for null.
+// What the hub sends to every page. The foot pedal's status is not in it (setup.ts), nor are the charts,
+// which a page fetches from CHARTS_API (routes.ts) when chartRevision changes.
 export type Snapshot = PlaybackState & {
   fade: FadePhase | null;
+  // Rises each time the server reads a changed set manifest, from 1 at its start.
   chartRevision: number;
+  // Each song's beats in a bar, by song number: the set manifest's meter, else Live's for that song, else
+  // Live's current signature, so the timeline draws its bar grids before Live visits later songs.
   songMeters: Record<number, number>;
+  // By song number. A song with no timing is left out.
   songTimings: Record<number, SongTiming>;
   power: PowerState;
+  // Whether Live's set has a CUES track. Null until Live has named its tracks since the set was read.
   cuesTrack: 'found' | 'missing' | null;
+  // Whether Live has named its tracks with no GUIDE track among them, so the guide is never muted. A page
+  // given none takes it for false.
   guideMissing?: boolean;
+  // The locators' cue clip names with no clip, and the cue clips with no locator. 'failed' when Live never
+  // sent the clips' names, and null while the CUES track is not known or the set has none. A page given
+  // none takes it for null.
   cueClips?: { missing: string[]; unused: string[] } | 'failed' | null;
 };
 
@@ -343,24 +334,16 @@ export type ConnectionLateness = {
   actedMedian: number | null;
 };
 
-// What a target's pre-service check found: every song and section in the set matches its own file
-// with nothing else wrong with that file, or not. When not, names holds the songs and sections it
-// cannot match, and problems what keeps it from checking them or is otherwise wrong with its file that
-// is not a failed match, such as no playlist picked, a cue that never fires or a cue list that is not
-// there, each in set order as the target words it; at least one of the two is not empty, and names is
-// empty when the only thing wrong is with the file. Either way it carries its notes: what a matched
-// file does that the producer may want to know but need not fix, such as a section with no group of
-// its name that shows slide 1, in set order as the target words them, empty when there are none. A
-// check with notes and no name or problem is matched. A matched check carries its pass text, the line
-// the page shows when it passes, as its target words it, such as "Every song and section matches.".
-// A target that matches no names checks its own
-// device instead, such as the ATEM's inputs, and reports what is wrong with it (problems) and what it
-// found (notes), as the target words them. Not checked until a check against a known set answers, and
-// again once the target goes offline, or when the check fails.
+// What a target's pre-service check found, each line in set order as the target words it.
 export type PreServiceCheck =
+  // Until a check against a known set answers, once the target goes offline, and when the check fails.
   | { kind: 'not-checked' }
+  // Every song and section matches the target's own file, with nothing else wrong with it. A check with
+  // notes, which the producer need not fix, and no problem is matched.
   | { kind: 'matched'; passText: string; notes: string[] }
+  // At least one of names, the songs and sections with no match, and problems is not empty.
   | { kind: 'unmatched'; names: string[]; problems: string[]; notes: string[] }
+  // A target that matches no names checks its own device instead, such as the ATEM's inputs.
   | { kind: 'device'; problems: string[]; notes: string[] };
 
 // The connection targets' part of the producer's snapshot, which the server publishes beside the
