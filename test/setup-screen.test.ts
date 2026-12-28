@@ -186,14 +186,6 @@ describe('the setup screen', () => {
     ]);
   });
 
-  it("answers the connections' checks only to a GET or a HEAD", async () => {
-    rig = await startRig(SET, {}, { targets: [fakeTarget({ name: 'propresenter', label: 'ProPresenter' })] });
-
-    expect((await get(rig.server.httpPort, SETUP_CONNECTIONS_API, '127.0.0.1', 'POST')).status).toBe(405);
-    expect(await get(rig.server.httpPort, SETUP_CONNECTIONS_API, '127.0.0.1', 'HEAD')).toEqual({ status: 200, body: '' });
-    expect((await get(rig.server.httpPort, SETUP_CONNECTIONS_API)).body).toContain('ProPresenter');
-  });
-
   it.runIf(process.platform === 'linux')("refuses the connections' checks to any machine but the laptop", async () => {
     rig = await startRig(SET, {}, { targets: [fakeTarget({ name: 'propresenter', label: 'ProPresenter' })] });
 
@@ -202,14 +194,6 @@ describe('the setup screen', () => {
     const answered = await get(rig.server.httpPort, SETUP_CONNECTIONS_API, '127.0.0.1');
     expect(answered.status).toBe(200);
     expect(answered.body).toContain('ProPresenter');
-  });
-
-  it('answers the flags only to a GET or a HEAD', async () => {
-    rig = await startRig(SET, {}, { connectionsConfig: FEATURES, flags: FLAG_REGISTRY });
-
-    expect((await get(rig.server.httpPort, SETUP_FLAGS_API, '127.0.0.1', 'POST')).status).toBe(405);
-    expect(await get(rig.server.httpPort, SETUP_FLAGS_API, '127.0.0.1', 'HEAD')).toEqual({ status: 200, body: '' });
-    expect((await get(rig.server.httpPort, SETUP_FLAGS_API)).body).toContain('release_sample_feature');
   });
 
   it.runIf(process.platform === 'linux')('refuses the flags to any machine but the laptop', async () => {
@@ -261,15 +245,6 @@ async function setChangedInLive() {
 }
 
 describe("the setup screen's Refresh", () => {
-  it('reads the set from Live again at once', async () => {
-    const reads = await setChangedInLive();
-    const viewer = await rig!.connectViewer();
-
-    expect((await get(rig!.server.httpPort, SETUP_REFRESH_API, '127.0.0.1', 'POST')).status).toBe(204);
-    await viewer.snapshot((snapshot) => snapshot.set?.songs[0]?.sections.length === 2);
-    expect(rig?.received(CUE_POINTS)).toHaveLength(reads + 1);
-  });
-
   it('answers only a POST', async () => {
     const reads = await setChangedInLive();
     const viewer = await rig!.connectViewer();

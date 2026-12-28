@@ -5,9 +5,9 @@ import type { Command } from '../src/shared/command.ts';
 import type { Snapshot } from '../src/shared/snapshot.ts';
 import { Page } from '../web/src/App.tsx';
 import { ClickButton } from '../web/src/ClickButton.tsx';
+import { snapshot } from './snapshot.ts';
 
-const SNAPSHOT: Snapshot = {
-  live: 'connected',
+const SNAPSHOT = snapshot({
   set: {
     songs: [
       {
@@ -26,20 +26,7 @@ const SNAPSHOT: Snapshot = {
   playing: true,
   position: 4,
   now: { song: 1, section: 0, next: 1, bar: 2, bars: 4, fraction: 0.25 },
-  jump: null,
-  countIn: false,
-  starting: false,
-  endToggles: { 1: 'stop' },
-  loop: null,
-  safeMode: true,
-  metronome: true,
-  fade: null,
-  chartRevision: 1,
-  songMeters: { 1: 4 },
-  songTimings: {},
-  power: { source: 'ac', percent: 100 },
-  cuesTrack: 'found',
-};
+});
 
 // The Click button in the rendered page, with its pressed state and whether it is disabled. Null when
 // the page has none.

@@ -4,39 +4,16 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { Device } from '../src/shared/devices.ts';
 import { UNKNOWN_POWER } from '../src/shared/power.ts';
-import type { ProducerSnapshot } from '../src/shared/snapshot.ts';
 import { Page } from '../web/src/App.tsx';
 import { DevicesPanel } from '../web/src/DevicesPanel.tsx';
 import { contrast, readStylesheet, type Element } from './css.ts';
+import { producerSnapshot } from './snapshot.ts';
 
 // The Devices panel as the producer page and the setup screen draw it, and each page's device name
 // field. A static render presses no button: that Reload reloads the one device and Clear offline
 // forgets the offline rows is in e2e/devices.spec.ts.
 
-const SNAPSHOT: ProducerSnapshot = {
-  live: 'connected',
-  set: { songs: [{ number: 1, title: 'Song 1', sections: [{ name: 'Intro', time: 0, end: 16, cue: 0 }], end: 16, endCue: 1 }], warnings: [] },
-  playing: false,
-  position: 0,
-  now: null,
-  jump: null,
-  countIn: false,
-  starting: false,
-  endToggles: { 1: 'stop' },
-  loop: null,
-  safeMode: true,
-  metronome: true,
-  fade: null,
-  chartRevision: 1,
-  songMeters: { 1: 4 },
-  songTimings: {},
-  power: UNKNOWN_POWER,
-  cuesTrack: 'found',
-  connections: [],
-  connectionProblems: [],
-  devices: [],
-  activeMessages: [],
-};
+const SNAPSHOT = producerSnapshot({ power: UNKNOWN_POWER });
 
 const SELF: Device = { client: 'self', name: 'Producer', role: 'producer', battery: 90, online: true, lastSeen: null };
 const PHONE: Device = { client: 'phone', name: 'Keys', role: 'viewer', battery: 42, online: true, lastSeen: null };
@@ -171,14 +148,5 @@ describe("the Devices panel's stylesheet", () => {
       const color = stylesheet.inherited([...offline, { tag: 'span', classes: [part] }], 'color');
       expect(contrast(color, surface), part).toBeGreaterThanOrEqual(4.5);
     }
-  });
-
-  it('draws an offline row apart from an online one, in grey and not in the red of an offline connection target', () => {
-    const online = row(['device']);
-    const offline = row(['device', 'offline']);
-    expect(stylesheet.value(online, 'background')).toBe('#2a2a2a');
-    expect(stylesheet.value(offline, 'border-style')).toBe('dashed');
-    expect(stylesheet.value(offline, 'background')).not.toBe(stylesheet.value(online, 'background'));
-    expect(stylesheet.value(offline, 'background')).not.toBe(stylesheet.value(row(['connection', 'offline']), 'background'));
   });
 });

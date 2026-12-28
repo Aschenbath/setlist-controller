@@ -11,6 +11,7 @@ import { Page } from '../web/src/App.tsx';
 import { Setup } from '../web/src/Setup.tsx';
 import { contrast, readStylesheet, type Element } from './css.ts';
 import { loaded, startRig, type Rig } from './harness.ts';
+import { producerSnapshot } from './snapshot.ts';
 
 let rig: Rig | undefined;
 
@@ -190,30 +191,7 @@ describe('the playback Mac power on the server', () => {
 });
 
 const SHOWN_SET: SetList = { songs: [{ number: 1, title: 'Song A', sections: [{ name: 'Intro', time: 0, end: 16, cue: 0 }], end: 16, endCue: 1 }], warnings: [] };
-const snapshotOn = (power: PowerState): ProducerSnapshot => ({
-  live: 'connected',
-  set: SHOWN_SET,
-  playing: false,
-  position: 0,
-  now: null,
-  jump: null,
-  countIn: false,
-  starting: false,
-  endToggles: { 1: 'stop' },
-  loop: null,
-  safeMode: true,
-  metronome: true,
-  fade: null,
-  chartRevision: 1,
-  songMeters: { 1: 4 },
-  songTimings: {},
-  power,
-  cuesTrack: 'found',
-  connections: [],
-  connectionProblems: [],
-  devices: [],
-  activeMessages: [],
-});
+const snapshotOn = (power: PowerState) => producerSnapshot({ set: SHOWN_SET, power });
 const banner = (markup: string) => /<div class="power-warning ([a-z]+)" role="alert"><p class="power-warning-text">([^<]*)<\/p><button[^>]*>([^<]*)<\/button><\/div>/.exec(markup)?.slice(1);
 const page = (role: 'viewer' | 'leader' | 'producer', power: PowerState, dismissedPower: PowerWarningLevel | null = null) =>
   banner(renderToStaticMarkup(createElement(Page, { role, snapshot: snapshotOn(power), connected: true, send: () => {}, dismissedPower })));

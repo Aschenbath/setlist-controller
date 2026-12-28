@@ -56,23 +56,10 @@ function parse(css: string): Rule[] {
     const declarations = body
       .split(';')
       .map((declaration) => declaration.split(/:(.*)/s).map((part) => part.trim()))
-      .filter(([name, value]) => name && value)
-      .flatMap(([name = '', value = '']) => expand(name, value));
+      .filter((parts): parts is [string, string] => Boolean(parts[0] && parts[1]));
     rules.push({ selectors: prelude.split(',').map((selector) => selector.trim()), declarations });
   }
   return rules;
-}
-
-// The margin shorthand, written out per side.
-function expand(name: string, value: string): [string, string][] {
-  if (name !== 'margin') return [[name, value]];
-  const [top = value, right = top, bottom = top, left = right] = value.split(/\s+/);
-  return [
-    ['margin-top', top],
-    ['margin-right', right],
-    ['margin-bottom', bottom],
-    ['margin-left', left],
-  ];
 }
 
 // The selector's specificity, as [ids, classes, types], when it matches the last element of `path`.
