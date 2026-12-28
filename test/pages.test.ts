@@ -1797,7 +1797,7 @@ describe('the producer page', () => {
       const markup = rowOf({ ...ONLINE, check: { kind: 'unmatched', names: [], problems: [problem], notes: [] } });
       expect(text(markup)).toContain(`Problems: ${problem}`);
       expect(problemLines(markup)).toEqual([problem]);
-      expect(unmatchedNames(markup)).toEqual([]);
+      expect(markup).not.toContain('check-unmatched');
       expect(text(markup)).not.toContain('Cannot match:');
       expect(text(markup)).not.toContain('Every song and section matches.');
     }
