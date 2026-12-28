@@ -74,6 +74,7 @@ describe('the chart strip', () => {
     { what: 'bar 1 of 8 counts the 8 bars to the next section', now: at(1, 1, 2, 1, 8), strip: { kind: 'next', song: null, section: 'Chorus', bars: 8 } },
     { what: 'bar 8 of 8 counts 1', now: at(1, 1, 2, 8, 8), strip: { kind: 'next', song: null, section: 'Chorus', bars: 1 } },
     { what: 'a bar past the count, as a late report has it, counts 1', now: at(1, 1, 2, 9, 8), strip: { kind: 'next', song: null, section: 'Chorus', bars: 1 } },
+    { what: 'the Count Off names the section after it', now: at(1, 0, 1, 1, 2), strip: { kind: 'next', song: null, section: 'Verse', bars: 2 } },
   ])('names the following section in the same song: $what', ({ now, strip: expected }) => {
     expect(strip(now)).toEqual(expected);
   });
@@ -81,6 +82,7 @@ describe('the chart strip', () => {
   it.each<{ what: string; now: NowPlaying; strip: ChartStrip }>([
     { what: "a song's End: the next song's title and its first section", now: at(1, 2, 'end', 5, 8), strip: { kind: 'next', song: 'Second Song', section: 'Intro', bars: 4 } },
     { what: 'a song with no End, which the next song closes: the untitled next song by its number', now: at(2, 1, 'end', 1, 4), strip: { kind: 'next', song: 'Song 3', section: 'Opening', bars: 4 } },
+    { what: 'a song with an End before the last song', now: at(3, 1, 'end', 2, 2), strip: { kind: 'next', song: 'Last Song', section: 'Verse', bars: 1 } },
   ])("in a song's last section names the next song: $what", ({ now, strip: expected }) => {
     expect(strip(now)).toEqual(expected);
   });

@@ -50,6 +50,7 @@ describe('the chart module shows a capo in its shape key', () => {
 describe('Nashville numbers ignore the capo', () => {
   const capos = [undefined, 0, 1, 2, 3, 4, 5, 6, 7];
   it.each([
+    { what: 'a chart in G for stems in G', chart: IN_G, chartKey: 'G', stemsKey: 'G', expected: ['1', '4', '5/7', '6m', '2m7', 'b7', 'b3'] },
     { what: 'a chart in G for stems in Bb', chart: IN_G, chartKey: 'G', stemsKey: 'Bb', expected: ['1', '4', '5/7', '6m', '2m7', 'b7', 'b3'] },
     { what: 'a chart with no keys, shown as typed', chart: IN_G, chartKey: undefined, stemsKey: undefined, expected: ['G', 'C', 'D/F#', 'Em', 'Am7', 'F', 'Bb'] },
   ])('$what', ({ chart, chartKey, stemsKey, expected }) => {

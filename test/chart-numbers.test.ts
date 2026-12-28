@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { parseChart } from '../src/shared/chart.ts';
 import { chords, verse } from './chart-text.ts';
 
 // The chart module's Nashville numbers: each chord numbered from the shown key's tonic (the stems key,
@@ -66,6 +67,13 @@ describe('the chart module numbers the chords from the shown key', () => {
       expected: ['6m', '2m', '3\u00a07', '4', '5'],
     },
     {
+      what: 'a key change stems key, read as the key it starts in',
+      chartKey: 'G',
+      stemsKey: 'G-A',
+      typed: ['G', 'C', 'D'],
+      expected: ['1', '4', '5'],
+    },
+    {
       what: 'a stems key that is no note name, numbered from the chart key',
       chartKey: 'G',
       stemsKey: 'H',
@@ -90,6 +98,13 @@ describe('the chart module numbers the chords from the shown key', () => {
       what: 'no keys at all, shown as typed',
       chartKey: undefined,
       stemsKey: undefined,
+      typed: ['G', 'C', 'D'],
+      expected: ['G', 'C', 'D'],
+    },
+    {
+      what: 'neither key a note name, shown as typed',
+      chartKey: 'H',
+      stemsKey: 'E minor',
       typed: ['G', 'C', 'D'],
       expected: ['G', 'C', 'D'],
     },
@@ -127,5 +142,18 @@ describe('the chart module numbers the chords from the shown key', () => {
 
   it('with numbers off, the chords show in letters in the stems key', () => {
     expect(chords(verse('G', 'C', 'D/F#'), { chartKey: 'G', stemsKey: 'Bb', numbers: false })).toEqual(['Bb', 'Eb', 'F/A']);
+  });
+
+  it('keeps the lyrics as typed', () => {
+    const [section] = parseChart('VERSE\n[G]Morning comes on [C]made up wings', { chartKey: 'G', stemsKey: 'G', numbers: true }).sections;
+    expect(section?.lines).toEqual([
+      {
+        kind: 'lyrics',
+        chunks: [
+          { chord: '1', text: 'Morning comes on ' },
+          { chord: '4', text: 'made up wings' },
+        ],
+      },
+    ]);
   });
 });

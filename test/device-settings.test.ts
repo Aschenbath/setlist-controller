@@ -320,6 +320,15 @@ describe('the capo a device stores for each song', () => {
     expect(storage.entries.size).toBe(0);
   });
 
+  it('keeps one capo per song', () => {
+    const storage = mapStorage();
+    storeCapo(storage, 'Made Up Song', 3);
+    storeCapo(storage, 'Another Made Up Song', 5);
+    expect(readCapo(storage, 'Made Up Song')).toBe(3);
+    expect(readCapo(storage, 'Another Made Up Song')).toBe(5);
+    expect(readCapo(storage, 'A Third Song')).toBe(0);
+  });
+
   it('finds the capo by the name rule, so a title in other case or spacing keeps it', () => {
     const storage = mapStorage();
     storeCapo(storage, 'Made Up Song', 2);
