@@ -74,7 +74,17 @@ describe('timeline layout geometry', () => {
       [4, 216],
     ]);
     // A Pad is counted in the meter of the song it leads into.
-    expect(layout.sections.find((s) => s.name === 'Pad')!.beatsPerBar).toBe(3);
+    const pad = layout.sections.find((s) => s.name === 'Pad')!;
+    expect(pad.beatsPerBar).toBe(3);
+    expect(pad.ticks.map((t) => [t.beat, t.offsetX])).toEqual([
+      [24, 0],
+      [27, 72],
+    ]);
+    const padOut = layout.sections.find((s) => s.name === 'Pad Out')!;
+    expect(padOut.ticks.map((t) => [t.beat, t.offsetX])).toEqual([
+      [66, 0],
+      [69, 72],
+    ]);
   });
 
   it('classifies Count Off, Pad, Pad Out, skipped sections, and song End boundaries', () => {
