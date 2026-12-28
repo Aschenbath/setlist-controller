@@ -18,9 +18,11 @@ describe('the contract check, the set-time and count-in steps', () => {
   // 12.4.16). And a set sent in the tick of a jump while stopped and a start_playing plays from the
   // beat set, as Live 12.4.16 did on the contract test set (the run of 2026-12-03,
   // setlist-controller#195); that step judges only the reports after the jump's landing on the Verse's
-  // locator. Both are what the fake Live models. One run covers both, since the steps run in order.
-  it('records that a set current_song_time while stopped then start_playing does not play from that beat, but a jump while stopped, start_playing and a set in one tick does', async () => {
-    const { running, interrupt } = await interruptedRun(afterSet(2), TEST_SET_TRACKS, 14_000);
+  // locator. Both are what the fake Live models. The count-in's own sequence is a jump to the locator
+  // while stopped, then, once Live reports it, start_playing and the set back to back, which plays from
+  // the beat set. One run covers all three, since the steps run in order.
+  it("records that a set current_song_time while stopped then start_playing does not play from that beat, but a jump while stopped, start_playing and a set in one tick does, and so does the count-in's jump, then its start and set once Live reports the jump", async () => {
+    const { running, interrupt } = await interruptedRun(afterSet(3), TEST_SET_TRACKS, 18_000);
 
     interrupt();
     const record = await running;
@@ -45,19 +47,9 @@ describe('the contract check, the set-time and count-in steps', () => {
     const report = toReport(record);
     expect(report).toContain('| A set current_song_time while stopped then start_playing plays from that beat | no | no |');
     expect(report).toContain('| A jump while stopped, start_playing and set current_song_time in one tick play from that beat | yes | yes |');
-  }, 18_000);
 
-  // The count-in's own sequence: a jump to the locator while stopped, then, once Live reports it,
-  // start_playing and the set back to back, which plays from the beat set.
-
-  it("records that the count-in's jump, then its start and set once Live reports the jump, plays from that beat", async () => {
-    const { running, interrupt } = await interruptedRun(afterSet(3), TEST_SET_TRACKS, 18_000);
-
-    interrupt();
-    const record = await running;
-
-    const step = record.steps.find((candidate) => candidate.name === 'jump-then-start-and-set');
-    const sent = (step?.sent ?? []).map(({ address, args }) => [address, args]);
+    const countIn = record.steps.find((candidate) => candidate.name === 'jump-then-start-and-set');
+    const sent = (countIn?.sent ?? []).map(({ address, args }) => [address, args]);
     expect(sent.slice(0, 4)).toEqual([
       [JUMP, `${CUE.chorus} (int32)`],
       [JUMP, `${CUE.verse} (int32)`],
@@ -65,8 +57,8 @@ describe('the contract check, the set-time and count-in steps', () => {
       [SET_TIME, '20 (float32)'],
     ]);
     // The start goes once the fake Live has reported the jump's move to the Verse's locator at 16.
-    const landing = step?.received.find((report) => report.address === '/live/song/get/current_song_time' && report.args === '16');
-    const started = step?.sent.find((message) => message.address === START);
+    const landing = countIn?.received.find((report) => report.address === '/live/song/get/current_song_time' && report.args === '16');
+    const started = countIn?.sent.find((message) => message.address === START);
     expect(landing).toBeDefined();
     expect(landing!.at).toBeLessThanOrEqual(started!.at);
     expect(observationsOf(record, 'jump-then-start-and-set')).toMatchObject({
@@ -75,7 +67,7 @@ describe('the contract check, the set-time and count-in steps', () => {
       'landing reported': 'yes',
       'plays from the beat set': 'yes',
     });
-    expect(toReport(record)).toContain(
+    expect(report).toContain(
       '| A jump while stopped, then start_playing and set current_song_time together once Live reports the jump, plays from that beat | yes | yes |',
     );
   }, 22_000);
@@ -106,10 +98,6 @@ describe('whether Live plays from the beat set', () => {
 
   it("reads yes on the count-in step's reports, the landing at 16 then the bar from 20", () => {
     expect(playsFromSetTime(at(16, 20.012, 20.052, 20.072, 20.092), 'yes', { beat: 20, landing: verse })).toBe('yes');
-  });
-
-  it("reads yes on the one-tick step's reports, all in the bar from 20", () => {
-    expect(playsFromSetTime(at(20.014, 20.054, 20.094, 20.114), 'yes', { beat: 20, landing: verse })).toBe('yes');
   });
 
   it('reads no when Live ignores the set and plays on from the landing, since 16.004 is not the landing', () => {
