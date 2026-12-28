@@ -15,13 +15,13 @@ import { decodePng } from './png.ts';
 import { proPresenter, PROPRESENTER_ASKS_AGAIN, PROPRESENTER_PORT, PROPRESENTER_READ_RETRIES, ProPresenterRefused, ProPresenterSilent, type ProPresenter, type ProPresenterAddress } from './propresenter.ts';
 import { oneLine, type TemplateColours } from './recipe.ts';
 import { findSongCues, listed, type SongCue } from './song-cues.ts';
-import { makeWeeklyShow, newestWeeklyShow, noTemplateLine, weeklyShowLines } from './weekly-show.ts';
+import { isWeeklyShowElsewhere, makeWeeklyShow, newestWeeklyShow, noTemplateLine, weeklyShowLines } from './weekly-show.ts';
 
 // The lights mode of the set builder, `pnpm build-set --lights`: the lights step for the set built for a date. In
 // order, it reads that set's songs, finds or makes the date's weekly show file, connects to Eos, reads the cue list,
 // ProPresenter and the colours the cues hold, then copies, labels and colours the song cues and saves the show. It
-// writes only when the show open in Eos is the newest weekly show file for the date, and only after every read it needs
-// of Eos and of ProPresenter. It never sets an intensity, never sets a channel that is no colour channel, and fires no
+// writes only when the show open in Eos is the newest weekly show file for the date, or with Eos on another computer that
+// file's copy there or a later save of it, and only after every read it needs of Eos and of ProPresenter. It never sets an intensity, never sets a channel that is no colour channel, and fires no
 // cue but by going to one.
 //
 // Each song cue takes its song's title and the colour of its ProPresenter background. The cues of its chain take the
@@ -58,6 +58,8 @@ export type LightsOptions = {
   templateColours?: TemplateColours | undefined;
   lightsPicks?: string | undefined;
   lightsConfigPath?: string | undefined;
+  // Whether Eos runs on this Mac, by default as the connection to it says. A test gives it, since its fake Eos always does.
+  eosOnThisMac?: boolean | undefined;
 };
 
 // Eos's address, the number of the cue list the song cues are in, and the name of the Mac it is on, the one the summary
@@ -98,6 +100,7 @@ async function writeLights(
     templateColours,
     lightsPicks = join(APP_SUPPORT, LIGHTS_PICKS_FILE),
     lightsConfigPath,
+    eosOnThisMac,
   }: LightsOptions,
   notes: string[],
 ): Promise<LightsRun> {
@@ -144,6 +147,7 @@ async function writeLights(
       eosNamed,
       cuesIn,
       weekly,
+      onThisMac: eosOnThisMac ?? connection.onThisMac,
       songs: set.songs,
       config,
       cueList: eos.cueList,
@@ -185,8 +189,9 @@ async function writeSongCues(
     eosNamed,
     cuesIn,
     weekly,
+    onThisMac,
     songs,
-    config: { songCueLabel, colourChannels, saturation },
+    config,
     cueList,
     limits,
     againMs,
@@ -199,6 +204,7 @@ async function writeSongCues(
     eosNamed: string;
     cuesIn: string;
     weekly: string;
+    onThisMac: boolean;
     songs: BuiltSong[];
     config: LightsConfig;
     cueList: number;
@@ -210,10 +216,17 @@ async function writeSongCues(
     progress: { written: boolean };
   },
 ): Promise<LightsRun> {
-  // Until the show open in Eos is the newest weekly show file for the date, by its whole path, the mode sends reads
-  // only: a path that differs in any way is another show, and nothing is written to it.
+  const { songCueLabel, colourChannels, saturation } = config;
+  // Until the show open in Eos is the newest weekly show file for the date, the mode sends reads only. On this Mac its
+  // whole path says so, and a path that differs in any way is another show. On another computer its name does.
   const open = await eos.showPath();
-  if (open !== weekly) {
+  if (!onThisMac && !isWeeklyShowElsewhere(open, weekly, { config, date })) {
+    return {
+      lines: weeklyShowLines(weekly),
+      problem: `${NOT_DONE} the show open in ${eosNamed} is ${open}, not the weekly show file for ${date}. Copy the weekly show file to the computer that runs Eos and open it there, then run the lights step again.`,
+    };
+  }
+  if (onThisMac && open !== weekly) {
     return {
       lines: weeklyShowLines(weekly),
       problem: `${NOT_DONE} the show open in ${eosNamed} is ${open}, not the weekly show file for ${date}. Open the weekly show file, then run the lights step again.`,

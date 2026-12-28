@@ -4341,7 +4341,7 @@ Pins:
 1: the lights step is not done, and one line on stderr says why.
 Show the line and what fixes it, by Another show open, The playlist question or Every other problem.
 Where a line below quotes `<Eos>`, the line reads `Eos`, or `Eos on <name> at <host>:<port>` when the lights follow a named Mac, the one the producer picked last, and then a line about the cue list or a song's chain starts with `in the show open in <Eos>,` and names the Mac whose open show needs the fix.
-On exit 1 with the two weekly show file lines on stdout, nothing was written to Eos, and the line on stderr, after `The lights step is not done:`, reads `the show open in <Eos> is <path>, not the weekly show file for <date>. Open the weekly show file, then run the lights step again.` or `the weekly show file for <date> was made just now, so it is not the show open in <Eos>. Open it, then run the lights step again.`
+On exit 1 with the two weekly show file lines on stdout, nothing was written to Eos, and the line on stderr, after `The lights step is not done:`, reads `the show open in <Eos> is <path>, not the weekly show file for <date>. Open the weekly show file, then run the lights step again.`, with Eos on another computer `the show open in <Eos> is <path>, not the weekly show file for <date>. Copy the weekly show file to the computer that runs Eos and open it there, then run the lights step again.`, or `the weekly show file for <date> was made just now, so it is not the show open in <Eos>. Open it, then run the lights step again.`
 Show the line, then the file and the three steps again, as printed, and wait for Nick's word.
 The file can be a newer one than the build printed, after a rebuild or a save in Eos, so show the one printed now.
 On his word, run the same lights command again.
@@ -4460,7 +4460,7 @@ Nick saves the template show file under that show name, from ETCnomad, into that
 Once Nick says it is fixed, run the lights command, as The lights command gives it, with no new yes.
 With no weekly show file for the date, the lights mode makes one from the template show file, prints the two lines for it, and stops with exit 1, by Another show open.
 On his word, run the lights mode at once, from this repo's root: `pnpm build-set --lights --date <YYYY-MM-DD>`, with the date of the date line the build was shown with, even when the build command named no date.
-On exit 1 with the two weekly show file lines on stdout, nothing was written to Eos, and the line on stderr, after `The lights step is not done:`, reads `the show open in <Eos> is <path>, not the weekly show file for <date>. Open the weekly show file, then run the lights step again.` or `the weekly show file for <date> was made just now, so it is not the show open in <Eos>. Open it, then run the lights step again.`
+On exit 1 with the two weekly show file lines on stdout, nothing was written to Eos, and the line on stderr, after `The lights step is not done:`, reads `the show open in <Eos> is <path>, not the weekly show file for <date>. Open the weekly show file, then run the lights step again.`, with Eos on another computer `the show open in <Eos> is <path>, not the weekly show file for <date>. Copy the weekly show file to the computer that runs Eos and open it there, then run the lights step again.`, or `the weekly show file for <date> was made just now, so it is not the show open in <Eos>. Open it, then run the lights step again.`
 Show the line, then the file and the three steps again, as printed, and wait for Nick's word.
 ```
 
