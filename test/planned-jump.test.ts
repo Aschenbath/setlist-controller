@@ -1,13 +1,14 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { CuePoint, Track } from '../src/fake-live/fake-live.ts';
+import type { CuePoint } from '../src/fake-live/fake-live.ts';
 import { PROBE_INTERVAL_MS } from '../src/server/live-bridge.ts';
 import type { ProducerSnapshot, Snapshot } from '../src/shared/snapshot.ts';
 import { Page } from '../web/src/App.tsx';
 import { stageStatus } from '../web/src/stage-status.ts';
 import { fakeTarget, type FakeTarget } from './fake-target.ts';
 import { loaded, startRig, type Client, type Rig } from './harness.ts';
+import { CUES, GUIDE, TRACKS } from './spoken-cue-set.ts';
 
 // A skipped section (`+SKIP`) and a planned jump (`>>> <target>`) on a Sunday locator play on their own, in time: the
 // controller fires the spoken cue of the section that plays next in the bar before the section's last bar, sends Live
@@ -58,15 +59,6 @@ const SONG_2_END_CUE = 12;
 const VERSE_2_SLOT = 1;
 const CHORUS_SLOT = 2;
 const BRIDGE_SLOT = 3;
-
-// GUIDE first, the click second, CUES third, as in Live's list.
-const GUIDE = 0;
-const CUES = 2;
-const TRACKS: Track[] = [
-  { name: 'GUIDE', grouped: false, volume: 1 },
-  { name: 'MT CLICK', grouped: false, volume: 1 },
-  { name: 'CUES', grouped: false, volume: 1 },
-];
 
 // At 120 BPM a beat is 500 ms.
 const BEAT_MS = 500;
