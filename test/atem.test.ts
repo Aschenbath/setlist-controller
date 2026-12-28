@@ -921,6 +921,19 @@ describe("the ATEM's recording", () => {
     expect(logged).toHaveBeenCalledWith('Setlist server: the ATEM could not name the recording', expect.objectContaining({ message: 'Socket process is not open' }));
   });
 
+  it("turns the row red with the Start's own failure when the name and the Start both fail, and logs the name's", async () => {
+    const switcher = proIso();
+    switcher.failNaming('The name was refused');
+    switcher.failRecordingCommands('Socket process is not open');
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { atem, next, press } = await atemRig(switcher, { armed: false });
+
+    const failed = next(red);
+    await press({ kind: 'run-button', target: 'atem', button: 'start-recording' });
+    expect(atem(await failed)?.problems).toEqual(['The ATEM could not start recording: Socket process is not open.']);
+    expect(logged).toHaveBeenCalledWith('Setlist server: the ATEM could not name the recording', expect.objectContaining({ message: 'The name was refused' }));
+  });
+
   it('asks for no Start until the switcher has taken the name', async () => {
     const switcher = proIso();
     const release = switcher.holdNaming();
