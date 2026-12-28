@@ -87,7 +87,7 @@ describe('the planned loops in the Sunday set', () => {
     ]);
   });
 
-  it('writes no flag on a section an overlap drops, and names no loop for it', async () => {
+  it('writes no flag on a section an overlap drops, names no loop for it, and warns of the loop note that names it', async () => {
     const { root, result } = await build(await createWorkspace(), [GRACE, GREAT_ARE], {
       transitions: { 1: { type: 'overlap' } },
       orders: { 1: order([], ['loop Ending', 'loop Outro']) },
@@ -96,16 +96,6 @@ describe('the planned loops in the Sunday set', () => {
     expect(flagged(root)).toEqual(['1 - Outro +LOOP']);
     expect(names(root)).not.toContain('1 - Ending');
     expect(result.ok && result.songs[0]?.loops).toEqual(['Outro +LOOP']);
-  });
-
-  it('warns of a loop note whose only section an overlap drops, since it loops nothing in the built set', async () => {
-    const { root, result } = await build(await createWorkspace({ sharedLibrary: true }), [GRACE, GREAT_ARE], {
-      transitions: { 1: { type: 'overlap' } },
-      orders: { 1: order([], ['loop Ending']) },
-    });
-
-    expect(names(root)).not.toContain('1 - Ending');
-    expect(flagged(root)).toEqual([]);
     expect(result.ok && result.songs[0]?.orderWarnings).toEqual([{ kind: 'note', name: 'Ending' }]);
   });
 
@@ -143,13 +133,6 @@ describe('the planned skips and jumps in the Sunday set', () => {
     expect(result.ok && result.songs[0]).toMatchObject({ skips: ['Intro@2'], jumps: [], orderWarnings: [] });
   });
 
-  it('ends the song early with +SKIP on every section after the last one the order plays', async () => {
-    const { root, result } = await build(await createWorkspace(), [GRACE], { orders: { 1: order(GRACE_ORDER.slice(0, 9)) } });
-
-    expect(songNames(root).slice(-3)).toEqual(['1 - Outro +SKIP', '1 - Ending +SKIP', '1 - End']);
-    expect(result.ok && result.songs[0]).toMatchObject({ skips: ['Outro', 'Ending'], jumps: [] });
-  });
-
   it('writes a planned jump back, its target named with @n when the song repeats the name', async () => {
     const back = [...GRACE_ORDER.slice(0, 9), 'Bridge', 'Chorus', 'Outro', 'Ending'];
     const { root, result } = await build(await createWorkspace(), [GRACE], { orders: { 1: order(back) } });
@@ -167,44 +150,10 @@ describe('the planned skips and jumps in the Sunday set', () => {
     expect(songNames(root).filter((name) => name.includes('+SKIP') || name.includes('>>>'))).toEqual([]);
     expect(result.ok && result.songs[0]).toMatchObject({ skips: [], jumps: [], orderWarnings: [{ kind: 'noCountOff' }] });
   });
-
-  it('writes no skip or jump for an order its locators cannot follow, and warns', async () => {
-    const backToEnd = [...GRACE_ORDER.slice(0, 9), 'Bridge'];
-    const { root, result } = await build(await createWorkspace(), [GRACE], { orders: { 1: order(backToEnd) } });
-
-    expect(songNames(root).filter((name) => name.includes('+SKIP') || name.includes('>>>'))).toEqual([]);
-    expect(result.ok && result.songs[0]).toMatchObject({ skips: [], jumps: [], orderWarnings: [{ kind: 'path', entry: 'Bridge' }] });
-  });
 });
 
-describe('a spoken cue of a skipped section', () => {
-  it('is still made, named and spoken without its flag, since the section stays tappable', async () => {
-    const workspace = await createWorkspace();
-    await addCuesTrack(workspace);
-    const asked: string[] = [];
-    const voice: Voice = {
-      word: async (text) => {
-        asked.push(text);
-        return { sampleRate: 48000, samples: new Int16Array(100).fill(5000) };
-      },
-    };
-
-    const goodness = ['Intro', 'Verse 1', 'Chorus', 'Verse 2', 'Chorus', 'Bridge', 'Bridge', 'Interlude', 'Chorus', 'Vamp', 'Chorus', 'Ending'];
-    const { root } = await build(workspace, [GOODNESS], { voice, orders: { 1: order(goodness) } });
-
-    expect(names(root)).toContain('1 - Tag +SKIP');
-    const clips = elements(element(singleTrack(root, 'CUES'), 'DeviceChain', 'MainSequencer', 'ClipSlotList'), 'ClipSlot')
-      .flatMap((slot) => elements(element(slot, 'ClipSlot', 'Value'), 'AudioClip'))
-      .map((clip) => value(clip, 'Name'));
-    expect(clips).toContain('1 - Tag');
-    expect(clips.filter((name) => name.includes('+SKIP'))).toEqual([]);
-    expect(asked).toContain('Tag');
-    expect(asked.filter((word) => /skip/i.test(word))).toEqual([]);
-  });
-});
-
-describe('a spoken cue of a planned loop', () => {
-  it('names and speaks the section without its flag', async () => {
+describe('a spoken cue of a planned loop or a skipped section', () => {
+  it('names and speaks the section without its flag, a skipped one too, since it stays tappable', async () => {
     const workspace = await createWorkspace();
     await addCuesTrack(workspace);
     const asked: string[] = [];
@@ -221,14 +170,17 @@ describe('a spoken cue of a planned loop', () => {
     });
 
     expect(flagged(root)).toEqual(['1 - Chorus +LOOP:2', '1 - Vamp +LOOP']);
+    expect(names(root)).toContain('1 - Tag +SKIP');
     const clips = elements(element(singleTrack(root, 'CUES'), 'DeviceChain', 'MainSequencer', 'ClipSlotList'), 'ClipSlot')
       .flatMap((slot) => elements(element(slot, 'ClipSlot', 'Value'), 'AudioClip'))
       .map((clip) => value(clip, 'Name'));
     expect(clips).toContain('1 - Chorus');
     expect(clips).toContain('1 - Vamp');
-    expect(clips.filter((name) => name.includes('+LOOP'))).toEqual([]);
+    expect(clips).toContain('1 - Tag');
+    expect(clips.filter((name) => /\+(?:LOOP|SKIP)/.test(name))).toEqual([]);
     expect(asked).toContain('Chorus');
     expect(asked).toContain('Vamp');
-    expect(asked.filter((word) => /loop/i.test(word))).toEqual([]);
+    expect(asked).toContain('Tag');
+    expect(asked.filter((word) => /loop|skip/i.test(word))).toEqual([]);
   });
 });

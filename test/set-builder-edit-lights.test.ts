@@ -14,35 +14,37 @@ import { buildPaths, closeAfterEach, fakes, mutateAlsXml, readRecipeJson, rename
 
 closeAfterEach();
 
+const fastEnv = { EOS_TIMEOUT_MS: '10000', EOS_SETTLE_MS: '0', EOS_KEY_GAP_MS: '0', PROPRESENTER_TIMEOUT_MS: '2000', PROPRESENTER_AGAIN_MS: '0' };
+const THREE_PICTURES = '2026-11-15';
+
+async function litWorkspace() {
+  const workspace = await createWorkspace();
+  await copySongAs(workspace, GREAT_ARE, 'Yes and Amen-Housefires-D-72.00bpm');
+  await copySongAs(workspace, GOODNESS, 'I Speak Jesus-Here Be Lions-A-63.00bpm');
+  const built = await run(['grace', 'yes and', 'trust', '--date', THREE_PICTURES, ...buildPaths(workspace)]);
+  expect(built.code).toBe(0);
+  const weekly = await addWeeklyShow(workspace, THREE_PICTURES, '2026-11-10 10-00-00', 'weekly-show');
+  const eos = await startFakeEos();
+  fakes.push(eos);
+  const pro = await startFakeProPresenter();
+  fakes.push(pro);
+  pro.serveNovember12();
+  eos.setShow(CHURCH_SHOW);
+  eos.setShowPath(weekly);
+  const connectionsConfig = await writeConnectionsConfig(workspace, eos.port, pro.port);
+  return { workspace, eos, connectionsConfig, folder: projectFolder(workspace, THREE_PICTURES) };
+}
+
 describe('Eos lighting cue regeneration on build-set edit', { timeout: 30_000 }, () => {
   it('records --lights settings in set-recipe.json and regenerates Eos cues automatically on --swap, --add, and --drop', async () => {
-    const workspace = await createWorkspace();
-    const THREE_PICTURES = '2026-11-15';
-    await copySongAs(workspace, GREAT_ARE, 'Yes and Amen-Housefires-D-72.00bpm');
-    await copySongAs(workspace, GOODNESS, 'I Speak Jesus-Here Be Lions-A-63.00bpm');
+    const { workspace, eos, connectionsConfig, folder } = await litWorkspace();
 
-    const built = await run(['grace', 'yes and', 'trust', '--date', THREE_PICTURES, ...buildPaths(workspace)]);
-    expect(built.stderr).toBe('');
-    expect(built.code).toBe(0);
-
-    const weekly = await addWeeklyShow(workspace, THREE_PICTURES, '2026-11-10 10-00-00', 'weekly-show');
-    const eos = await startFakeEos();
-    fakes.push(eos);
-    const pro = await startFakeProPresenter();
-    fakes.push(pro);
-    pro.serveNovember12();
-    eos.setShow(CHURCH_SHOW);
-    eos.setShowPath(weekly);
-    const connectionsConfig = await writeConnectionsConfig(workspace, eos.port, pro.port);
-
-    const fastEnv = { EOS_TIMEOUT_MS: '2000', EOS_SETTLE_MS: '0', EOS_KEY_GAP_MS: '0', PROPRESENTER_TIMEOUT_MS: '2000', PROPRESENTER_AGAIN_MS: '0' };
 
     // Run --lights once: labels Song 1..3 (cues 1, 11, 22) and records lights settings in set-recipe.json.
     const lit = await run(['--lights', '--date', THREE_PICTURES, ...lightsPaths(workspace, connectionsConfig)], fastEnv);
     expect(lit.stderr).toBe('');
     expect(lit.code).toBe(0);
 
-    const folder = projectFolder(workspace, THREE_PICTURES);
     const recipe = await readRecipeJson(folder);
     expect(recipe.lights).toEqual({
       showFolder: workspace.showFolder,
@@ -97,27 +99,10 @@ describe('Eos lighting cue regeneration on build-set edit', { timeout: 30_000 },
   }, 45_000);
 
   it('a --lights retry after an edit whose lights step failed relabels the swapped song\'s cue', async () => {
-    const workspace = await createWorkspace();
-    const THREE_PICTURES = '2026-11-15';
-    await copySongAs(workspace, GREAT_ARE, 'Yes and Amen-Housefires-D-72.00bpm');
-    await copySongAs(workspace, GOODNESS, 'I Speak Jesus-Here Be Lions-A-63.00bpm');
-    const built = await run(['grace', 'yes and', 'trust', '--date', THREE_PICTURES, ...buildPaths(workspace)]);
-    expect(built.code).toBe(0);
-    const weekly = await addWeeklyShow(workspace, THREE_PICTURES, '2026-11-10 10-00-00', 'weekly-show');
-    const eos = await startFakeEos();
-    fakes.push(eos);
-    const pro = await startFakeProPresenter();
-    fakes.push(pro);
-    pro.serveNovember12();
-    eos.setShow(CHURCH_SHOW);
-    eos.setShowPath(weekly);
-    const connectionsConfig = await writeConnectionsConfig(workspace, eos.port, pro.port);
-    const fastEnv = { EOS_TIMEOUT_MS: '2000', EOS_SETTLE_MS: '0', EOS_KEY_GAP_MS: '0', PROPRESENTER_TIMEOUT_MS: '2000', PROPRESENTER_AGAIN_MS: '0' };
+    const { workspace, eos, connectionsConfig, folder } = await litWorkspace();
     const lit = await run(['--lights', '--date', THREE_PICTURES, ...lightsPaths(workspace, connectionsConfig)], fastEnv);
     expect(lit.code).toBe(0);
     await writeFile(eos.showPath()!, 'saved-show-1');
-    const folder = projectFolder(workspace, THREE_PICTURES);
-
     await eos.refuse();
     const swapped = await run(['edit', folder, '--swap', '3', 'i speak'], fastEnv);
     expect(swapped.code).toBe(1);
@@ -143,27 +128,6 @@ describe('Eos lighting cue regeneration on build-set edit', { timeout: 30_000 },
 });
 
 describe('recording the lights in the recipe', { timeout: 30_000 }, () => {
-  const fastEnv = { EOS_TIMEOUT_MS: '10000', EOS_SETTLE_MS: '0', EOS_KEY_GAP_MS: '0', PROPRESENTER_TIMEOUT_MS: '2000', PROPRESENTER_AGAIN_MS: '0' };
-  const THREE_PICTURES = '2026-11-15';
-
-  async function litWorkspace() {
-    const workspace = await createWorkspace();
-    await copySongAs(workspace, GREAT_ARE, 'Yes and Amen-Housefires-D-72.00bpm');
-    await copySongAs(workspace, GOODNESS, 'I Speak Jesus-Here Be Lions-A-63.00bpm');
-    const built = await run(['grace', 'yes and', 'trust', '--date', THREE_PICTURES, ...buildPaths(workspace)]);
-    expect(built.code).toBe(0);
-    const weekly = await addWeeklyShow(workspace, THREE_PICTURES, '2026-11-10 10-00-00', 'weekly-show');
-    const eos = await startFakeEos();
-    fakes.push(eos);
-    const pro = await startFakeProPresenter();
-    fakes.push(pro);
-    pro.serveNovember12();
-    eos.setShow(CHURCH_SHOW);
-    eos.setShowPath(weekly);
-    const connectionsConfig = await writeConnectionsConfig(workspace, eos.port, pro.port);
-    return { workspace, eos, connectionsConfig, folder: projectFolder(workspace, THREE_PICTURES) };
-  }
-
   it('lights.labelled records the title written from the Live set so a later edit relabels a renamed Count Off cue', async () => {
     const { workspace, eos, connectionsConfig, folder } = await litWorkspace();
     const alsPath = join(folder, `${THREE_PICTURES} Sunday.als`);

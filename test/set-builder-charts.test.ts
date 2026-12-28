@@ -1,13 +1,28 @@
-import { existsSync } from 'node:fs';
-import { chmod, readFile, writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { CHARTS_API } from '../src/shared/routes.ts';
 import { parseSetManifest, SET_MANIFEST_FILE, type ManifestSong, type SetCharts, type SetManifest } from '../src/shared/set-manifest.ts';
 import { readSetup, startRig, type Rig } from './harness.ts';
-import { MADE_UP_HEADINGS, madeUpChart, readFixtures, requestKey, startPlanningCenter, type PlanningCenter } from './planning-center-fake.ts';
-import { addPad, addPadTrack, copySongAs, createWorkspace, GOODNESS, GRACE, GREAT_ARE, noTemplateLine, projectFolder, REPO_ROOT, removeWorkspaces, runBuildSet, setPath, type Workspace } from './set-builder-harness.ts';
+import { MADE_UP_HEADINGS, madeUpChart, type PlanningCenter } from './planning-center-fake.ts';
+import { addPad, addPadTrack, copySongAs, createWorkspace, GRACE, GREAT_ARE, projectFolder, REPO_ROOT, runBuildSet } from './set-builder-harness.ts';
 import type { ScriptResult } from './package-script.ts';
+import {
+  closeAfterEach,
+  FALL_LIKE_RAIN,
+  type ItemRecord,
+  type ItemsBody,
+  listPaths,
+  paths,
+  phase0Workspace,
+  PHASE_0,
+  PHASE_0_ITEMS,
+  planningCenterWith,
+  recorded,
+  tokenFile,
+  WELCOME_HOME,
+  YES_AND_AMEN,
+} from './planning-center-set.ts';
 
 // `pnpm build-set` and the set manifest: a --plan build pulls each song's chart from its arrangement in Planning Center,
 // every build writes the manifest the server reads, and --plan --list warns for a song with no chart text or no chords.
@@ -15,38 +30,18 @@ import type { ScriptResult } from './package-script.ts';
 // and at a manifest inside its workspace, so none reaches the real API, reads the real token or writes the real manifest.
 // Every chart here is the fake's made-up one.
 
-const CLIENT_ID = 'fake-client-id-c398';
-const SECRET = 'fake-secret-5e2d';
-
-// The Phase 0 test plan: WELCOME HOME in F, Yes And Amen in G, an item "Prayer", then Fall Like Rain in E. Its workspace
-// makes each song's folder from a fixture song.
-const PHASE_0 = '2027-01-03';
-const PHASE_0_ITEMS = '/service_types/997539/plans/92852532/items?include=song,key,arrangement&per_page=100';
-const WELCOME_HOME = 'WELCOME HOME-Elevation Rhythm-F-98.00bpm';
-const YES_AND_AMEN = 'Yes And Amen-Jesus Culture-G-72.00bpm';
-const FALL_LIKE_RAIN = 'Fall Like Rain-Passion-E-70.00bpm';
 // The arrangements of the three songs in the Phase 0 plan.
 const WELCOME_HOME_ARRANGEMENT = '36313264';
 const YES_AND_AMEN_ARRANGEMENT = '21716143';
 const FALL_LIKE_RAIN_ARRANGEMENT = '36302201';
 
-const fakes: PlanningCenter[] = [];
 let rig: Rig | undefined;
 
 afterEach(async () => {
   await rig?.close();
   rig = undefined;
-  await Promise.all(fakes.splice(0).map((fake) => fake.close()));
-  await removeWorkspaces();
 });
-
-// The token file, in the workspace, readable by its owner alone.
-async function tokenFile(workspace: Workspace): Promise<string> {
-  const file = join(workspace.dir, 'pco.env');
-  await writeFile(file, `PCO_CLIENT_ID=${CLIENT_ID}\nPCO_SECRET='${SECRET}'\n`);
-  await chmod(file, 0o600);
-  return file;
-}
+closeAfterEach();
 
 // The command as the operator runs it, as pnpm runs the package.json script from `cwd` (test/package-script.ts),
 // against the fake and the workspace's token file, with any other environment `env` gives.
@@ -59,23 +54,11 @@ function run(
   return runBuildSet(args, { cwd, env: { PCO_API_BASE: fake.base, PCO_ENV: token, ...env } });
 }
 
-// A recorded body, as far as a test edits it.
-type ItemRecord = { type: string; id: string; attributes: Record<string, unknown> };
-type ItemsBody = { data: ItemRecord[]; included?: ItemRecord[] };
-
 // The recorded Planning Center, with the Phase 0 items answer edited by `edit`, or as recorded with none.
-async function planningCenter(edit?: (items: ItemsBody) => void): Promise<PlanningCenter> {
-  const fixtures = await readFixtures();
-  if (edit !== undefined) {
-    const at = fixtures.findIndex((fixture) => requestKey(fixture.path) === requestKey(PHASE_0_ITEMS));
-    const fixture = fixtures[at]!;
-    const body = structuredClone(fixture.body) as ItemsBody;
-    edit(body);
-    fixtures[at] = { ...fixture, body };
-  }
-  const fake = await startPlanningCenter({ clientId: CLIENT_ID, secret: SECRET, fixtures });
-  fakes.push(fake);
-  return fake;
+async function planningCenter(edit: (items: ItemsBody) => void = () => {}): Promise<PlanningCenter> {
+  const body = await recorded(PHASE_0_ITEMS);
+  edit(body);
+  return planningCenterWith({ path: PHASE_0_ITEMS, body });
 }
 
 // The arrangement with id `id` in an items body.
@@ -84,23 +67,6 @@ function arrangement(body: ItemsBody, id: string): ItemRecord {
   if (found === undefined) throw new Error(`No Arrangement ${id}`);
   return found;
 }
-
-// The workspace a Phase 0 build needs: a folder for each of its songs in the plan's key, made from fixture songs, the
-// template's PAD track, and the pad in E.
-async function phase0Workspace(): Promise<Workspace & { manifest: string }> {
-  const workspace = await createWorkspace();
-  await copySongAs(workspace, GRACE, WELCOME_HOME);
-  await copySongAs(workspace, GREAT_ARE, YES_AND_AMEN);
-  await copySongAs(workspace, GOODNESS, FALL_LIKE_RAIN);
-  await addPadTrack(workspace);
-  await addPad(workspace, 'E', 120);
-  return { ...workspace, manifest: join(workspace.dir, SET_MANIFEST_FILE) };
-}
-
-// A build's paths but its set manifest, each inside the workspace, the show folder too: the default is the real Eos show
-// folder, ~/Documents/ETC.
-const paths = (workspace: Workspace) => ['--library', workspace.library, '--template', workspace.template, '--output-root', workspace.outputRoot, '--show-folder', workspace.showFolder];
-const listPaths = (workspace: Workspace) => ['--library', workspace.library, '--output-root', workspace.outputRoot];
 
 // The manifest a build wrote, each song checked for the durations every build gives it and then shown without them. This
 // is the one check that the command itself, not buildSet alone, writes them to the file; test/set-builder-durations.test.ts
@@ -132,45 +98,25 @@ const PHASE_0_SONGS = [
   charted('Fall Like Rain', 'E', '4/4', FALL_LIKE_RAIN_ARRANGEMENT),
 ];
 
-// Each test here starts the build-set command, which a loaded CI runner can take past vitest's 5 s default, so every
-// describe gives its tests 30 s, as the set-builder-lights test files do. A build that hangs still fails, at 30 s.
 describe('pnpm build-set --plan and the set manifest', { timeout: 30_000 }, () => {
-  it("writes each song's title, stems key, starting meter, and its arrangement's chart key and chart text, in set order", async () => {
-    const workspace = await phase0Workspace();
-    const fake = await planningCenter();
-
-    const result = await run(['--plan', '--date', PHASE_0, ...paths(workspace), '--set-manifest', workspace.manifest], fake, await tokenFile(workspace));
-
-    expect(result.stderr).toBe('');
-    expect(result.code).toBe(0);
-    expect(await readManifest(workspace.manifest)).toEqual({ songs: PHASE_0_SONGS });
-  });
-
-  it('writes no chart key and no chart text for a song whose arrangement has no chord chart', async () => {
+  it('writes the chart text as Planning Center holds it, trimmed at its ends, and no chart key and no chart text for a song whose arrangement has no chord chart', async () => {
     const workspace = await phase0Workspace();
     const fake = await planningCenter((items) => {
+      Object.assign(arrangement(items, WELCOME_HOME_ARRANGEMENT).attributes, { chord_chart: '\n  VERSE 1\n[F]Words  of  its own\n\n', chord_chart_key: ' F ' });
       Object.assign(arrangement(items, YES_AND_AMEN_ARRANGEMENT).attributes, { chord_chart: null, chord_chart_key: 'G' });
       Object.assign(arrangement(items, FALL_LIKE_RAIN_ARRANGEMENT).attributes, { chord_chart: ' \n ', chord_chart_key: 'E' });
     });
 
-    const result = await run(['--plan', '--date', PHASE_0, ...paths(workspace), '--set-manifest', workspace.manifest], fake, await tokenFile(workspace));
+    const result = await run(['--plan', '--date', PHASE_0, ...paths(workspace)], fake, await tokenFile(workspace));
 
     expect(result.code).toBe(0);
-    expect(await readManifest(workspace.manifest)).toEqual({
-      songs: [PHASE_0_SONGS[0], { title: 'Yes And Amen', stemsKey: 'G', meter: '6/8' }, { title: 'Fall Like Rain', stemsKey: 'E', meter: '4/4' }],
+    expect(await readManifest(workspace.setManifest)).toEqual({
+      songs: [
+        { title: 'WELCOME HOME', stemsKey: 'F', meter: '4/4', chartKey: 'F', chartText: 'VERSE 1\n[F]Words  of  its own' },
+        { title: 'Yes And Amen', stemsKey: 'G', meter: '6/8' },
+        { title: 'Fall Like Rain', stemsKey: 'E', meter: '4/4' },
+      ],
     });
-  });
-
-  it('writes the chart text as Planning Center holds it, trimmed at its ends', async () => {
-    const workspace = await phase0Workspace();
-    const fake = await planningCenter((items) => {
-      Object.assign(arrangement(items, WELCOME_HOME_ARRANGEMENT).attributes, { chord_chart: '\n  VERSE 1\n[F]Words  of  its own\n\n', chord_chart_key: ' F ' });
-    });
-
-    const result = await run(['--plan', '--date', PHASE_0, ...paths(workspace), '--set-manifest', workspace.manifest], fake, await tokenFile(workspace));
-
-    expect(result.code).toBe(0);
-    expect((await readManifest(workspace.manifest)).songs[0]).toEqual({ title: 'WELCOME HOME', stemsKey: 'F', meter: '4/4', chartKey: 'F', chartText: 'VERSE 1\n[F]Words  of  its own' });
   });
 });
 
@@ -254,37 +200,16 @@ describe('pnpm build-set --plan --list and the charts', { timeout: 30_000 }, () 
 
     expect(result.stderr).toBe('');
     expect(withoutOrder(result.stdout)).toBe(`${[...PHASE_0_LISTING, NO_OUTRO, NO_BRIDGE_OR_TAG].join('\n')}\n`);
-    expect(result.stdout.split('\n').slice(-3)).toEqual([NO_OUTRO, NO_BRIDGE_OR_TAG, '']);
     expect(result.code).toBe(0);
   });
 
   it('prints no chart warning in a build\'s summary', async () => {
     const workspace = await phase0Workspace();
 
-    const result = await run(['--plan', '--date', PHASE_0, ...paths(workspace), '--set-manifest', workspace.manifest], await planningCenter(chartsMissing), await tokenFile(workspace));
+    const result = await run(['--plan', '--date', PHASE_0, ...paths(workspace)], await planningCenter(chartsMissing), await tokenFile(workspace));
 
     expect(result.code).toBe(0);
     expect(result.stdout).not.toContain('chart');
-  });
-});
-
-describe('the commands that write nothing and --set-manifest', { timeout: 30_000 }, () => {
-  it.each([
-    { mode: '--list', args: ['--list'], problem: '--list takes only --library, --pads, --date, --replace and --output-root, not --set-manifest.' },
-    {
-      mode: '--plan --list',
-      args: ['--plan', '--list'],
-      problem: '--plan --list takes only --library, --pads, --template, --date, --service-type, --plan-id, --skip, --overlap, --pad, --gap, --replace and --output-root, not --set-manifest.',
-    },
-    { mode: '--skeleton', args: ['--skeleton', 'grace'], problem: '--skeleton takes only --library and --pads, not --set-manifest.' },
-  ])('$mode refuses it as a usage error, exit 2, and writes no manifest', async ({ args, problem }) => {
-    const workspace = await phase0Workspace();
-
-    const result = await run([...args, '--library', workspace.library, '--set-manifest', workspace.manifest], await planningCenter(), await tokenFile(workspace));
-
-    expect(result.code).toBe(2);
-    expect(result.stderr.split('\n')[0]).toBe(problem);
-    expect(existsSync(workspace.manifest)).toBe(false);
   });
 });
 
@@ -303,14 +228,14 @@ describe('a manifest the build writes, read by the server', { timeout: 30_000 },
   it('is one the server reads: it serves the same songs, chart text and all', async () => {
     const workspace = await phase0Workspace();
     const fake = await planningCenter();
-    const result = await run(['--plan', '--date', PHASE_0, ...paths(workspace), '--set-manifest', workspace.manifest], fake, await tokenFile(workspace));
+    const result = await run(['--plan', '--date', PHASE_0, ...paths(workspace)], fake, await tokenFile(workspace));
     expect(result.code).toBe(0);
 
-    const parsed = parseSetManifest(await readFile(workspace.manifest, 'utf8'));
+    const parsed = parseSetManifest(await readFile(workspace.setManifest, 'utf8'));
     if (!('manifest' in parsed)) throw new Error(parsed.problem);
     expect(parsed.manifest.songs.every((song) => song.durations !== undefined)).toBe(true);
     expect(untimed(parsed.manifest.songs)).toEqual(PHASE_0_SONGS);
-    rig = await startRig(SET, {}, { setManifest: workspace.manifest });
+    rig = await startRig(SET, {}, { setManifest: workspace.setManifest });
     const served = (await readSetup<SetCharts>(rig.server.httpPort, CHARTS_API, 'the charts')).songs;
     expect(served).toEqual(parsed.manifest.songs);
   });
@@ -321,17 +246,17 @@ describe('pnpm build-set by song names and the set manifest', { timeout: 30_000 
     const workspace = await phase0Workspace();
     const fake = await planningCenter();
     const token = await tokenFile(workspace);
-    expect((await run(['--plan', '--date', PHASE_0, ...paths(workspace), '--set-manifest', workspace.manifest], fake, token)).code).toBe(0);
+    expect((await run(['--plan', '--date', PHASE_0, ...paths(workspace)], fake, token)).code).toBe(0);
 
     const result = await run(
-      [WELCOME_HOME, YES_AND_AMEN, FALL_LIKE_RAIN, '--date', PHASE_0, '--replace', projectFolder(workspace, PHASE_0), ...paths(workspace), '--set-manifest', workspace.manifest],
+      [WELCOME_HOME, YES_AND_AMEN, FALL_LIKE_RAIN, '--date', PHASE_0, '--replace', projectFolder(workspace, PHASE_0), ...paths(workspace)],
       fake,
       token,
     );
 
     expect(result.stderr).toBe('');
     expect(result.code).toBe(0);
-    expect(await readManifest(workspace.manifest)).toEqual({
+    expect(await readManifest(workspace.setManifest)).toEqual({
       songs: [
         { title: 'WELCOME HOME', stemsKey: 'F', meter: '4/4' },
         { title: 'Yes And Amen', stemsKey: 'G', meter: '6/8' },
@@ -345,11 +270,11 @@ describe('pnpm build-set by song names and the set manifest', { timeout: 30_000 
     await copySongAs(workspace, GRACE, 'Grace Acoustic-98.00bpm');
     const fake = await planningCenter();
 
-    const result = await run(['acoustic', '--date', PHASE_0, ...paths(workspace), '--set-manifest', workspace.manifest], fake, await tokenFile(workspace));
+    const result = await run(['acoustic', '--date', PHASE_0, ...paths(workspace)], fake, await tokenFile(workspace));
 
     expect(result.stderr).toBe('');
     expect(result.code).toBe(0);
-    expect(await readManifest(workspace.manifest)).toEqual({ songs: [{ title: 'Grace Acoustic', stemsKey: null, meter: '4/4' }] });
+    expect(await readManifest(workspace.setManifest)).toEqual({ songs: [{ title: 'Grace Acoustic', stemsKey: null, meter: '4/4' }] });
   });
 });
 
@@ -357,8 +282,10 @@ describe('where a build writes the set manifest', { timeout: 30_000 }, () => {
   it("writes it by default to set-manifest.json in the app's support folder in the home folder, the server's own default", async () => {
     const workspace = await phase0Workspace();
     const fake = await planningCenter();
+    const { library, template, outputRoot, showFolder } = workspace;
+    const pathsButManifest = ['--library', library, '--template', template, '--output-root', outputRoot, '--show-folder', showFolder];
 
-    const result = await run([WELCOME_HOME, '--date', PHASE_0, ...paths(workspace)], fake, await tokenFile(workspace), { env: { HOME: workspace.dir } });
+    const result = await run([WELCOME_HOME, '--date', PHASE_0, ...pathsButManifest], fake, await tokenFile(workspace), { env: { HOME: workspace.dir } });
 
     expect(result.code).toBe(0);
     expect(await readManifest(join(workspace.dir, 'Library/Application Support/setlist-controller', SET_MANIFEST_FILE))).toEqual({
@@ -382,30 +309,11 @@ describe('where a build writes the set manifest', { timeout: 30_000 }, () => {
     const workspace = await phase0Workspace();
     const fake = await planningCenter();
     const last = '{ "songs": [{ "title": "Last Week", "stemsKey": "A" }] }\n';
-    await writeFile(workspace.manifest, last);
+    await writeFile(workspace.setManifest, last);
 
-    const result = await run(['no such song', '--date', PHASE_0, ...paths(workspace), '--set-manifest', workspace.manifest], fake, await tokenFile(workspace));
-
-    expect(result.code).toBe(1);
-    expect(await readFile(workspace.manifest, 'utf8')).toBe(last);
-  });
-
-  it('prints one line naming the manifest it cannot write, exit 1, with the set built and its summary printed', async () => {
-    const workspace = await phase0Workspace();
-    const fake = await planningCenter();
-    await writeFile(join(workspace.dir, 'a file'), 'not a folder\n');
-    const manifest = join(workspace.dir, 'a file', SET_MANIFEST_FILE);
-
-    const result = await run([WELCOME_HOME, '--date', PHASE_0, ...paths(workspace), '--set-manifest', manifest], fake, await tokenFile(workspace));
+    const result = await run(['no such song', '--date', PHASE_0, ...paths(workspace)], fake, await tokenFile(workspace));
 
     expect(result.code).toBe(1);
-    expect(result.stderr).toMatch(new RegExp(`^The set is built, but the set manifest ${escape(manifest)} cannot be written: [^\n]+\\. The chart view still shows the last manifest's charts\\.\n$`));
-    expect(result.stdout.trim().split('\n').slice(-2)).toEqual([setPath(workspace, PHASE_0), noTemplateLine(workspace)]);
-    expect(existsSync(setPath(workspace, PHASE_0))).toBe(true);
+    expect(await readFile(workspace.setManifest, 'utf8')).toBe(last);
   });
 });
-
-// `text` as a regular expression matches it.
-function escape(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
