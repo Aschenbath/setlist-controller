@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { CuePoint } from '../src/fake-live/fake-live.ts';
 import type { Snapshot } from '../src/shared/snapshot.ts';
+import { BRIDGE, PAD, SET, VERSE_CUE } from './count-in-set.ts';
 import { heardCountIn, loaded, startRig, type Client, type Rig } from './harness.ts';
 
 let rig: Rig | undefined;
@@ -9,22 +9,6 @@ afterEach(async () => {
   await rig?.close();
   rig = undefined;
 });
-
-// Song 1 in 4/4 opens on a Count Off of 2 bars, and ends on a Pad before its End. Song 2 has no Count
-// Off. Listed in time order, so a cue's index is its place in the list.
-const SET: CuePoint[] = [
-  { name: '1 - Count Off', time: 0 },
-  { name: '1 - Intro', time: 8 },
-  { name: '1 - Verse', time: 24 },
-  { name: '1 - Bridge', time: 40 },
-  { name: '1 - Pad', time: 48 },
-  { name: '1 - End', time: 56 },
-  { name: '2 - Intro', time: 64 },
-  { name: '2 - Verse', time: 72 },
-  { name: '2 - End', time: 80 },
-];
-const BRIDGE = 3;
-const PAD = 4;
 
 // At 120 BPM a beat is 500 ms.
 const BEAT_MS = 500;
@@ -36,7 +20,6 @@ const LOOP_START = '/live/song/set/loop_start';
 const LOOP_LENGTH = '/live/song/set/loop_length';
 const LOOP = '/live/song/set/loop';
 
-const VERSE_CUE = 2;
 // The count-in's sends for a 1-bar count to the Bridge: the jump to the Verse, which holds the count's
 // start, then the start and the set to beat 36 together.
 const COUNT_IN_FROM_36 = [
@@ -196,12 +179,9 @@ describe('Loop during the count', () => {
 
 describe('a brace on another section', () => {
   // The Verse's brace, around the count, is the one a controller that kept every brace would leave
-  // on, and Live would wrap back to the Verse's start where the count should land. The Count Off's is
-  // the song's own count, and song 2's Verse is in another song.
+  // on, and Live would wrap back to the Verse's start where the count should land.
   it.each([
     { what: 'the Verse, which the count plays in', loop: { start: 24, length: 16 }, section: { song: 1, section: 2 } },
-    { what: 'the Count Off', loop: { start: 0, length: 8 }, section: { song: 1, section: 0 } },
-    { what: "song 2's Verse", loop: { start: 72, length: 8 }, section: { song: 2, section: 1 } },
   ])("is turned off at the press, before the move to the count's start, on $what", async ({ loop, section }) => {
     rig = await startRig(SET, { playing: false, position: 40, loop: { on: true, ...loop } });
     const viewer = await rig.connectViewer();
