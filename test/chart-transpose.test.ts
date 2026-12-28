@@ -142,6 +142,7 @@ describe('the chart module shows the chords as typed', () => {
   it.each([
     { what: 'with no keys at all', keys: undefined },
     { what: 'for a song with no stems key', keys: { chartKey: 'G', stemsKey: null } },
+    { what: 'for a missing chart key', keys: { stemsKey: 'F' } },
     { what: 'for a chart key that is not a note name', keys: { chartKey: 'H', stemsKey: 'F' } },
     { what: 'for a chart key written out in words', keys: { chartKey: 'E minor', stemsKey: 'F' } },
     { what: 'for a stems key that is not a note name', keys: { chartKey: 'G', stemsKey: 'H' } },
