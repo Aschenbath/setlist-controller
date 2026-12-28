@@ -15,7 +15,7 @@ describe('the hold timer', () => {
 
   it('does nothing on a release before the hold is done', () => {
     const onComplete = vi.fn();
-    const hold = createHold(1000, onComplete);
+    const hold = createHold(STOP_HOLD_MS, onComplete);
 
     hold.press();
     vi.advanceTimersByTime(999);
@@ -27,10 +27,11 @@ describe('the hold timer', () => {
 
   it('completes once on a full hold, and a release after that does nothing', () => {
     const onComplete = vi.fn();
-    const hold = createHold(1000, onComplete);
+    const hold = createHold(STOP_HOLD_MS, onComplete);
 
     hold.press();
     vi.advanceTimersByTime(1000);
+    expect(onComplete).toHaveBeenCalledTimes(1);
     hold.release();
     vi.advanceTimersByTime(5000);
 
