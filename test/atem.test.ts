@@ -1182,6 +1182,13 @@ describe("the ATEM's recording", () => {
     expect(atem(await settled())?.problems).toEqual(['The ATEM is not recording: no disk is plugged in.']);
   });
 
+  it("shows the switcher's own time when it names no working disk", async () => {
+    const spare = { ...PRO_ISO_RECORDING.disks[0]!, timeLeft: 5 * 3600, working: false };
+    const { atem, settled } = await atemRig(proIso({ timeLeft: 20 * 60, disks: [spare] }), { armed: false });
+
+    expect(atem(await settled())?.state).toContain('Not recording, 20 min left on the disk');
+  });
+
   it('shows Recording with no time when the switcher has not said how long it can record', async () => {
     const { atem, settled } = await atemRig(proIso({ state: 'recording', timeLeft: null, disks: [{ name: 'Disk 1', status: 'recording', timeLeft: 600, working: false }] }), { armed: false });
 
