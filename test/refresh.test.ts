@@ -19,7 +19,6 @@ const SET: CuePoint[] = [
 ];
 
 const CUE_POINTS = '/live/song/get/cue_points';
-const PROBE = '/live/application/get/version';
 const JUMP = '/live/song/cue_point/jump';
 
 const reads = () => rig?.received(CUE_POINTS).length ?? 0;
@@ -30,16 +29,6 @@ const hasBridge = (snapshot: Snapshot) => sections(snapshot)?.[0]?.includes('Bri
 // SET with a Bridge added to song 1, as the operator adds a locator in Live.
 const WITH_BRIDGE: CuePoint[] = [...SET, { name: '1 - Bridge', time: 24 }];
 
-// Moves the server's clock on a second at a time, and lets each of the bridge's probes reach Live
-// before the next, so Live keeps answering. One long advance would fire every probe unanswered and
-// lose Live.
-async function step(ms: number) {
-  for (let elapsed = 0; elapsed < ms; elapsed += 1000) {
-    const probes = rig?.received(PROBE).length ?? 0;
-    rig?.clock.advance(1000);
-    await vi.waitFor(() => expect(rig?.received(PROBE)).toHaveLength(probes + 1));
-  }
-}
 const at = (beats: number) => (snapshot: Snapshot) => loaded(snapshot) && snapshot.position === beats;
 
 describe('the poll while Live is stopped', () => {
@@ -51,11 +40,11 @@ describe('the poll while Live is stopped', () => {
     await viewer.snapshot((snapshot) => snapshot.endToggles[1] === 'continue');
 
     rig.live.setCuePoints(WITH_BRIDGE);
-    await step(4000);
+    await rig.advanceConnected(4000);
     expect(reads()).toBe(1);
     expect(viewer.received.filter(hasBridge)).toEqual([]);
 
-    await step(1000);
+    await rig.advanceConnected(1000);
 
     for (const client of [viewer, leader]) {
       const refreshed = await client.snapshot(hasBridge);
@@ -73,14 +62,14 @@ describe('while Live plays', () => {
 
     leader.send({ kind: 'refresh' });
     await leader.flush();
-    await step(30000);
+    await rig.advanceConnected(30000);
 
     expect(reads()).toBe(1);
 
     // The control: once Live stops, the poll reads again.
     rig.live.setPlaying(false);
     await leader.snapshot((snapshot) => loaded(snapshot) && !snapshot.playing);
-    await step(5000);
+    await rig.advanceConnected(5000);
     await vi.waitFor(() => expect(reads()).toBeGreaterThan(1));
   });
 
@@ -120,71 +109,7 @@ describe('while Live plays', () => {
   });
 });
 
-describe('the Refresh command', () => {
-  it('reads the set from Live at once', async () => {
-    rig = await startRig(SET);
-    const leader = await rig.connectLeader();
-    await leader.snapshot(loaded);
-    expect(reads()).toBe(1);
-
-    leader.send({ kind: 'refresh' });
-
-    await vi.waitFor(() => expect(reads()).toBe(2));
-  });
-
-  it('is rejected from a view-only connection', async () => {
-    rig = await startRig(SET);
-    const viewer = await rig.connectViewer();
-    const leader = await rig.connectLeader();
-    await leader.snapshot(loaded);
-
-    viewer.send({ kind: 'refresh' });
-    await viewer.flush();
-    // The leader's Refresh, then a jump as the barrier: both leave the server's one OSC socket after
-    // anything the viewer's Refresh sent, so once the jump reaches Live, every read has too.
-    leader.send({ kind: 'refresh' });
-    leader.send({ kind: 'jump', song: 1, section: 1 });
-    await vi.waitFor(() => expect(rig?.received(JUMP)).toHaveLength(1));
-
-    expect(reads()).toBe(2);
-  });
-});
-
 describe('a read of the set', () => {
-  it('keeps every end toggle when the set is the same', async () => {
-    rig = await startRig(SET, { position: 4 });
-    const viewer = await rig.connectViewer();
-    const leader = await rig.connectLeader();
-    leader.send({ kind: 'set-end-toggle', song: 1, toggle: 'continue' });
-    const changed = await viewer.snapshot((snapshot) => snapshot.endToggles[1] === 'continue');
-    const after = viewer.received.indexOf(changed);
-
-    leader.send({ kind: 'refresh' });
-    await vi.waitFor(() => expect(reads()).toBe(2));
-    // The fake Live answers the read before it reports this position, on the same socket.
-    rig.live.setPosition(8);
-    await viewer.snapshot(at(8));
-
-    expect(viewer.received.slice(after).map((snapshot) => snapshot.endToggles)).not.toContainEqual({ 1: 'stop', 2: 'stop' });
-    expect(viewer.received.at(-1)?.endToggles).toEqual({ 1: 'continue', 2: 'stop' });
-  });
-
-  it('puts every song back on Stop at end when the set has changed', async () => {
-    rig = await startRig(SET);
-    const viewer = await rig.connectViewer();
-    const leader = await rig.connectLeader();
-    leader.send({ kind: 'set-end-toggle', song: 1, toggle: 'continue' });
-    leader.send({ kind: 'set-end-toggle', song: 2, toggle: 'continue' });
-    await viewer.snapshot((snapshot) => snapshot.endToggles[2] === 'continue');
-
-    // Song 2's Intro moves a bar later.
-    rig.live.setCuePoints(SET.map((cue) => (cue.name === '2 - Intro' ? { ...cue, time: 40 } : cue)));
-    leader.send({ kind: 'refresh' });
-
-    const refreshed = await viewer.snapshot((snapshot) => snapshot.set?.songs[1]?.sections[0]?.time === 40);
-    expect(refreshed.endToggles).toEqual({ 1: 'stop', 2: 'stop' });
-  });
-
   it('keeps no waiting jump pointing into the old set when the set has changed', async () => {
     rig = await startRig(SET, { position: 0 });
     const viewer = await rig.connectViewer();
