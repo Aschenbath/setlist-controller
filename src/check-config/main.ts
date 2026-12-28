@@ -4,7 +4,6 @@ import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { atemKind, type SwitcherClient } from '../server/atem.ts';
 import { loadConnectionsConfig } from '../server/connections-config.ts';
-import { FLAGS, readFlags } from '../server/flags.ts';
 import { loadPedalConfig } from '../server/pedal.ts';
 import { targetKinds } from '../server/target-kinds.ts';
 import { isPrivateAddress } from '../shared/address.ts';
@@ -66,7 +65,7 @@ for (const name of CONNECTIONS_FILES) {
     if (target.kind === 'disabled') target.problems.forEach((problem) => say(`The setup screen would show "${target.name}" as not configured: ${problem}`));
   }
   loaded.midi.problems.forEach(say);
-  readFlags(loaded.features, FLAGS).status().problems.forEach(say);
+  loaded.flags.status().problems.forEach(say);
   hostProblems(loaded.config === 'loaded' ? await sections(path) : {}).forEach(say);
 }
 

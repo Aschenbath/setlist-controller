@@ -9,7 +9,6 @@ export type { CuePoint };
 
 export type FakeLiveOptions = {
   cuePoints: CuePoint[];
-  host?: string;
   // AbletonOSC listens on 11000. Port 0 lets the OS pick one.
   port?: number;
   // AbletonOSC replies to the sender's IP on port 11001. Without a reply port, the fake Live
@@ -156,7 +155,6 @@ const REALTIME_TICK_MS = 50;
 
 export function startFakeLive({
   cuePoints: initialCuePoints,
-  host = '127.0.0.1',
   port = 0,
   replyPort,
   position = 0,
@@ -498,7 +496,7 @@ export function startFakeLive({
 
   return new Promise((resolve, reject) => {
     socket.once('error', reject);
-    socket.bind(port, host, () => {
+    socket.bind(port, '127.0.0.1', () => {
       // Bound, so the promise has settled. Report later errors instead of dropping them.
       socket.off('error', reject);
       socket.on('error', (error) => console.error('Fake Live: UDP socket error', error));

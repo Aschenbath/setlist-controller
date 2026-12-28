@@ -53,9 +53,9 @@ export function parseSetManifest(text: string): { manifest: SetManifest } | { pr
       songs: songs.map(({ title, stemsKey, meter, chartKey, chartText, durations }) => ({
         title,
         stemsKey,
-        ...(meter === undefined ? {} : { meter }),
-        ...(chartKey === undefined ? {} : { chartKey }),
-        ...(chartText === undefined ? {} : { chartText }),
+        meter,
+        chartKey,
+        chartText,
         // Durations the server cannot read are dropped alone: the song's chart and meter still serve, and its times fall
         // back to Live's tempo.
         ...(isDurations(durations) ? { durations: { sections: durations.sections.map(span), gap: durations.gap === null ? null : span(durations.gap) } } : {}),

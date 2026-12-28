@@ -19,8 +19,7 @@ type GridSection = { address: SectionAddress; time: number; end: number | null; 
 
 // A song's beats in a bar: its meter in songMeters, or 4 for a song with none.
 export function songBeatsPerBar(songMeters: Record<number, number>, song: number): number {
-  const value = songMeters[song];
-  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 4;
+  return songMeters[song] ?? 4;
 }
 
 // Each section of the set on the grid, in set order. A song with no sections has none.

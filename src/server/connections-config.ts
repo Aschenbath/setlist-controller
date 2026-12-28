@@ -57,11 +57,8 @@ export type ConnectionsConfig = {
   // In the file's order.
   targets: ConfiguredTarget[];
   midi: MidiSources;
-  // The file's "features" block as it stands, for the flags (flags.ts) to read. Undefined when the
-  // file has no block, or is missing, unreadable, or not a JSON object. A file with a block and no
-  // "targets" object still gives its block: the flags do not depend on the targets.
-  features?: unknown;
-  // The server's one reader of the feature flags, from that block, which each kind's factory got.
+  // The server's one reader of the feature flags, from the file's "features" block, which each kind's
+  // factory got.
   flags: Flags;
 };
 
@@ -77,7 +74,7 @@ const EXAMPLE = '{ "targets": { "propresenter": { ... } } }';
 // default, once, before any section is built. Never throws: a missing or broken file is a status for
 // the panels, not a reason to stop.
 export async function loadConnectionsConfig(path: string, kinds: TargetKinds, registry: readonly FlagDefinition[] = FLAGS): Promise<ConnectionsConfig> {
-  const none = (config: 'missing' | 'invalid', problems: string[] = [], features?: unknown): ConnectionsConfig => ({ configPath: path, config, problems, targets: [], midi: noSources(), features, flags: readFlags(features, registry) });
+  const none = (config: 'missing' | 'invalid', problems: string[] = [], features?: unknown): ConnectionsConfig => ({ configPath: path, config, problems, targets: [], midi: noSources(), flags: readFlags(features, registry) });
 
   let text: string;
   try {
@@ -94,13 +91,14 @@ export async function loadConnectionsConfig(path: string, kinds: TargetKinds, re
     return none('invalid', [`The connections config file at ${path} is not valid JSON: ${(error as Error).message}`]);
   }
 
+  // A file with a block and no "targets" object still gives its flags.
   const features = isObject(value) ? value.features : undefined;
   const sections = isObject(value) ? value.targets : undefined;
   if (!isObject(sections)) return none('invalid', [`The connections config file needs a "targets" object, such as ${EXAMPLE}.`], features);
 
   const flags = readFlags(features, registry);
   const targets = Object.entries(sections).map(([name, section]) => configure(name, section, kinds, flags, { configPath: path }));
-  return { configPath: path, config: 'loaded', problems: [], targets, midi: midiSources((value as Record<string, unknown>).midi), features, flags };
+  return { configPath: path, config: 'loaded', problems: [], targets, midi: midiSources((value as Record<string, unknown>).midi), flags };
 }
 
 // The file's MIDI entry, when it has one. A pedal name that is not a name names no source; a key the
