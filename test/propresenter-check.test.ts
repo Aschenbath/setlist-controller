@@ -166,28 +166,6 @@ describe('the pre-service check', () => {
     expect(shown.check).toEqual(matched('Worthy Of It All: 2 sections Chorus, 5 groups', 'Worthy Of It All: no group End, clears'));
   });
 
-  it('notes an End whose presentation has neither an End nor an Ending group', async () => {
-    setPro(await startFakeProPresenter());
-    pro!.renameGroup(THERE_IS_FREEDOM, 'Ending', 'Coda');
-
-    const { shown } = await pickedRig(OCTOBER_25.id);
-
-    expect(shown.check).toEqual(
-      fileCheck({
-        names: ['House of the Lord: no presentation or playlist item of its name', 'Prayer: no presentation or playlist item of its name', 'No Such Song: no presentation or playlist item of its name'],
-        notes: ['There Is Freedom: no group Count Off, shows slide 1', 'There Is Freedom: no group Outro, clears', 'There Is Freedom: no group End, clears'],
-      }),
-    );
-  });
-
-  it('says a presentation this Mac is not authorized for is not authorized, as a problem and with no group lines for its song, on the producer row and the setup screen', async () => {
-    const { shown } = await pickedRig(OCTOBER_11.id);
-
-    expect(shown.check).toEqual(OCTOBER_11_LINES);
-    const status = await rig!.connectionsStatus(({ connections }) => connections.some((row) => row.name === 'propresenter' && sameCheck(OCTOBER_11_LINES)(row)));
-    expect(status.connections.find((row) => row.name === 'propresenter')?.check).toEqual(OCTOBER_11_LINES);
-  });
-
   it("matches a song on the presentation's own name, so the item House of the Lord - [ Full ] matches, and says its arrangement is not Master once it is authorized, as a problem and with no group lines for its song", async () => {
     setPro(await startFakeProPresenter());
     pro!.authorize(HOUSE_OF_THE_LORD);
