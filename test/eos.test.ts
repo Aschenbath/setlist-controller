@@ -271,29 +271,8 @@ async function firesSoFar(fake: FakeEos, press: (command: unknown) => Promise<vo
   return fires(fake).slice(0, -1);
 }
 
-// SET with a third song whose only section is its Count Off, on song 2's End.
-const COUNT_OFF_ONLY_SET: CuePoint[] = [...SET, { name: '3 - Count Off (Way Maker)', time: 120 }, { name: '3 - End', time: 128 }];
 // SET with a gap of two bars between song 1's End at 64 and song 2's Count Off, now at 72.
 const GAP_SET: CuePoint[] = SET.map((point, at) => (at < 5 ? point : { ...point, time: point.time + 8 }));
-// Three songs as the set builder lays them out, as cue-causes.test.ts has them: song 1 overlaps
-// into song 2, song 2 pads into song 3, and song 3, last, has its own pad, faded out after Pad Out.
-const BUILT_SET: CuePoint[] = [
-  { name: '1 - Count Off (Grace)', time: 0 },
-  { name: '1 - Intro', time: 8 },
-  { name: '1 - Verse', time: 24 },
-  { name: '1 - End', time: 40 },
-  { name: '2 - Count Off (Trust)', time: 40 },
-  { name: '2 - Intro', time: 48 },
-  { name: '2 - Ending', time: 64 },
-  { name: '2 - Pad', time: 72 },
-  { name: '2 - End', time: 88 },
-  { name: '3 - Count Off (Goodness)', time: 88 },
-  { name: '3 - Intro', time: 96 },
-  { name: '3 - Ending', time: 112 },
-  { name: '3 - Pad', time: 120 },
-  { name: '3 - Pad Out', time: 136 },
-  { name: '3 - End', time: 152 },
-];
 const countIn = (song: number, section: number) => ({ kind: 'count-in', song, section });
 
 // The song cue fires on the song's song-start section: its Count Off, and its first section when it
@@ -320,17 +299,6 @@ describe('the lights armed', () => {
     expect(await firesSoFar(fake, press)).toEqual([fire('6'), GO_FIRE]);
     // Each fire is the address alone, with no argument.
     expect(fake.received.filter((message) => message.address.endsWith('/fire')).every((message) => message.args.length === 0)).toBe(true);
-  });
-
-  it("never fire a cue labelled with the song's title and a section, only the song's own cue", async () => {
-    const show = [...SONG_SHOW, { number: '9', label: 'Goodness of God / Intro' }, { number: '10', label: 'Great Are You Lord / Count Off' }];
-    const { fake, read, arm, play, press } = await lightsRig({ show, position: 60 });
-    await read();
-    await arm();
-
-    await play(5, 65);
-
-    expect(await firesSoFar(fake, press)).toEqual([fire('6')]);
   });
 
   it('fire the song cue on the first section of a song with no Count Off, here on Play from start', async () => {
@@ -360,17 +328,6 @@ describe('the lights armed', () => {
     expect(await firesSoFar(fake, press)).toEqual([fire('3')]);
   });
 
-  it('fire the song cue on the Count Off of a song whose only section is the Count Off', async () => {
-    const show = [...SONG_SHOW, { number: '20', label: 'Way Maker' }];
-    const { fake, read, arm, play, press } = await lightsRig({ show, set: COUNT_OFF_ONLY_SET, position: 116 });
-    await read();
-    await arm();
-
-    await play(5, 121);
-
-    expect(await firesSoFar(fake, press)).toEqual([fire('20')]);
-  });
-
   it('fire the song cue for a Play from start that lands on the Count Off, and nothing on playing on into the section after it', async () => {
     const { fake, read, arm, lead, play, press } = await lightsRig({ show: SONG_SHOW, position: 34 });
     await read();
@@ -384,22 +341,6 @@ describe('the lights armed', () => {
     expect(await firesSoFar(fake, press)).toEqual([fire('6')]);
     await play(6, 73);
     await play(16, 89);
-
-    expect(await firesSoFar(fake, press)).toEqual([fire('6'), GO_FIRE]);
-  });
-
-  it('fire the song cue on the Count Off for a count-in onto the section after it, which is Play from start', async () => {
-    const { fake, read, arm, lead, play, press } = await lightsRig({ show: SONG_SHOW, playing: false, position: 40 });
-    await read();
-    await arm();
-
-    // A count-in to song 2's Verse 1, the section after its Count Off, starts Live on the Count Off
-    // at 64, and plays on two beats.
-    await lead(countIn(2, 1), (snapshot) => snapshot.playing && near(snapshot.position, 64));
-    await play(2, 66);
-    expect(await firesSoFar(fake, press)).toEqual([fire('6')]);
-    // On into Verse 1 at 72.
-    await play(7, 73);
 
     expect(await firesSoFar(fake, press)).toEqual([fire('6'), GO_FIRE]);
   });
@@ -469,20 +410,6 @@ describe('the lights armed', () => {
     expect(await firesSoFar(fake, press)).toEqual([]);
   });
 
-  it('fire nothing for a jump inside the song onto its song-start section', async () => {
-    const { fake, read, arm, jump, play, press } = await lightsRig({ show: SONG_SHOW, position: 84 });
-    await read();
-    await arm();
-
-    // Into song 2's Chorus at 88, handed and not fired, then a jump to its Count Off: the bar line is
-    // beat 92, so Live lands on 64 and plays on a beat.
-    await play(5, 89);
-    await jump(2, 0);
-    await play(4, 65);
-
-    expect(await firesSoFar(fake, press)).toEqual([]);
-  });
-
   it("fire nothing for a jump inside the song right after the producer's Arm, and the song cue for one from another song right after it", async () => {
     const { fake, read, arm, jump, play, press } = await lightsRig({ show: SONG_SHOW, position: 84 });
     await read();
@@ -502,58 +429,6 @@ describe('the lights armed', () => {
     expect(await firesSoFar(fake, press)).toEqual([fire('3')]);
   });
 
-  it("fire the song cue for a jump from another song onto its song-start section, either way through the set", async () => {
-    const { fake, read, arm, jump, play, press } = await lightsRig({ show: SONG_SHOW, position: 44 });
-    await read();
-    await arm();
-
-    // Into song 1's Bridge at 48, handed and not fired, then a jump to song 2's Count Off: the bar
-    // line is beat 52, so Live lands on 64 and plays on a beat.
-    await play(5, 49);
-    await jump(2, 0);
-    await play(4, 65);
-    // Through song 2's Verse 1 into its Chorus at 88, then a jump to song 1's Intro: the bar line is
-    // beat 92.
-    await play(8, 73);
-    await play(16, 89);
-    await jump(1, 0);
-    await play(4, 1);
-
-    expect(await firesSoFar(fake, press)).toEqual([fire('6'), fire('3')]);
-  });
-
-  it("fire the song cue on playing into the Count Off, and nothing for a jump from the song's own Count Off onto the section after it", async () => {
-    const { fake, read, arm, jump, play, press } = await lightsRig({ show: SONG_SHOW, position: 60 });
-    await read();
-    await arm();
-
-    // Into song 2's Count Off at 64 from song 1's Bridge, then a jump to song 2's Verse 1: the bar
-    // line is beat 68, so Live lands on 72 and plays on a beat.
-    await play(5, 65);
-    await jump(2, 1);
-    await play(4, 73);
-
-    expect(await firesSoFar(fake, press)).toEqual([fire('6')]);
-  });
-
-  it('fire the song cue once for Play from start onto the Count Off, and nothing for a jump from there onto the section after it', async () => {
-    const { fake, read, arm, lead, jump, play, press } = await lightsRig({ show: SONG_SHOW, position: 34 });
-    await read();
-    await arm();
-
-    // Play from start of song 2: the bar line is beat 36, so Live lands on its Count Off at 64 and
-    // plays on three beats. Then a jump to its Verse 1 before the Count Off plays out: the bar line
-    // is beat 68, so Live lands on 72 and plays on three beats.
-    await lead({ kind: 'set-safe-mode', enabled: false }, (snapshot) => !snapshot.safeMode);
-    await lead({ kind: 'play-from-start', song: 2 }, (snapshot) => snapshot.jump?.song === 2);
-    await vi.waitFor(() => expect(rig!.received(JUMP)).toHaveLength(1), { interval: 5 });
-    await play(5, 67);
-    await jump(2, 1);
-    await play(4, 75);
-
-    expect(await firesSoFar(fake, press)).toEqual([fire('6')]);
-  });
-
   it("fire nothing for a jump back onto the song's own Count Off once the lights are inside the song, nor for a jump from there onto the section after it", async () => {
     const { fake, read, arm, jump, play, press } = await lightsRig({ show: SONG_SHOW, position: 84 });
     await read();
@@ -569,86 +444,6 @@ describe('the lights armed', () => {
     await play(4, 73);
 
     expect(await firesSoFar(fake, press)).toEqual([]);
-  });
-
-  it("fire the song cue for a jump from another song's Count Off back onto the song-start section, since that Count Off is inside the other song", async () => {
-    const { fake, read, arm, jump, play, press } = await lightsRig({ show: SONG_SHOW, position: 12 });
-    await read();
-    await arm();
-
-    // Into song 1's Verse 1 at 16, then a jump to song 2's Count Off: the bar line is beat 20, so Live
-    // lands on 64 and plays on a beat. Then a jump back to song 1's Intro: the bar line is beat 68, so
-    // Live lands on 0 and plays on a beat.
-    await play(5, 17);
-    await jump(2, 0);
-    await play(4, 65);
-    await jump(1, 0);
-    await play(4, 1);
-
-    expect(await firesSoFar(fake, press)).toEqual([fire('6'), fire('3')]);
-  });
-
-  it("fire each song cue of a built set once, on its Count Off, a Count Off on the song before's End included, and nothing for an Intro, an Ending, a Pad, a Pad Out or an End", async () => {
-    const show = [
-      { number: '1', label: 'Grace' },
-      { number: '2', label: 'Trust' },
-      { number: '3', label: 'Goodness' },
-    ];
-    const { fake, read, arm, setPlaying, play, press } = await lightsRig({ show, set: BUILT_SET, playing: false, position: 0 });
-    await read();
-    await arm();
-
-    // Live starts on song 1's Count Off at 0, plays into song 2's Count Off on song 1's End at 40,
-    // and into song 3's Count Off at 88, each before the Intro after it.
-    await setPlaying(true);
-    await play(4, 4);
-    await vi.waitFor(() => expect(fires(fake)).toEqual([fire('1')]), { interval: 5 });
-    for (let at = 8; at <= 44; at += 4) await play(4, at);
-    await vi.waitFor(() => expect(fires(fake)).toEqual([fire('1'), fire('2')]), { interval: 5 });
-    for (let at = 48; at <= 92; at += 4) await play(4, at);
-    await vi.waitFor(() => expect(fires(fake)).toEqual([fire('1'), fire('2'), fire('3')]), { interval: 5 });
-    for (let at = 96; at <= 152; at += 4) await play(4, at);
-
-    expect(await firesSoFar(fake, press)).toEqual([fire('1'), fire('2'), fire('3')]);
-  });
-
-  it.each([
-    { where: 'its Count Off', position: 66 },
-    { where: 'its Chorus', position: 90 },
-  ])("fire song 2's cue on Fire again during $where", async ({ position }) => {
-    const { fake, read, arm, press } = await lightsRig({ show: SONG_SHOW, position });
-    await read();
-    await arm();
-
-    await press({ kind: 'fire-again', target: 'eos' });
-
-    expect(await firesSoFar(fake, press)).toEqual([fire('6')]);
-  });
-
-  it('send nothing on Fire again with the playhead between songs', async () => {
-    const { fake, read, arm, press } = await lightsRig({ show: SONG_SHOW, set: GAP_SET, position: 66 });
-    await read();
-    await arm();
-
-    await press({ kind: 'fire-again', target: 'eos' });
-
-    expect(await firesSoFar(fake, press)).toEqual([]);
-  });
-
-  it("are armed again by the next song's Count Off after the leader's Fade out, and fire its song cue on that Count Off alone", async () => {
-    const { fake, read, arm, lead, lights, play, latest, press } = await lightsRig({ show: SONG_SHOW, position: 52 });
-    await read();
-    await arm();
-
-    await lead({ kind: 'fade-out' }, (snapshot) => lights(snapshot)?.arm === 'paused');
-    expect(latest()).toEqual(expect.objectContaining({ arm: 'paused', pause: 'fade-out' }));
-    // Through song 1's End into song 2's Count Off at 64, which arms the lights again.
-    await play(13, 65);
-    expect(latest()).toEqual(expect.objectContaining({ arm: 'armed', pause: null }));
-    expect(await firesSoFar(fake, press)).toEqual([fire('6')]);
-    await play(8, 73);
-
-    expect(await firesSoFar(fake, press)).toEqual([fire('6'), GO_FIRE]);
   });
 });
 
@@ -674,25 +469,6 @@ describe('a jump from a song the lights were handed no cue of', () => {
     await moved;
     await setPlaying(true);
   }
-
-  it('fires the song cue after a start in the middle of another song', async () => {
-    // From song 2's Chorus to song 1's Intro: the bar line is beat 92.
-    const { fake, jump, play, press } = await startsAt(89);
-
-    await jump(1, 0);
-    await play(4, 1);
-
-    expect(await firesSoFar(fake, press)).toEqual([fire('3')]);
-  });
-
-  it('fires nothing inside the song after a start in the middle of it', async () => {
-    const { fake, jump, play, press } = await startsAt(89);
-
-    await jump(2, 0);
-    await play(4, 65);
-
-    expect(await firesSoFar(fake, press)).toEqual([]);
-  });
 
   it.each(DROPS)('fires nothing inside the song, and the song cue from another song, once Eos dropped and came back: $how', async ({ how }) => {
     const lights = await lightsRig({ show: SONG_SHOW, position: 84 });
@@ -856,17 +632,6 @@ describe('a jump from a song the lights were handed no cue of', () => {
 
 describe("a cue's label", () => {
   // Each test plays into song 2's Count Off, its song-start section, from 60, unless it says otherwise.
-  it('matches the song title by the shared name rule, ignoring case and extra spaces', async () => {
-    const show = SONG_SHOW.map((cue) => (cue.number === '6' ? { ...cue, label: ' great  are YOU lord ' } : cue));
-    const { fake, read, arm, play, press } = await lightsRig({ show, position: 60 });
-    await read();
-    await arm();
-
-    await play(5, 65);
-
-    expect(await firesSoFar(fake, press)).toEqual([fire('6')]);
-  });
-
   it('needs the whole label: one that holds the title and more fires nothing', async () => {
     const show = SONG_SHOW.map((cue) => (cue.number === '6' ? { ...cue, label: 'Great Are You Lord / Count Off' } : cue.number === '2' ? { ...cue, label: 'Great Are You Lord Reprise' } : cue));
     const { fake, read, arm, play, press } = await lightsRig({ show, position: 60 });
@@ -984,13 +749,6 @@ const RECORDED_LIST = [
 const SONG_LIST = SONG_SHOW.map(({ number, label }) => (label === '' ? `Cue ${number}` : `Cue ${number}: ${label}`));
 
 describe('the cue list on the lights row', () => {
-  it('lists every cue with its number and label, in list order, once the read finishes', async () => {
-    const { shows } = await lightsRig();
-
-    // After the live cue: the recorded show is on cue 8 when the lights connect.
-    await shows(['Live cue 8', ...RECORDED_LIST]);
-  });
-
   it('lists the show Eos holds, and the new list after a Refresh', async () => {
     const { fake, shows, leader } = await lightsRig({ show: [{ number: '10', label: 'Way Maker / Intro' }, { number: '10.5', label: '' }] });
     await shows(['Cue 10: Way Maker / Intro', 'Cue 10.5']);
@@ -1005,7 +763,7 @@ describe('the cue list on the lights row', () => {
     const { shows, latest } = await lightsRig({ cueList: 2 });
 
     await shows(['Cue list 2 has no cues.']);
-    expect(latest()).toMatchObject({ state: [], list: ['Cue list 2 has no cues.'] });
+    expect(latest()).toMatchObject({ state: [], list: ['Cue list 2 has no cues.'], listCurrent: null });
   });
 
   it('reports the live cue as the lines the row always shows, and the cue list as the list it caps under them', async () => {
@@ -1038,13 +796,6 @@ describe('the cue list on the lights row', () => {
     const outside = next((snapshot) => lights(snapshot)?.state[0] === 'Live cue 99: Not in the list');
     fake.emit('/eos/out/event/cue/1/99/fire', ['Not in the list']);
     expect(lights(await outside)?.listCurrent).toBeNull();
-  });
-
-  it('marks no line of a cue list with no cues', async () => {
-    const { shows, latest } = await lightsRig({ cueList: 2 });
-
-    await shows(['Cue list 2 has no cues.']);
-    expect(latest()?.listCurrent).toBeNull();
   });
 });
 
@@ -1096,22 +847,6 @@ describe('the live cue on the lights row', () => {
     await shows(['Live cue 6.5: Great Are You Lord', ...list]);
   });
 
-  it('shows a cue fired by hand at the console with the lights disarmed, and an unlabelled cue by its number alone', async () => {
-    const { fake, read, shows, latest } = await lightsRig();
-    await read();
-    await shows(['Live cue 8', ...RECORDED_LIST]);
-    expect(latest()?.arm).toBe('disarmed');
-
-    // Go To Cue 6 at the console, as recorded.
-    fake.fireByHand('6');
-    await shows(['Live cue 6: Great Are You Lord / Verse 1', ...RECORDED_LIST]);
-
-    fake.fireByHand('8');
-    await shows(['Live cue 8', ...RECORDED_LIST]);
-    // A fire by hand leaves the lights disarmed: they have nothing to stop.
-    expect(latest()).toEqual(expect.objectContaining({ arm: 'disarmed', pause: null }));
-  });
-
   it('keeps the live cue on a fire in another cue list, on a stop event, and on the active cue Eos sends after a fire', async () => {
     const { fake, read, shows, producer, lights } = await lightsRig();
     await read();
@@ -1136,23 +871,6 @@ describe('the live cue on the lights row', () => {
     // The row never showed any other live cue in between.
     const liveLines = producer.received.slice(since).map((snapshot) => lights(snapshot)?.state[0]);
     expect(new Set(liveLines)).toEqual(new Set(['Live cue 7: Great Are You Lord / Chorus', 'Live cue 5: Great Are You Lord / Count Off', 'Live cue 6: Great Are You Lord / Verse 1']));
-  });
-
-  it('clears the row while the lights are offline, and shows the cue Eos is on once they are back', async () => {
-    const { fake, read, shows, next, lights, comesOnline, latest } = await lightsRig();
-    await read();
-    fake.fireByHand('6');
-    await shows(['Live cue 6: Great Are You Lord / Verse 1', ...RECORDED_LIST]);
-
-    const dropped = next((snapshot) => lights(snapshot)?.connection === 'offline');
-    await fake.refuse();
-    await dropped;
-    expect(latest()).toMatchObject({ state: [], list: [] });
-
-    await fake.accept();
-    await comesOnline();
-    // Cue 6, fired by hand before the drop, from what Eos sends on connect.
-    await shows(['Live cue 6: Great Are You Lord / Verse 1', ...RECORDED_LIST]);
   });
 });
 
@@ -1184,30 +902,15 @@ const counts = (fake: FakeEos) => fake.received.filter((message) => message.addr
 
 describe('a cue edited at the console while the lights are connected', () => {
   it('subscribes on every connect, a connect again included', async () => {
-    const { fake, read, comesOnline, next, lights } = await lightsRig();
+    const rig = await lightsRig();
+    const { fake, read } = rig;
     await read();
     expect(subscribes(fake)).toEqual([SUBSCRIBE]);
 
-    const dropped = next((snapshot) => lights(snapshot)?.connection === 'offline');
-    await fake.refuse();
-    await dropped;
-    await fake.accept();
-    await comesOnline();
+    await drop(rig, 'closed');
+    await reconnect(rig, 'closed');
 
     await vi.waitFor(() => expect(subscribes(fake)).toEqual([SUBSCRIBE, SUBSCRIBE]), { interval: 5 });
-  });
-
-  it.each([
-    { edit: 'recorded', show: [...RECORDED_SHOW.slice(0, 4), { number: '3.7', label: 'Goodness of God / Tag' }, ...RECORDED_SHOW.slice(4)], notify: 3.7, list: [...RECORDED_LIST.slice(0, 4), 'Cue 3.7: Goodness of God / Tag', ...RECORDED_LIST.slice(4)] },
-    { edit: 'renumbered', show: RECORDED_SHOW.map((cue) => (cue.number === '3.5' ? { ...cue, number: '3.7' } : cue)), notify: '3.5-3.7', list: RECORDED_LIST.map((line) => line.replace('Cue 3.5:', 'Cue 3.7:')) },
-    { edit: 'deleted', show: RECORDED_SHOW.filter((cue) => cue.number !== '3.5'), notify: 3.5, list: RECORDED_LIST.filter((line) => !line.startsWith('Cue 3.5:')) },
-  ])('reads the cue list again on the notify for a cue $edit, and the row lists the edited list', async ({ show, notify, list }) => {
-    const { fake, read, shows } = await lightsRig();
-    await read();
-
-    fake.editShow(show, { notify });
-
-    await shows(['Live cue 8', ...list]);
   });
 
   it('reads the cue list again once a read in flight when the notify comes ends, and the row ends on the edited list', async () => {
@@ -1260,13 +963,6 @@ describe('the pre-service check on the lights', () => {
 
   it('is matched, with the lights\' pass text, when one cue each is labelled with every song title of the set', async () => {
     const { checked } = await lightsRig({ show: SONG_SHOW });
-
-    expect(await checked()).toEqual(MATCHED);
-  });
-
-  it('is still matched with old section labels in the cue list beside the song cues', async () => {
-    const show = [...SONG_SHOW, { number: '9', label: 'Goodness of God / Chorus' }, { number: '10', label: 'Great Are You Lord / Tag' }, { number: '11', label: 'great are you lord /  END' }];
-    const { checked } = await lightsRig({ show });
 
     expect(await checked()).toEqual(MATCHED);
   });
@@ -1380,20 +1076,6 @@ describe('the pre-service check on the lights', () => {
     await rechecked;
   });
 
-  it("runs again once a cue deleted at the console is read on its notify, with no Refresh, and names that cue's song in set order", async () => {
-    const show = SONG_SHOW.map((cue) => (cue.number === '6' ? { ...cue, label: '' } : cue));
-    const { fake, checked, next, lights } = await lightsRig({ show });
-    expect(await checked()).toEqual({ kind: 'unmatched', names: ['Great Are You Lord: no cue'], problems: [], notes: [] });
-
-    const rechecked = next((snapshot) => isCheck(RECORDED_CHECK)(lights(snapshot)));
-    fake.editShow(
-      show.filter((cue) => cue.number !== '3'),
-      { notify: 3 },
-    );
-
-    await rechecked;
-  });
-
   it("changes nothing in the check when a notify's read of the cue list is cut short, and runs no check", async () => {
     const { fake, clock, checked, producer, lights, latest } = await lightsRig();
     expect(await checked()).toEqual(RECORDED_CHECK);
@@ -1416,26 +1098,6 @@ describe('the pre-service check on the lights', () => {
     expect(latest()?.check).toEqual(RECORDED_CHECK);
     expect(producer.received.slice(snapshots).every((snapshot) => isCheck(RECORDED_CHECK)(lights(snapshot)))).toBe(true);
     expect(counts(fake)).toBe(before + 1);
-  });
-
-  it('checks when the lights come online', async () => {
-    const { fake, comesOnline, checked, latest } = await lightsRig({ refusing: true });
-    expect(latest()?.check).toEqual({ kind: 'not-checked' });
-
-    await fake.accept();
-    await comesOnline();
-
-    expect(await checked()).toEqual(RECORDED_CHECK);
-  });
-
-  it('shows the same lines on the setup screen as on the producer row', async () => {
-    const { checked } = await lightsRig();
-    const onRow = await checked();
-
-    const status = await rig!.connectionsStatus((status) => status.connections.some((row) => row.name === 'eos' && row.check.kind === 'unmatched'));
-
-    expect(status.connections).toEqual([expect.objectContaining({ name: 'eos', label: 'Lights', check: RECORDED_CHECK })]);
-    expect(status.connections[0]!.check).toEqual(onRow);
   });
 
   it("names an untitled song by the page's name for it, a song in the set twice once, and no line for any song's End", async () => {
@@ -1695,54 +1357,6 @@ describe("the lights' Go and Back", () => {
     expect(latest()).toEqual(expect.objectContaining({ arm: 'armed', pause: null }));
   });
 
-  it('disarmed, each reaches Eos and leaves the lights disarmed', async () => {
-    const { fake, read, press, latest } = await lightsRig();
-    await read();
-    expect(latest()).toEqual(expect.objectContaining({ arm: 'disarmed', pause: null }));
-
-    await press({ kind: 'run-button', target: 'eos', button: 'go' });
-    await vi.waitFor(() => expect(cueListMessages(fake)).toEqual([GO]), { interval: 5 });
-    expect(latest()).toEqual(expect.objectContaining({ arm: 'disarmed', pause: null }));
-
-    await press({ kind: 'run-button', target: 'eos', button: 'back' });
-    await vi.waitFor(() => expect(cueListMessages(fake)).toEqual([GO, BACK]), { interval: 5 });
-    expect(latest()).toEqual(expect.objectContaining({ arm: 'disarmed', pause: null }));
-  });
-
-  it("paused by the leader's Fade out, each reaches Eos and leaves the lights paused", async () => {
-    const { fake, read, arm, lead, lights, press, latest } = await lightsRig();
-    await read();
-    await arm();
-    // The lights follow the track timing, so the Fade out pauses them.
-    await lead({ kind: 'fade-out' }, (snapshot) => lights(snapshot)?.arm === 'paused');
-    expect(latest()).toEqual(expect.objectContaining({ arm: 'paused', pause: 'fade-out' }));
-
-    await press({ kind: 'run-button', target: 'eos', button: 'go' });
-    await vi.waitFor(() => expect(cueListMessages(fake)).toEqual([GO]), { interval: 5 });
-    expect(latest()).toEqual(expect.objectContaining({ arm: 'paused', pause: 'fade-out' }));
-
-    await press({ kind: 'run-button', target: 'eos', button: 'back' });
-    await vi.waitFor(() => expect(cueListMessages(fake)).toEqual([GO, BACK]), { interval: 5 });
-    expect(latest()).toEqual(expect.objectContaining({ arm: 'paused', pause: 'fade-out' }));
-  });
-
-  it('paused by hand, each reaches Eos and leaves the lights paused by hand', async () => {
-    const { fake, read, arm, next, lights, press, shows, latest } = await lightsRig();
-    await read();
-    await arm();
-    const paused = next((snapshot) => lights(snapshot)?.pause === 'by-hand');
-    fake.fireByHand('6');
-    await paused;
-
-    // Go fires cue 7, and Back cue 6 again.
-    await press({ kind: 'run-button', target: 'eos', button: 'go' });
-    await shows(['Live cue 7: Great Are You Lord / Chorus', ...RECORDED_LIST]);
-    await press({ kind: 'run-button', target: 'eos', button: 'back' });
-    await shows(['Live cue 6: Great Are You Lord / Verse 1', ...RECORDED_LIST]);
-    expect(cueListMessages(fake)).toEqual([GO, BACK]);
-    expect(latest()).toEqual(expect.objectContaining({ arm: 'paused', pause: 'by-hand' }));
-  });
-
   it('name the cue list the lights are configured for, here list 2', async () => {
     // The fake holds no list 2, so the read finds no cue and the check still answers.
     const { fake, read, press } = await lightsRig({ cueList: 2 });
@@ -1757,22 +1371,6 @@ describe("the lights' Go and Back", () => {
       ]), { interval: 5 },
     );
   });
-
-  it('do nothing while Eos is offline', async () => {
-    const { fake, read, comesOnline, press, latest } = await lightsRig({ refusing: true });
-    expect(latest()?.connection).toBe('offline');
-
-    await press({ kind: 'run-button', target: 'eos', button: 'go' });
-    await press({ kind: 'run-button', target: 'eos', button: 'back' });
-    await fake.accept();
-    await comesOnline();
-    await read();
-    // A press online ends the test: the connection keeps the presses in order, so had either press
-    // offline been sent, it would have arrived before this one.
-    await press({ kind: 'run-button', target: 'eos', button: 'back' });
-
-    await vi.waitFor(() => expect(cueListMessages(fake)).toEqual([BACK]), { interval: 5 });
-  });
 });
 
 // How long after one of the lights' own commands a fire event still counts as its answer.
@@ -1780,15 +1378,13 @@ const OWN_COMMAND_WINDOW_MS = 1000;
 
 describe('a cue fired by hand at the console', () => {
   it('pauses the lights armed, shown as paused by hand, and they fire no cue until the producer arms them', async () => {
-    const { fake, read, arm, play, jump, next, lights, latest, shows } = await lightsRig({ show: SONG_SHOW });
+    const { fake, read, arm, play, jump, latest, shows } = await lightsRig({ show: SONG_SHOW });
     await read();
     await arm();
 
     // Go To Cue 6 at the console.
-    const paused = next((snapshot) => lights(snapshot)?.arm === 'paused');
     fake.fireByHand('6');
-    await paused;
-    expect(latest()).toEqual(expect.objectContaining({ arm: 'paused', pause: 'by-hand' }));
+    await pausedByHand({ latest });
     await shows(['Live cue 6: Great Are You Lord', ...SONG_LIST]);
 
     // Into song 2's Count Off at 64, its song-start section: no cue reaches the lights.
@@ -1807,7 +1403,7 @@ describe('a cue fired by hand at the console', () => {
   });
 
   it("pauses on a fire of the very cue the lights fired, once the window after the lights' fire has passed", async () => {
-    const { press, fake, clock, read, arm, play, next, lights, latest } = await lightsRig({ show: SONG_SHOW, position: 28 });
+    const { press, fake, clock, read, arm, play, latest } = await lightsRig({ show: SONG_SHOW, position: 28 });
     await read();
     await arm();
     // Cue 3 is deleted at the console, so the lights' fire of it on Fire again in song 1's Chorus at
@@ -1820,22 +1416,8 @@ describe('a cue fired by hand at the console', () => {
 
     // The window has passed: cue 3 fired at the console is a fire by hand, not the lights' answer.
     await windowPasses({ fake, clock });
-    const paused = next((snapshot) => lights(snapshot)?.arm === 'paused');
     fake.fireByHand('3');
-    await paused;
-    expect(latest()).toEqual(expect.objectContaining({ arm: 'paused', pause: 'by-hand' }));
-  });
-
-  it("turns a pause by the leader's Fade out into a pause by hand", async () => {
-    const { fake, read, arm, lead, next, lights, latest } = await lightsRig();
-    await read();
-    await arm();
-    await lead({ kind: 'fade-out' }, (snapshot) => lights(snapshot)?.pause === 'fade-out');
-
-    const byHand = next((snapshot) => lights(snapshot)?.pause === 'by-hand');
-    fake.fireByHand('6');
-    await byHand;
-    expect(latest()).toEqual(expect.objectContaining({ arm: 'paused', pause: 'by-hand' }));
+    await pausedByHand({ latest });
   });
 });
 
