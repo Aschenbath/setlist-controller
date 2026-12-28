@@ -4341,7 +4341,7 @@ Pins:
 1: the lights step is not done, and one line on stderr says why.
 Show the line and what fixes it, by Another show open, The playlist question or Every other problem.
 Where a line below quotes `<Eos>`, the line reads `Eos`, or `Eos on <name> at <host>:<port>` when the lights follow a named Mac, the one the producer picked last, and then a line about the cue list or a song's chain starts with `in the show open in <Eos>,` and names the Mac whose open show needs the fix.
-On exit 1 with the two weekly show file lines on stdout, nothing was written to Eos, and the line on stderr, after `The lights step is not done:`, reads `the show open in <Eos> is <path>, not the weekly show file for <date>. Open the weekly show file, then run the lights step again.` or `the weekly show file for <date> was made just now, so it is not the show open in <Eos>. Open it, then run the lights step again.`
+On exit 1 with the two weekly show file lines on stdout, nothing was written to Eos, and the line on stderr, after `The lights step is not done:`, reads `the show open in <Eos> is <path>, not the weekly show file for <date>. Open the weekly show file, then run the lights step again.`, with Eos on another computer `the show open in <Eos> is <path>, not the weekly show file for <date>. Copy the weekly show file to the computer that runs Eos and open it there, then run the lights step again.`, or `the weekly show file for <date> was made just now, so it is not the show open in <Eos>. Open it, then run the lights step again.`
 Show the line, then the file and the three steps again, as printed, and wait for Nick's word.
 The file can be a newer one than the build printed, after a rebuild or a save in Eos, so show the one printed now.
 On his word, run the same lights command again.
@@ -4460,7 +4460,7 @@ Nick saves the template show file under that show name, from ETCnomad, into that
 Once Nick says it is fixed, run the lights command, as The lights command gives it, with no new yes.
 With no weekly show file for the date, the lights mode makes one from the template show file, prints the two lines for it, and stops with exit 1, by Another show open.
 On his word, run the lights mode at once, from this repo's root: `pnpm build-set --lights --date <YYYY-MM-DD>`, with the date of the date line the build was shown with, even when the build command named no date.
-On exit 1 with the two weekly show file lines on stdout, nothing was written to Eos, and the line on stderr, after `The lights step is not done:`, reads `the show open in <Eos> is <path>, not the weekly show file for <date>. Open the weekly show file, then run the lights step again.` or `the weekly show file for <date> was made just now, so it is not the show open in <Eos>. Open it, then run the lights step again.`
+On exit 1 with the two weekly show file lines on stdout, nothing was written to Eos, and the line on stderr, after `The lights step is not done:`, reads `the show open in <Eos> is <path>, not the weekly show file for <date>. Open the weekly show file, then run the lights step again.`, with Eos on another computer `the show open in <Eos> is <path>, not the weekly show file for <date>. Copy the weekly show file to the computer that runs Eos and open it there, then run the lights step again.`, or `the weekly show file for <date> was made just now, so it is not the show open in <Eos>. Open it, then run the lights step again.`
 Show the line, then the file and the three steps again, as printed, and wait for Nick's word.
 ```
 
@@ -4923,6 +4923,15 @@ Reason: fix advice for a build problem no trace runs into: what Nick changes in 
 
 Sentence: An overlap's locators are fixed in the song's own set in the library, as the Ending line of the pad file rule is:
 Reason: introduces the fix lines after it, for build problems no trace runs into
+
+Sentence: `<folder>: the song has no section "<section>", where the overlap starts the next song's Count Off. Its sections are <sections>.`, `<folder>: the song has <n> sections named "<section>". Name the one the overlap starts on: <sections>.` or `<folder>: "<section>" is the song's first section, so an overlap from it would play none of the song.`: the section on `--overlap <n>=<section>` is not one the overlap can start on.
+Reason: No trace starts an overlap on a named section; test/set-builder-overlap.test.ts covers the lines the build prints.
+
+Sentence: Nick picks one of the sections the line lists, a change to the command (back to step 4).
+Reason: No trace starts an overlap on a named section; test/set-builder-overlap.test.ts covers the lines the build prints.
+
+Sentence: `<folder>: the song's section "<section>", on beat <beat>, is not on a bar line, where the overlap starts the next song's Count Off.`: Nick moves that section's locator onto a bar line in that song's set, or picks another section, a change to the command (back to step 4).
+Reason: No trace starts an overlap on a named section; test/set-builder-overlap.test.ts covers the lines the build prints.
 
 Sentence: `<folder>: the song has no locator named Ending, where an overlap starts the next song's Count Off.`: Nick adds a locator named `Ending` to that song's set in the library, where the song hands off to the next, or makes that song change a gap (back to step 4).
 Reason: a fix line for a build problem, which no trace runs into; test/build-set-skill-quotes.test.ts checks the line it quotes

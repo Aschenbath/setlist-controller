@@ -1,4 +1,5 @@
-import type { SectionFlags } from '../shared/locator-flags.ts';
+import { readTarget, type SectionFlags } from '../shared/locator-flags.ts';
+import { itemsNamed } from '../shared/occurrence.ts';
 import { valueOf, type Element } from './als.ts';
 import type { Transition } from './build-set.ts';
 import { barAfter, barLength, barLineAtOrAfter, type Meter } from './meter.ts';
@@ -6,8 +7,8 @@ import { mainEvents, type Song } from './song.ts';
 import { secondsBetween } from './tempo.ts';
 
 // Places the songs end to end, song 1 at beat 0. Each song hands off to the next at a set beat, its handoff, where the
-// next song's starting tempo and meter come in: the first bar line at or after its end before a gap, its Ending before
-// an overlap, and its Pad locator before a pad. A pad after the last song hands off to no song, so its handoff steps
+// next song's starting tempo and meter come in: the first bar line at or after its end before a gap, its Ending, or
+// the section the overlap names, before an overlap, and its Pad locator before a pad. A pad after the last song hands off to no song, so its handoff steps
 // back to the song's own starting tempo and meter. The built set's meter is each song's own up to its handoff, so its
 // bars are counted song by song.
 
@@ -73,7 +74,7 @@ export function placeSongs(songs: Song[], transitions: Partial<Record<number, Tr
     const transition = number < songs.length ? (transitions[number] ?? { type: 'gap' }) : padAfterLast(transitions[number]);
     const marker = song.locators.find(isEndMarker);
     if (transition?.type === 'overlap') {
-      const end = endingOf(song);
+      const end = overlapStartOf(song, transition.from);
       const { passed } = barLineAtOrAfter(end, meter);
       placed.push({ song, number, offset, bar, meter, end, endAdded: !marker, transition, handoff: offset + end, handoffBar: bar + passed });
       continue;
@@ -194,18 +195,37 @@ export function silenceAfter(song: Song, intro: number): number {
   return intro + 2 * barLength(meterOf(song).start);
 }
 
-// Where `beat` of `song` sounds in an overlap from its Ending, in its own beats: up to the Ending, where it is; after it,
-// the seconds the song takes from the Ending to it, in beats at `nextTempo`, which the set holds from the Ending on.
+// Where `beat` of `song` sounds in an overlap from `ending`, its Ending or the section the overlap names, in its own
+// beats: up to there, where it is; after it, the seconds the song takes from there to it, in beats at `nextTempo`, which
+// the set holds from there on.
 export function ringingBeat(song: Song, ending: number, nextTempo: number, beat: number): number {
   return beat <= ending ? beat : ending + (secondsBetween(song, ending, beat) * nextTempo) / 60;
 }
 
-// The song's Ending, before an overlap. buildSet has already stopped on an overlap from a song with none, or with one off
-// a bar line (overlapProblems).
-function endingOf(song: Song): number {
-  const ending = findEnding(song);
-  if (ending === undefined) throw new Error(`${song.folder} has no locator named Ending, which an overlap starts the next song on.`);
-  return ending;
+// The sections of the song an overlap can start on, each at its Time in the song's own beats: every locator but its Count
+// Off and its end marker.
+export function overlapSections(song: Song): { name: string; time: number }[] {
+  return song.locators
+    .filter((locator) => valueOf(locator, 'Name') !== 'Count Off' && !isEndMarker(locator))
+    .map((locator) => ({ name: valueOf(locator, 'Name'), time: Number(valueOf(locator, 'Time')) }));
+}
+
+// Where the song overlaps into the next one, in its own beats: the start of the section `from` names, or its Ending with
+// no `from`. Undefined when the song has no such section, or when `from` gives no number and the song has several.
+export function findOverlapStart(song: Song, from: string | undefined): number | undefined {
+  if (from === undefined) return findEnding(song);
+  const { name, occurrence } = readTarget(from);
+  const named = itemsNamed(overlapSections(song), name);
+  if (occurrence === null && named.length > 1) return undefined;
+  return named[(occurrence ?? 1) - 1]?.time;
+}
+
+// Where the song overlaps into the next one. buildSet has already stopped on an overlap from a song with no such section,
+// or with one off a bar line (overlapProblems).
+function overlapStartOf(song: Song, from: string | undefined): number {
+  const start = findOverlapStart(song, from);
+  if (start === undefined) throw new Error(`${song.folder} has no locator named ${from ?? 'Ending'}, which an overlap starts the next song on.`);
+  return start;
 }
 
 // MultiTracks marks a song's End with a blank-named locator; one named End is the End the controller reads.

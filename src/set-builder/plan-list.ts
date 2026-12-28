@@ -1,5 +1,5 @@
 import type { OrderSummary, Transition } from './build-set.ts';
-import { setName } from './build-set.ts';
+import { overlapName, setName } from './build-set.ts';
 import { orderLines } from './order-lines.ts';
 import { songNoteKey } from './pads.ts';
 import type { FolderPick } from './plan-folders.ts';
@@ -74,10 +74,10 @@ export function listingHasProblems({ picks, problems }: Pick<PlanListingInput, '
   return problems.size > 0 || picks.some((pick) => pick !== undefined && !pick.ok);
 }
 
-// The transition as the listing names it: `gap` for none, `overlap`, `pad in <key>`, or `pad` with no key known.
+// The transition as the listing names it: `gap` for none, `overlap` or `overlap from <section>`, `pad in <key>`, or `pad` with no key known.
 function transitionName(transition: Transition | undefined, key: string | undefined): string {
   if (transition === undefined || transition.type === 'gap') return 'gap';
-  if (transition.type === 'overlap') return 'overlap';
+  if (transition.type === 'overlap') return overlapName(transition);
   return key === undefined ? 'pad' : `pad in ${key}`;
 }
 

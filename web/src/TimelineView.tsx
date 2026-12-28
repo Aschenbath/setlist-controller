@@ -13,8 +13,9 @@ import { FadeOutButton } from './FadeOutButton.tsx';
 import { LeaderViewSwitcher } from './LeaderViewSwitcher.tsx';
 import { LiveNotConnected } from './NowPlaying.tsx';
 import { SafeModeToggle } from './SafeModeToggle.tsx';
-import { jumpsMadeIn, plannedJumpName } from './section-names.ts';
+import { jumpsMadeIn, jumpTargetName, plannedJumpName } from './section-names.ts';
 import { sectionControlState, sectionState } from './section-state.ts';
+import { SectionButton } from './SectionControls.tsx';
 import { buildTimeline, PEEK_IDLE_MS } from './timeline-model.ts';
 import { TimelineEditButton } from './TimelineEditButton.tsx';
 import { TimelinePauseButton } from './TimelinePauseButton.tsx';
@@ -72,7 +73,7 @@ export function TimelineView({
   const playheadSection = now && playheadSong?.sections[now.section];
 
   const layout = useMemo(() => buildTimeline(set, songMeters, position), [set, songMeters, position]);
-  const activeLoop = useMemo(() => layout.loopRect(loop), [layout, loop]);
+  const activeLoop = layout.loopRect(loop);
 
   const viewportRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -357,7 +358,7 @@ export function TimelineView({
   const previewSection = preview && previewSong?.sections[preview.address.section];
   const previewBlock = preview && layout.sections.find((block) => block.song === preview.address.song && block.section === preview.address.section);
 
-  const jumpTarget = jump && (jump.section === 'end' ? 'End' : sectionAt(set, jump)?.name);
+  const jumpTarget = jumpTargetName(set, jump);
   const loopedSection = loop?.section && sectionAt(set, loop.section);
   // A counted planned loop says the passes still to come after the one playing, as the now-playing panel does.
   const passes = loop?.left === undefined ? '' : `, ${morePasses(loop.left)}`;
@@ -555,7 +556,6 @@ export function TimelineView({
                         if (!safeGuarded) send({ kind: 'jump', ...address });
                       }}
                     >
-                      <span className="timeline-waveform-layer" aria-hidden="true" />
                       <span className="timeline-bar-grid" aria-hidden="true">
                         {block.ticks.map((tick) => (
                           <span
@@ -614,31 +614,9 @@ export function TimelineView({
 
       <section className="timeline-transport" aria-label="Timeline transport">
         <TimelinePauseButton available={liveReady} playing={playing} countIn={countIn} starting={starting} safeMode={safeMode} send={send} />
-        <button
-          type="button"
-          className={['section-control', !(liveReady && canPrevious) && 'unavailable'].filter(Boolean).join(' ')}
-          disabled={!(liveReady && canPrevious)}
-          onClick={() => send({ kind: 'previous', across: true })}
-        >
-          Previous
-        </button>
-        <button
-          type="button"
-          className={['section-control', looping && 'on', !(liveReady && canLoop) && 'unavailable'].filter(Boolean).join(' ')}
-          aria-pressed={looping}
-          disabled={!(liveReady && canLoop)}
-          onClick={() => send({ kind: 'loop' })}
-        >
-          Loop
-        </button>
-        <button
-          type="button"
-          className={['section-control', !(liveReady && canNext) && 'unavailable'].filter(Boolean).join(' ')}
-          disabled={!(liveReady && canNext)}
-          onClick={() => send({ kind: 'next', across: true })}
-        >
-          Next
-        </button>
+        <SectionButton label="Previous" enabled={liveReady && canPrevious} onClick={() => send({ kind: 'previous', across: true })} />
+        <SectionButton label="Loop" enabled={liveReady && canLoop} pressed={looping} onClick={() => send({ kind: 'loop' })} />
+        <SectionButton label="Next" enabled={liveReady && canNext} onClick={() => send({ kind: 'next', across: true })} />
         <CountInButton song={playheadSong} now={now} playable={liveReady} playing={playing} countIn={countIn} starting={starting} send={send} />
         <FadeOutButton available={liveReady} playing={playing} fade={fade} send={send} />
         <ClickButton metronome={metronome} available={liveReady} send={send} />

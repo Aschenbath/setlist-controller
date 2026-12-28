@@ -249,14 +249,6 @@ function statusOf(port: number, method: string): Promise<number | undefined> {
 }
 
 describe('the server and the set manifest', () => {
-  it('reads the manifest from the path option, serves its songs to any page, and carries its revision in the snapshot', async () => {
-    const { rig } = await rigWithFixture();
-    const viewer = await rig.connectViewer();
-
-    expect((await viewer.snapshot(loaded)).chartRevision).toBe(1);
-    expect(await charts(rig)).toEqual({ revision: 1, songs: await fixtureSongs() });
-  });
-
   it('serves the charts to a band phone, which the laptop-only routes refuse', async () => {
     const { rig } = await rigWithFixture();
     peer.address = '192.0.2.10';

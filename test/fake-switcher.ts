@@ -1,30 +1,11 @@
 import type { RecordingCommand, SwitcherClient, SwitcherInfo, SwitcherInput, SwitcherRecording } from '../src/server/atem.ts';
 
 // A switcher client for tests, in place of the one built on the ATEM library (atem-switcher.ts). It
-// records every program change it was told, in order, and the test makes it report a connect and a
-// disconnect, and a cut made at the ATEM itself. While connected, it reports every program change,
-// its own and one made at the ATEM, to its program listeners. It reports its own at once, inside
-// changeProgramInput, unless the test holds them back to arrive late, as the ATEM's state update
-// does. It is disconnected until the adapter asks it to connect, and then reports connected at once,
-// unless the test built it to stay offline. A status change while it is not connecting is only
-// remembered, and reported once the adapter connects. It records the host it was asked to connect to,
-// how many times it was asked, and whether it was closed. The test can make its next connects reject,
-// as the library's does when it cannot start its socket process: a connect that rejects leaves it not
-// connecting, so it stays offline until the test connects it on its own, as the library's restarted
-// socket process can. The test can make it give up as the library does when its socket process
-// respawns and the library's own reconnect rejects, or when its socket process fails to restart
-// outright: it stops connecting, reports disconnected if it was connected, then tells its gave-up
-// listeners the reason, and stays offline until the adapter connects again. The test can make it refuse the cuts it is told, as the library does when the ATEM
-// does not take a command: a refused cut rejects, and is neither on program nor reported. The test
-// sets its program input, inputs, model and version.
-//
-// Built with a recording, it is a switcher that can record, as the ATEM Mini Pro ISO: Start and Stop
-// are recorded in recordingCommands, and the switcher reports the recording started or stopped at
-// once, unless the test makes them fail to send or take them with no change, as a switcher with no disk
-// is assumed to do until the bench check on the real unit (setlist-controller#306). A name it takes
-// becomes its recording's name, and is reported, as the library reports the switcher's new settings.
-// The test can change its recording as a press at the switcher would. Built without one, it is the original ATEM
-// Mini, which reports no recording.
+// is disconnected until the adapter asks it to connect, and then reports connected at once, unless
+// the test built it to stay offline. Built with a recording, it is a switcher that can record, as the
+// ATEM Mini Pro ISO; built without one, it is the original ATEM Mini, which reports no recording.
+// That a switcher with no disk takes a Start with no change (ignoreRecordingCommands) is assumed until
+// the bench check on the real unit (setlist-controller#306).
 //
 // Its inputs are given as SwitcherInputs, or a bare number as the external input of that number named
 // "Input <n>". By default it has the ATEM Mini's four external inputs and its own sources, as the
@@ -66,11 +47,6 @@ export type FakeSwitcher = SwitcherClient & {
   // listener with the message. Not counted in connects. A later connect from the adapter connects as
   // usual, or rejects while failConnects says so.
   respawnFailingReconnect(message: string): void;
-  // Gives up as the library's socket process does when it fails to restart outright, with that
-  // message as the reason: stops connecting, reports disconnected if it was connected, then calls each
-  // gave-up listener with the message. Not counted in connects. A later connect from the adapter
-  // connects as usual, or rejects while failConnects says so.
-  restartFailsOutright(message: string): void;
   goOnline(): void;
   goOffline(): void;
   // A cut made at the ATEM itself, as in ATEM Software Control: on program, and reported while
@@ -208,7 +184,6 @@ export function fakeSwitcher({
       return () => release();
     },
     respawnFailingReconnect: giveUp,
-    restartFailsOutright: giveUp,
     async close() {
       fake.closed = true;
       connecting = false;

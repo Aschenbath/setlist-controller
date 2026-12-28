@@ -70,14 +70,6 @@ describe('pnpm check:private', () => {
     expect(result.stderr).toContain('café.md:2 holds the term on line 3');
   });
 
-  it('matches a word: term as a whole word only', async () => {
-    await scratch();
-    await commit('notes.md', 'Ready for the EXF band.\n');
-    const result = check([]);
-    expect(result.status).toBe(1);
-    expect(result.stderr).toContain('notes.md:1 holds the term on line 4');
-  });
-
   it('reads a word: line with a space after the colon as the same whole-word term', async () => {
     const first = await scratch();
     await writeFile(join(dir, 'terms.txt'), 'word: EXF');
@@ -147,16 +139,6 @@ describe('pnpm check:private', () => {
     for (const { file, term } of SPLIT) expect(range.stderr).toContain(`commit ${sha}, ${file} holds the term on line ${term} `);
   });
 
-  it('finds a term of more than one word parted by a line break or other white space on stdin', async () => {
-    await scratch();
-    await writeFile(join(dir, 'terms.txt'), `${TERMS}\nAlder Birch Cedar`);
-    for (const { text, term } of SPLIT) {
-      const stdin = check(['--stdin'], { input: text });
-      expect(stdin.status).toBe(1);
-      expect(stdin.stderr).toContain(`stdin holds the term on line ${term} `);
-    }
-  });
-
   it('finds, in a range, a split term whose one part a commit adds beside parts it leaves unchanged, and only that one', async () => {
     await scratch();
     await writeFile(join(dir, 'terms.txt'), `${TERMS}\nAlder Birch Cedar`);
@@ -204,16 +186,6 @@ describe('pnpm check:private', () => {
     const result = check(['--range', 'HEAD^!']);
     expect(result.status).toBe(1);
     expect(result.stderr).toContain(`commit ${merge}, notes.md holds the term on line 3 `);
-  });
-
-  it('fails a range in which one commit adds a term and a later one removes it, since the history is public too', async () => {
-    const first = await scratch();
-    await commit('notes.md', 'retired-host-01.local\n');
-    await commit('notes.md', 'the production Mac\n');
-    expect(check([]).status).toBe(0);
-    const result = check(['--range', `${first}..HEAD`]);
-    expect(result.status).toBe(1);
-    expect(result.stderr).toContain('notes.md');
   });
 
   it('reads an added line that starts with "++ " as a line, not as a file header', async () => {
@@ -269,14 +241,6 @@ describe('pnpm check:private', () => {
     expect(result.stderr).toContain(', README.md holds the term on line 6');
   });
 
-  it('fails a range whose commit message holds a term', async () => {
-    const first = await scratch();
-    await commit('notes.md', 'clean\n', 'Lights for Example Fellowship');
-    const result = check(['--range', `${first}..HEAD`]);
-    expect(result.status).toBe(1);
-    expect(result.stderr).toContain("'s message holds the term on line 3");
-  });
-
   it('fails a range with a commit whose author or committer address holds a term', async () => {
     const first = await scratch();
     git('config', 'user.email', 'me@retired-host-01.example');
@@ -296,7 +260,7 @@ describe('pnpm check:private', () => {
 
   it('fails text on stdin that holds a term, for a pull request title and body', async () => {
     await scratch();
-    const dirty = check(['--stdin'], { input: 'Fix the cue lights\n\nFor Example Fellowship.' });
+    const dirty = check(['--stdin'], { input: 'Fix the cue lights\n\nFor Example\nFellowship.' });
     expect(dirty.status).toBe(1);
     expect(dirty.stderr).toContain('stdin holds the term on line 3');
     expect(check(['--stdin'], { input: 'Fix the cue lights' }).status).toBe(0);

@@ -36,7 +36,6 @@ export type TimelineSection = {
   name: string;
   kind: TimelineSectionKind;
   time: number;
-  end: number;
   left: number;
   width: number;
   bars: number;
@@ -49,11 +48,9 @@ export type TimelineSong = {
   number: number;
   title: string;
   startBeat: number;
-  endBeat: number;
   left: number;
   width: number;
   beatsPerBar: number;
-  hasEnd: boolean;
 };
 
 export type TimelineGap = {
@@ -81,8 +78,6 @@ export type TimelineLayout = {
   gaps: TimelineGap[];
   ends: TimelineEnd[];
   totalWidth: number;
-  setStartBeat: number;
-  setEndBeat: number;
   beatToX(beat: number): number;
   xToBeat(x: number): number;
   loopRect(loop: Loop | null): TimelineLoopRect | null;
@@ -134,8 +129,6 @@ export function buildTimeline(
       gaps: [],
       ends: [],
       totalWidth: 0,
-      setStartBeat: 0,
-      setEndBeat: 0,
       beatToX: () => 0,
       xToBeat: () => 0,
       loopRect: () => null,
@@ -159,34 +152,20 @@ export function buildTimeline(
   let cursorBeat = setStartBeat;
   let cursorX = 0;
 
-  const pushSpan = (end: number, beatsPerBar: number) => {
-    if (end <= cursorBeat + EPSILON) return;
+  // Runs the ruler on to the beat and returns the width that adds, 0 for a beat it has reached.
+  const pushSpan = (end: number, beatsPerBar: number): number => {
+    if (end <= cursorBeat + EPSILON) return 0;
     const width = ((end - cursorBeat) / beatsPerBar) * BAR_WIDTH_PX;
     spans.push({ startBeat: cursorBeat, endBeat: end, startX: cursorX, endX: cursorX + width, beatsPerBar });
     cursorBeat = end;
     cursorX += width;
+    return width;
   };
 
   for (const { bpb, nextBpb, padStart, startBeat, endBeat, nextStart } of songBounds) {
-    if (startBeat > cursorBeat + EPSILON) {
-      const gapWidth = ((startBeat - cursorBeat) / bpb) * BAR_WIDTH_PX;
-      const span: BeatSpan = {
-        startBeat: cursorBeat,
-        endBeat: startBeat,
-        startX: cursorX,
-        endX: cursorX + gapWidth,
-        beatsPerBar: bpb,
-      };
-      spans.push(span);
-      gaps.push({
-        startBeat: cursorBeat,
-        endBeat: startBeat,
-        left: cursorX,
-        width: gapWidth,
-      });
-      cursorBeat = startBeat;
-      cursorX += gapWidth;
-    }
+    const gap = { startBeat: cursorBeat, endBeat: startBeat, left: cursorX };
+    const gapWidth = pushSpan(startBeat, bpb);
+    if (gapWidth > 0) gaps.push({ ...gap, width: gapWidth });
 
     // If the next song starts before this song ends (overlapping songs), cap this song's exclusive
     // ruler span at the next song's start so beat->x stays strictly monotonic and invertible.
@@ -250,11 +229,9 @@ export function buildTimeline(
       number: song.number,
       title,
       startBeat,
-      endBeat,
       left: songLeft,
       width: Math.max(0, songRight - songLeft),
       beatsPerBar: bpb,
-      hasEnd: song.end !== null,
     });
 
     if (song.end !== null) {
@@ -288,7 +265,6 @@ export function buildTimeline(
         name: section.name,
         kind: sectionKind(section),
         time: section.time,
-        end: sectionEnd,
         left,
         width,
         bars,
@@ -312,8 +288,6 @@ export function buildTimeline(
     gaps,
     ends,
     totalWidth,
-    setStartBeat,
-    setEndBeat,
     beatToX,
     xToBeat,
     loopRect,

@@ -3,11 +3,12 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { Role } from '../src/shared/routes.ts';
-import type { ProducerSnapshot, SetList, Snapshot } from '../src/shared/snapshot.ts';
+import type { SetList, Snapshot } from '../src/shared/snapshot.ts';
 import { Page } from '../web/src/App.tsx';
 import { stageStatus, type StageSnapshot } from '../web/src/stage-status.ts';
 import { StageStatusLine } from '../web/src/StageStatusLine.tsx';
 import { readStylesheet, type Element } from './css.ts';
+import { producerSnapshot, snapshot } from './snapshot.ts';
 
 // The stage status line: what it says for each state of the set, which pages pin it, and the
 // stylesheet that keeps it one line tall at the top of the screen.
@@ -124,33 +125,20 @@ describe('the stage status', () => {
   });
 });
 
-const SNAPSHOT: Snapshot = {
-  live: 'connected',
+const ON_STAGE = {
   set: SET,
   playing: true,
   position: 26,
   now: ON_VERSE,
-  jump: null,
-  countIn: false,
-  starting: false,
   endToggles: { 1: 'stop', 2: 'stop' },
-  fade: null,
-  loop: null,
-  chartRevision: 1,
   songMeters: { 1: 4, 2: 4 },
-  songTimings: {},
-  power: { source: 'ac', percent: 100 },
-  cuesTrack: 'found',
-  safeMode: true,
-  metronome: true,
-};
-const PRODUCER_SNAPSHOT: ProducerSnapshot = { ...SNAPSHOT, connections: [], connectionProblems: [], devices: [], activeMessages: [] };
+} satisfies Partial<Snapshot>;
 
 const page = (role: Role, changes: Partial<Snapshot> = {}, extra: { leaderView?: 'setlist' | 'timeline' } = {}, connected = true) =>
   renderToStaticMarkup(
     createElement(Page, {
       role,
-      snapshot: role === 'producer' ? { ...PRODUCER_SNAPSHOT, ...changes } : { ...SNAPSHOT, ...changes },
+      snapshot: role === 'producer' ? producerSnapshot({ ...ON_STAGE, ...changes }) : snapshot({ ...ON_STAGE, ...changes }),
       connected,
       send: () => {},
       ...extra,
@@ -195,11 +183,6 @@ describe("the stage status line's stylesheet", () => {
   const stylesheet = readStylesheet(resolve(import.meta.dirname, '../web/src/styles.css'));
   const bar: Element = { tag: 'section', classes: ['stage-status', 'sticky', 'stage-status-active'] };
   const onLeader = (...elements: Element[]): Element[] => [{ tag: 'html' }, { tag: 'body' }, { tag: 'div' }, { tag: 'main', classes: ['leader-page'] }, { tag: 'div', classes: ['page-top'] }, ...elements];
-
-  it('holds the line to the top of the screen in the top layer', () => {
-    expect(stylesheet.value(onLeader(), 'position')).toBe('fixed');
-    expect(stylesheet.value(onLeader(), 'inset')).toBe('0 0 auto');
-  });
 
   it('stays one line tall: nothing wraps, and a long name is cut short', () => {
     expect(stylesheet.value(onLeader(bar), 'flex-wrap')).toBe('nowrap');

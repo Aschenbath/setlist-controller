@@ -18,6 +18,7 @@ import {
   GRACE,
   GREAT_ARE,
   locatorList,
+  moveLocator,
   readSet,
   removeLocator,
   removeWorkspaces,
@@ -161,6 +162,44 @@ function songClips(root: XmlElement, time: number) {
     group: starting(GROUPS.flatMap((group) => slots(root, group))),
   };
 }
+
+describe('an overlap that names the section it starts on', () => {
+  it("starts Great Are You Lord's Count Off on This Is Amazing Grace's Outro, 232, stops its click there, and drops its later sections", async () => {
+    const { result, root } = await build([GRACE, GREAT_ARE], { 1: { type: 'overlap', from: 'outro' } });
+
+    const built = locatorList(root);
+    expect(built.filter(({ time }) => time === 232).map(({ name }) => name)).toEqual(['1 - End', '2 - Count Off (Great Are You Lord)']);
+    expect(built.map(({ name }) => name)).not.toContain('1 - Outro');
+    expect(built.map(({ name }) => name)).not.toContain('1 - Ending');
+    const clicks = arrangementClips(singleTrack(root, 'MT CLICK')).map((clip) => [Number(value(clip, 'CurrentStart')), Number(value(clip, 'CurrentEnd'))]);
+    expect(clicks[0]![1]).toBe(232);
+    expect(clicks[1]![0]).toBeGreaterThanOrEqual(232);
+    expect(result.songs[0]!.transition).toEqual({ type: 'overlap', from: 'outro' });
+  });
+
+  it('stops on a section that is off a bar line, naming it', async () => {
+    const workspace = await createWorkspace();
+    await moveLocator(workspace, GRACE, 'Outro', 233);
+
+    const result = await buildIn(workspace, [GRACE, GREAT_ARE], { 1: { type: 'overlap', from: 'Outro' } });
+
+    expect(result).toMatchObject({ ok: false, problems: [`${GRACE}: the song's section "Outro", on beat 233, is not on a bar line, where the overlap starts the next song's Count Off.`] });
+  });
+
+  it.each([
+    { from: 'Vamp@9', problem: `the song has no section "Vamp@9", where the overlap starts the next song's Count Off. Its sections are Intro@1, ` },
+    { from: 'Chorus', problem: 'the song has 3 sections named "Chorus". Name the one the overlap starts on: Chorus@1, Chorus@2 or Chorus@3.' },
+    { from: 'Intro@1', problem: `"Intro@1" is the song's first section, so an overlap from it would play none of the song.` },
+  ])('stops with the problem on $from, and writes nothing', async ({ from, problem }) => {
+    const workspace = await createWorkspace();
+
+    const result = await buildIn(workspace, [GRACE, GREAT_ARE], { 1: { type: 'overlap', from } });
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.problems.join('\n')).toContain(`${GRACE}: ${problem}`);
+    expect(existsSync(workspace.outputRoot)).toBe(false);
+  });
+});
 
 describe('the song an overlap starts from', () => {
   it("ends This Is Amazing Grace's click and guide on its Ending, 248", async () => {

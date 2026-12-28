@@ -51,6 +51,9 @@ export class EosNotLive extends Error {
 export type EosColour = [number, number, number];
 
 export type Eos = {
+  // Whether this Eos runs on this Mac: a connection a Mac makes to itself, by 127.0.0.1 or by its own address on the
+  // network, has one address at both ends, and one to another computer has two.
+  onThisMac: boolean;
   // The command line as Eos last sent it, /eos/out/cmd: the connect burst's at first, then each change of it.
   commandLine(): string;
   // The path of the show file that is open, /eos/get/show/path. The show's name does not say it: a show opened from a
@@ -168,6 +171,8 @@ export async function connectEos({ host, port }: EosAddress, limits: EosLimits):
     close();
     throw new EosSilent();
   }
+  // Read once the connection stands, since a closed socket has no addresses.
+  const onThisMac = socket.localAddress !== undefined && socket.localAddress === socket.remoteAddress;
   // Sends a read, and gives the first reply `pick` gives a value for. Throws EosSilent when none comes within the limit.
   const ask = async <T>(address: string, args: OscOutArgument[], pick: (message: OscMessage) => T | undefined): Promise<T> => {
     const answer = awaitMessage(pick, limits.answerMs);
@@ -191,6 +196,7 @@ export async function connectEos({ host, port }: EosAddress, limits: EosLimits):
   };
 
   return {
+    onThisMac,
     commandLine: () => commandLine,
     showPath: () => ask('/eos/get/show/path', [], ({ address, args: [path] }) => (address === '/eos/out/get/show/path' && typeof path === 'string' ? path : undefined)),
     async cues(list) {

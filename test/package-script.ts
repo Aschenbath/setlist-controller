@@ -14,7 +14,7 @@ const REPO_ROOT = resolve(import.meta.dirname, '..');
 const SCRIPTS = (JSON.parse(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8')) as { scripts: Record<string, string> }).scripts;
 
 /** The file a `node <file>` script runs, from package.json. */
-export function scriptEntry(script: string): string {
+function scriptEntry(script: string): string {
   const match = /^node (\S+\.ts)$/.exec(SCRIPTS[script] ?? '');
   if (!match) throw new Error(`The package.json script ${script} is not "node <file>.ts": ${SCRIPTS[script]}`);
   return join(REPO_ROOT, match[1]!);

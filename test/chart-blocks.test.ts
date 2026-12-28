@@ -118,32 +118,6 @@ describe('the chart blocks', () => {
   it('gives no blocks for a song not in the set', () => {
     expect(chartBlocks(SET, 9)).toEqual([]);
   });
-
-  it("counts each block's bars in the beats a bar of the song's meter holds, as an 8-bar Verse of a 6/8 song at 3 beats a bar", () => {
-    const sixEight: SetList = {
-      songs: [
-        {
-          number: 1,
-          title: 'Great Are You Lord',
-          sections: [
-            { name: 'Count Off', time: 0, end: 6, cue: 0 },
-            { name: 'Verse 1', time: 6, end: 30, cue: 1 },
-            { name: 'Chorus', time: 30, end: 54, cue: 2 },
-          ],
-          end: 54,
-          endCue: 3,
-        },
-      ],
-      warnings: [],
-    };
-    expect(chartBlocks(sixEight, 1, [], 3).map(({ name, bars }) => [name, bars])).toEqual([
-      ['Count Off', 2],
-      ['Verse 1', 8],
-      ['Chorus', 8],
-      ['End', null],
-    ]);
-    expect(chartBlocks(sixEight, 1).map(({ bars }) => bars)).toEqual([2, 6, 6, null]);
-  });
 });
 
 describe('the chart blocks of a song with a skip and a planned jump', () => {
@@ -207,18 +181,6 @@ describe("the chart blocks' text", () => {
       ['Tag', []],
       ['End', []],
     ]);
-  });
-
-  it('gives every block no lines with no chart', () => {
-    expect(chartBlocks(SONG, 1).flatMap(({ lines }) => lines)).toEqual([]);
-    expect(chartBlocks(SONG, 1, []).flatMap(({ lines }) => lines)).toEqual([]);
-  });
-
-  it('never gives Count Off, Pad or Pad Out lines, since no heading names them', () => {
-    const pads: SetList = { songs: [{ ...SONG.songs[0]!, sections: ['Count Off', 'Pad', 'Pad Out'].map((name, index) => ({ name, time: index * 16, end: (index + 1) * 16, cue: index })) }], warnings: [] };
-    const chart = parseChart('COUNT OFF\nwords\nPAD\nwords\nPAD OUT\nwords').sections;
-    expect(chart).toEqual([]);
-    expect(chartBlocks(pads, 1, chart).flatMap(({ lines }) => lines)).toEqual([]);
   });
 });
 

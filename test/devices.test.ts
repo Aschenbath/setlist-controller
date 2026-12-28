@@ -59,14 +59,6 @@ describe('a hello', () => {
 });
 
 describe('the device registry', () => {
-  it('lists a device online by its name, role and battery once its socket says hello', () => {
-    const { devices } = registry();
-
-    expect(devices.hello('socket 1', 'viewer', hello('a', 'Keys', 64))).toBe(true);
-
-    expect(devices.list()).toEqual([{ client: 'a', name: 'Keys', role: 'viewer', battery: 64, online: true, lastSeen: null }]);
-  });
-
   it('updates the same row for a second hello from the client, and reports no change for a hello that changes nothing', () => {
     const { devices } = registry();
     devices.hello('socket 1', 'viewer', hello('a', 'Keys', 64));

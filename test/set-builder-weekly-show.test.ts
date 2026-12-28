@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, readdir, readFile, utimes, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { isWeeklyShowElsewhere } from '../src/set-builder/weekly-show.ts';
 import { saveTime } from './fake-eos.ts';
 import { closeAfterEach, FALL_LIKE_RAIN, NOVEMBER_1, planningCenter, tokenFile } from './planning-center-set.ts';
 import {
@@ -356,3 +357,19 @@ describe('the build flags the other commands do not take', { timeout: 30_000 }, 
   });
 });
 
+describe('the weekly show file open in an Eos on another computer', () => {
+  const config = { templateShowName: 'Church Sunday template', weeklyShowNamePrefix: 'Church Sunday', songCueLabel: 'Song {n}', colourChannels: [1], saturation: 80 };
+  const weekly = '/Users/playback/Documents/ETC/Church Sunday 2026-10-18 2026-10-16 08-30-00.esf3d';
+
+  it.each([
+    { name: 'its copy in another home folder', open: '/Users/foh/Documents/ETC/Church Sunday 2026-10-18 2026-10-16 08-30-00.esf3d', is: true },
+    { name: 'its copy on Windows, in other capitals', open: 'C:\\ETC\\church sunday 2026-10-18 2026-10-16 08-30-00.esf3d', is: true },
+    { name: 'a later save of it', open: '/Users/foh/Documents/ETC/Church Sunday 2026-10-18 2026-10-16 08-31-10.esf3d', is: true },
+    { name: 'an older build of the same date', open: '/Users/foh/Documents/ETC/Church Sunday 2026-10-18 2026-10-15 20-00-00.esf3d', is: false },
+    { name: "another Sunday's", open: '/Users/foh/Documents/ETC/Church Sunday 2026-10-25 2026-10-17 09-00-00.esf3d', is: false },
+    { name: 'the template', open: '/Users/foh/Documents/ETC/Church Sunday template 2026-10-17 09-00-00.esf3d', is: false },
+    { name: 'a show with no save time', open: '/Users/foh/Documents/ETC/Church Sunday 2026-10-18.esf3d', is: false },
+  ])('is $is for $name', ({ open, is }) => {
+    expect(isWeeklyShowElsewhere(open, weekly, { config, date: DATE })).toBe(is);
+  });
+});

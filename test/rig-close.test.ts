@@ -12,7 +12,7 @@ const SET: CuePoint[] = [
   { name: '1 - End', time: 16 },
 ];
 
-// Every rig a test starts, so one whose close the test expects to fail is still closed after it.
+// The rig a test starts, closed after it, one whose close fails included.
 let rig: Rig | undefined;
 
 afterEach(async () => {

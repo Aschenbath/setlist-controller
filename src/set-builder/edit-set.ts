@@ -11,6 +11,7 @@ import { orderWarnings } from './order-lines.ts';
 import { extractLiveEdits } from './live-edits.ts';
 import { PROPRESENTER_AGAIN_MS, PROPRESENTER_TIMEOUT_MS } from './propresenter.ts';
 import { isKey, KEY_GRAMMAR, sameKey, songFolderParts, songNoteKey } from './pads.ts';
+import { sameName } from './name-rule.ts';
 import { oneLine, readRecipe, readStemMapParts, updateRecipe, type RecipeSong, type SetRecipe, type StemMapParts } from './recipe.ts';
 import { remakeCues } from './remake-cues.ts';
 import { readKey } from '../shared/transpose.ts';
@@ -164,7 +165,12 @@ export async function editSet(options: EditOptions): Promise<EditResult> {
       edits: liveEdits,
       untouched: planned.untouched,
       boundary: planned.boundary,
-      uncut: new Set([...planned.untouched].flatMap(([next, old]) => (cutsEnding(recipe, old) && !cutsEnding(planned, next) ? [next] : []))),
+      uncut: new Map(
+        [...planned.untouched].flatMap(([next, old]) => {
+          const cut = overlapAfter(recipe, old);
+          return cut !== undefined && overlapAfter(planned, next) === undefined ? [[next, cut] as const] : [];
+        }),
+      ),
       oldStarts: new Map(recipe.songs.map((song, index) => [index + 1, song.start])),
     },
   });
@@ -275,10 +281,18 @@ async function planEdit(recipe: SetRecipe, action: Exclude<EditAction, { kind: '
     if (!replacement || !replacement.ok) return { ok: false, problems: [replacement?.problem ?? `"${action.replacement}" matched no song.`] };
     const nextSongs = songs.map((song, index) => (index + 1 === target.position ? { folder: replacement.folder, title: songTitle(replacement.folder) } : song));
     const nextTransitions = { ...transitions };
+    const old = songs[target.position - 1]!;
+    // The section an overlap names is the old song's: another song overlaps from its Ending.
+    const overlap = nextTransitions[target.position];
+    const named = overlap?.type === 'overlap' && !sameName(old.title, songTitle(replacement.folder)) ? overlap.from : undefined;
+    if (named !== undefined) nextTransitions[target.position] = { type: 'overlap' };
     const warnings =
-      replacement.folder === songs[target.position - 1]!.folder
+      replacement.folder === old.folder
         ? [`Song ${target.position} is rebuilt from ${replacement.folder} in the library, so its locators and clip gains start as the library has them.`]
-        : padKeyWarnings(nextTransitions, nextSongs, target.position, true);
+        : [
+            ...(named === undefined ? [] : [`The overlap after song ${target.position} started on ${named} of ${old.title}, and now starts on the Ending of ${songTitle(replacement.folder)}.`]),
+            ...padKeyWarnings(nextTransitions, nextSongs, target.position, true),
+          ];
     return { ok: true, songs: nextSongs, transitions: nextTransitions, untouched: untouchedSongs(songs, nextSongs), boundary: boundaryBefore(target.position, { transitions, count: songs.length }, { transitions: nextTransitions, count: nextSongs.length }), warnings };
   }
 
@@ -450,9 +464,10 @@ function placedType({ transitions, count }: PlacedSet, position: number): Transi
   return (position === count ? padAfterLast(transitions[position]) : transitions[position])?.type ?? 'gap';
 }
 
-// Whether song `position` of the set hands off by an overlap, which cuts its sections from its Ending on.
-function cutsEnding({ songs, transitions }: { songs: readonly unknown[]; transitions: Partial<Record<number, Transition>> }, position: number): boolean {
-  return placedType({ transitions, count: songs.length }, position) === 'overlap';
+// The overlap song `position` of the set hands off by, which cuts its sections from its start on, or undefined.
+function overlapAfter({ songs, transitions }: { songs: readonly unknown[]; transitions: Partial<Record<number, Transition>> }, position: number): Extract<Transition, { type: 'overlap' }> | undefined {
+  const transition = transitions[position];
+  return position < songs.length && transition?.type === 'overlap' ? transition : undefined;
 }
 
 function listedSongs(songs: RecipeSong[]): string {

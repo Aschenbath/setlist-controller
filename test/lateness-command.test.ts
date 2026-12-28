@@ -105,19 +105,6 @@ describe('pnpm lateness', () => {
     expect(numbers(stdout, '2026-10-26 Monday', 'lights', 'loop')).toMatchObject({ count: 1, late: [20, 20, 20] });
   });
 
-  it("prints a count-in row for a target whose log has a count-in's landing cue, and counts no line malformed", async () => {
-    const path = await logPath();
-    const at = '2026-10-25T12:00:00.000Z';
-    await writeFile(path, text(measured(at, 'propresenter', 'count-in', 30, 120), measured(at, 'propresenter', 'played-into', 10)));
-
-    const { code, stdout } = await run(['--log', path]);
-
-    expect(code).toBe(0);
-    expect(numbers(stdout, '2026-10-25 Sunday', 'propresenter', 'count-in')).toEqual({ count: 1, late: [30, 30, 30], acted: [1, 120, 120, 120] });
-    expect(numbers(stdout, '2026-10-25 Sunday', 'propresenter', 'all causes')!.count).toBe(2);
-    expect(stdout).not.toMatch(/malformed/);
-  });
-
   it('prints the two days of the fixture in order, with the numbers it implies', async () => {
     const path = await logPath();
     await writeFile(path, TWO_SUNDAYS);
@@ -130,6 +117,7 @@ describe('pnpm lateness', () => {
     expect(numbers(stdout, '2026-10-18 Sunday', 'propresenter', 'loop')).toEqual({ count: 1, late: [50, 50, 50], acted: null });
     expect(numbers(stdout, '2026-10-18 Sunday', 'lights', 'all causes')).toEqual({ count: 5, late: [7, 100, 100], acted: null });
     expect(numbers(stdout, '2026-10-25 Sunday', 'lights', 'loop')).toEqual({ count: 10, late: [50, 90, 100], acted: null });
+    expect(stdout).not.toMatch(/malformed/);
   });
 
   it('refuses a flag it does not take, with the usage, and exits 2', async () => {

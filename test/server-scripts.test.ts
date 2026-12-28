@@ -106,18 +106,6 @@ function untilLineWith(child: ChildProcessWithoutNullStreams, stream: 'stdout' |
   });
 }
 
-describe('the server started with no --connections-config', () => {
-  it('exits 2 with one line on stderr that names the flag, and no stack trace', async ({ onTestFinished }) => {
-    const { folder, env } = await sandbox(onTestFinished);
-    const child = startServer(onTestFinished, await flagsButConnectionsConfig(folder), env);
-
-    const { stderr, code } = await stderrAndExit(child);
-
-    expect(code).toBe(2);
-    expect(stderr.trim().split('\n')).toEqual([expect.stringMatching(/--connections-config/)]);
-  });
-});
-
 // The local time a log line opens with: ISO 8601 to the millisecond, with the offset (setlist-controller#46). The
 // service scorecard places each event in a service by it.
 const STAMP = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}([+-]\d{2}:\d{2})) /;
@@ -164,7 +152,7 @@ describe('the server log', () => {
     expectStamped(stdout, BEHIND.offset, from, Date.now());
   });
 
-  it('opens a line on stderr with the local time too, at an offset with half an hour in it', async ({ onTestFinished }) => {
+  it('exits 2 with no --connections-config, on one stderr line that names the flag and opens with the local time too, at an offset with half an hour in it', async ({ onTestFinished }) => {
     const { folder, env } = await sandbox(onTestFinished);
     const from = Date.now();
     const child = startServer(onTestFinished, await flagsButConnectionsConfig(folder), { ...env, TZ: AHEAD_BY_HALF_HOURS.TZ });
@@ -172,6 +160,7 @@ describe('the server log', () => {
     const { stderr, code } = await stderrAndExit(child);
 
     expect(code).toBe(2);
+    expect(stderr.trim().split('\n')).toEqual([expect.stringMatching(/--connections-config/)]);
     expectStamped(stderr, AHEAD_BY_HALF_HOURS.offset, from, Date.now());
   });
 

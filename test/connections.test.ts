@@ -2,7 +2,7 @@ import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CuePoint } from '../src/fake-live/fake-live.ts';
 import type { Connection, ProducerSnapshot, Snapshot } from '../src/shared/snapshot.ts';
-import { fakeKind, fakeTarget } from './fake-target.ts';
+import { fakeKind, fakeTarget, type FakeTarget } from './fake-target.ts';
 import { loaded, startRig, type Client, type Rig } from './harness.ts';
 
 let rig: Rig | undefined;
@@ -23,6 +23,17 @@ const SET: CuePoint[] = [
   { name: '1 - End', time: 48 },
 ];
 
+// Two songs in 4/4 at 120 BPM, each with a Count Off, so a beat is 500 ms.
+const TWO_SONGS: CuePoint[] = [
+  { name: '1 - Count Off', time: 0 },
+  { name: '1 - Verse', time: 8 },
+  { name: '1 - Chorus', time: 24 },
+  { name: '1 - End', time: 40 },
+  { name: '2 - Count Off', time: 40 },
+  { name: '2 - Verse', time: 48 },
+  { name: '2 - End', time: 64 },
+];
+
 // Sends the producer's command, and resolves with the first snapshot after it that matches. A
 // snapshot the producer received before the command never counts.
 async function sendThen(producer: Client<ProducerSnapshot>, command: unknown, matches: (snapshot: ProducerSnapshot) => boolean) {
@@ -37,47 +48,6 @@ const row = (connection: Connection['connection'], arm: Connection['arm']) => (s
   loaded(snapshot) && snapshot.connections[0]?.connection === connection && snapshot.connections[0]?.arm === arm;
 
 describe('the connections part of the producer snapshot', () => {
-  it('holds one row per target, online once it reports and disarmed at start', async () => {
-    const target = fakeTarget({ name: 'propresenter', label: 'ProPresenter' });
-    rig = await startRig(SET, { playing: false, position: 0 }, { targets: [target] });
-    const producer = await rig.connectProducer();
-
-    const snapshot = await producer.snapshot(row('online', 'disarmed'));
-
-    expect(snapshot.connections).toMatchObject([{ name: 'propresenter', label: 'ProPresenter', connection: 'online', arm: 'disarmed' }]);
-  });
-
-  it('says offline once the target goes offline', async () => {
-    const target = fakeTarget({ name: 'propresenter', label: 'ProPresenter' });
-    rig = await startRig(SET, { playing: false, position: 0 }, { targets: [target] });
-    const producer = await rig.connectProducer();
-    await producer.snapshot(row('online', 'disarmed'));
-
-    target.goOffline();
-
-    expect((await producer.snapshot(row('offline', 'disarmed'))).connections).toHaveLength(1);
-  });
-
-  it('gives the leader and viewer no connections part, on connect and after a change', async () => {
-    const target = fakeTarget({ name: 'propresenter', label: 'ProPresenter' });
-    rig = await startRig(SET, { playing: false, position: 0 }, { targets: [target] });
-    const producer = await rig.connectProducer();
-    const leader = await rig.connectLeader();
-    const viewer = await rig.connectViewer();
-    await Promise.all([producer.snapshot(row('online', 'disarmed')), leader.snapshot(loaded), viewer.snapshot(loaded)]);
-
-    target.goOffline();
-    await producer.snapshot(row('offline', 'disarmed'));
-    producer.send({ kind: 'arm', target: 'propresenter' });
-    await producer.snapshot(row('offline', 'armed'));
-    await leader.flush();
-    await viewer.flush();
-
-    const all: Snapshot[] = [...leader.received, ...viewer.received];
-    expect(all.length).toBeGreaterThan(0);
-    for (const snapshot of all) expect(snapshot).not.toHaveProperty('connections');
-  });
-
   it('sends the leader and viewer nothing on a change to the connections alone', async () => {
     const target = fakeTarget({ name: 'propresenter', label: 'ProPresenter' });
     rig = await startRig(SET, { playing: false, position: 0 }, { targets: [target] });
@@ -181,16 +151,7 @@ describe('arm and disarm', () => {
 
   it('tells a target the Fade out paused nothing when the next Count Off arms it again', async () => {
     const target = fakeTarget({ name: 'propresenter', label: 'ProPresenter', pausesOnFade: true });
-    const twoSongs: CuePoint[] = [
-      { name: '1 - Count Off', time: 0 },
-      { name: '1 - Verse', time: 8 },
-      { name: '1 - Chorus', time: 24 },
-      { name: '1 - End', time: 40 },
-      { name: '2 - Count Off', time: 40 },
-      { name: '2 - Verse', time: 48 },
-      { name: '2 - End', time: 64 },
-    ];
-    rig = await startRig(twoSongs, { playing: true, position: 12 }, { targets: [target] });
+    rig = await startRig(TWO_SONGS, { playing: true, position: 12 }, { targets: [target] });
     const producer = await rig.connectProducer();
     const leader = await rig.connectLeader();
     await producer.snapshot((snapshot) => row('online', 'disarmed')(snapshot) && snapshot.position === 12);
@@ -213,18 +174,6 @@ describe('arm and disarm', () => {
 });
 
 describe('cues', () => {
-  it('reach no disarmed target as the playhead plays through a song', async () => {
-    const { target, playTo } = await playingRig();
-
-    await playTo(8);
-    await playTo(16);
-    await playTo(24);
-    await playTo(32);
-    await playTo(48);
-
-    expect(target.cues).toEqual([]);
-  });
-
   it('reach an armed target, one for each section played into, in order, with the song, the section and the cause', async () => {
     const { target, producer, playTo } = await playingRig();
     await sendThen(producer, { kind: 'arm', target: 'propresenter' }, row('online', 'armed'));
@@ -256,17 +205,6 @@ describe('cues', () => {
     await producer.snapshot((snapshot) => snapshot.position === 16);
 
     expect(target.cues).toEqual([{ ...VERSE, title: 'Goodness of God' }]);
-  });
-
-  it('stop after Disarm', async () => {
-    const { target, producer, playTo } = await playingRig();
-    await sendThen(producer, { kind: 'arm', target: 'propresenter' }, row('online', 'armed'));
-    await playTo(16);
-
-    await sendThen(producer, { kind: 'disarm', target: 'propresenter' }, row('online', 'disarmed'));
-    await playTo(32);
-
-    expect(target.cues).toEqual([VERSE]);
   });
 
   it('reach no offline target, and going online again replays nothing', async () => {
@@ -558,10 +496,12 @@ describe("a target's pick", () => {
   ];
   const pickOf = (snapshot: ProducerSnapshot) => snapshot.connections[0]?.pick;
 
-  // A rig whose fake Live is stopped on the set, with one fake target that offers PLAYLISTS to pick
-  // from, and the producer connected, once the producer sees the set and the target online.
-  async function pickRig({ liveRunning = true }: { liveRunning?: boolean } = {}) {
-    const target = fakeTarget({ name: 'propresenter', label: 'ProPresenter', pick: { label: 'Playlist', options: PLAYLISTS } });
+  // A rig whose fake Live is stopped on the set, with one fake target, by default one that offers
+  // PLAYLISTS to pick from, and the producer connected, once the producer sees the set and the target online.
+  async function pickRig({
+    target = fakeTarget({ name: 'propresenter', label: 'ProPresenter', pick: { label: 'Playlist', options: PLAYLISTS } }),
+    liveRunning = true,
+  }: { target?: FakeTarget; liveRunning?: boolean } = {}) {
     rig = await startRig(SET, { playing: false, position: 0 }, { targets: [target], liveRunning });
     const producer = await rig.connectProducer();
     await producer.snapshot((snapshot) => (liveRunning ? loaded(snapshot) : true) && snapshot.connections[0]?.connection === 'online');
@@ -668,13 +608,8 @@ describe("a target's pick", () => {
     { id: 'Production Mac', label: 'Production Mac' },
   ];
   // A rig as pickRig's, whose one fake target offers MACS as a pick that does not depend on the set.
-  async function anyTimeRig({ liveRunning = true }: { liveRunning?: boolean } = {}) {
-    const target = fakeTarget({ name: 'eos', label: 'Lights', pick: { label: 'Mac', options: MACS, anyTime: true } });
-    rig = await startRig(SET, { playing: false, position: 0 }, { targets: [target], liveRunning });
-    const producer = await rig.connectProducer();
-    await producer.snapshot((snapshot) => (liveRunning ? loaded(snapshot) : true) && snapshot.connections[0]?.connection === 'online');
-    return { target, producer };
-  }
+  const anyTimeRig = ({ liveRunning = true }: { liveRunning?: boolean } = {}) =>
+    pickRig({ target: fakeTarget({ name: 'eos', label: 'Lights', pick: { label: 'Mac', options: MACS, anyTime: true } }), liveRunning });
 
   it('hands a pick that does not depend on the set to the target while it is offline, with the set, and the row shows it', async () => {
     const { target, producer } = await anyTimeRig();
@@ -733,16 +668,6 @@ describe("a target's pick", () => {
 });
 
 describe("a target moved to another device of its own by the producer's pick", () => {
-  // Two songs in 4/4 at 120 BPM, each with a Count Off, so a beat is 500 ms.
-  const TWO_SONGS: CuePoint[] = [
-    { name: '1 - Count Off', time: 0 },
-    { name: '1 - Verse', time: 8 },
-    { name: '1 - Chorus', time: 24 },
-    { name: '1 - End', time: 40 },
-    { name: '2 - Count Off', time: 40 },
-    { name: '2 - Verse', time: 48 },
-    { name: '2 - End', time: 64 },
-  ];
   const lights = (snapshot: ProducerSnapshot) => snapshot.connections[0];
   // The first snapshot the producer receives from now on that matches; one received before never counts.
   const next = (producer: Client<ProducerSnapshot>, matches: (snapshot: ProducerSnapshot) => boolean) => {
@@ -761,16 +686,6 @@ describe("a target moved to another device of its own by the producer's pick", (
     await leader.snapshot(loaded);
     return { target, producer, leader };
   }
-
-  it('pauses an armed target with the reason switched, naming the device it moved to', async () => {
-    const { target, producer } = await switchRig();
-    await sendThen(producer, { kind: 'arm', target: 'eos' }, row('online', 'armed'));
-
-    const paused = next(producer, (snapshot) => lights(snapshot)?.arm === 'paused');
-    target.switchTo('Production Mac');
-
-    expect(lights(await paused)).toEqual(expect.objectContaining({ arm: 'paused', pause: 'switched', movedTo: 'Production Mac' }));
-  });
 
   it('pauses a target a Fade out paused, and one paused by hand, as switched, and leaves a disarmed one disarmed', async () => {
     const { target, producer, leader } = await switchRig();

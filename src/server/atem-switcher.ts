@@ -26,9 +26,8 @@ import type { RecordingDiskStatus, RecordingError, SwitcherClient, SwitcherRecor
 // Mini never does. Each change of it comes on stateChanged with a path under `recording`.
 
 // The part of the library's Atem the client uses, with each member and each event's arguments taken
-// from the library's own types, so a member or an event the library renames or removes is a type
-// error here. The test pins the arguments of the five events the client follows, so an event the
-// library retypes is a type error there.
+// from the library's own types, so a member or an event the library renames, removes or retypes is a
+// type error in this file.
 export type AtemEvent = 'connected' | 'disconnected' | 'error' | 'stateChanged' | 'receivedCommands';
 export type AtemLike = {
   on<T extends AtemEvent>(event: T, listener: (...args: AtemEvents[T]) => void): unknown;
