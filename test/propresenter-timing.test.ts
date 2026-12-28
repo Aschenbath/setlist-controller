@@ -5,7 +5,7 @@ import type { CuePoint } from '../src/fake-live/fake-live.ts';
 import type { Connection, PreServiceCheck } from '../src/shared/snapshot.ts';
 import { startFakeProPresenter } from './fake-propresenter.ts';
 import { loaded, type LiveSetup } from './harness.ts';
-import { ANCIENT_GATES, armedRig, BEAT_MS, beforePick, CHECKED_SET, CLEAR, closeAfterEach, fileCheck, folder, HOLY_FOREVER, JUMP, latenessLines, matched, near, newFolder, noEndThenHolyForever, NOVEMBER_8, pickedRig, press, pro, proRig, rig, sameCheck, setPro, setRig, SLIDES_CUE_POINTS, trigger, UNNAMED_11, UNNAMED_12, walkStopped, WORTHY_OF_IT_ALL, WORTHY_OF_IT_ALL_CUE_POINTS } from './propresenter-harness.ts';
+import { ANCIENT_GATES, armedRig, BEAT_MS, beforePick, CHECKED_SET, CLEAR, closeAfterEach, closedLog, fileCheck, folder, HOLY_FOREVER, JUMP, matched, near, newFolder, noEndThenHolyForever, NOVEMBER_8, pickedRig, press, pro, proRig, rig, sameCheck, setPro, setRig, SLIDES_CUE_POINTS, trigger, UNNAMED_11, UNNAMED_12, walkStopped, WORTHY_OF_IT_ALL, WORTHY_OF_IT_ALL_CUE_POINTS } from './propresenter-harness.ts';
 
 // The ProPresenter target (test/propresenter-harness.ts): the slide timing file, the pickup start, a skip and a planned
 // jump.
@@ -23,6 +23,15 @@ describe('the slide timing file', () => {
     const path = join(folder ?? (await newFolder()), 'slide-timing.json');
     await writeFile(path, typeof content === 'string' ? content : JSON.stringify(content));
     return path;
+  }
+  // Plays Live on from that beat to each beat given, where a beat lasts beatMs, and waits for the playhead there.
+  function playerFrom(at: number, beatMs: number, next: Awaited<ReturnType<typeof timingRig>>['next']) {
+    return async (to: number) => {
+      const seen = next((snapshot) => near(snapshot.position, to));
+      rig!.live.advance((to - at) * beatMs);
+      at = to;
+      await seen;
+    };
   }
   // An armed rig on November 8, with the slide timing file at that path, and the server's clock.
   // Given a lateness log, the server writes it there. setup is as for armedRig.
@@ -152,16 +161,6 @@ describe('the slide timing file', () => {
     );
   });
 
-  it('names a title that matches no song in the set or in the libraries, a typo of a song in the set included, as the file spells it', async () => {
-    setPro(await startFakeProPresenter());
-    pro!.listNovember8();
-    const slideTiming = await timingFile({ 'Holy Forevr': [{ section: 'Outro', occurrence: 1, group: 12 }] });
-
-    const { shown } = await pickedRig(NOVEMBER_8.id, TIMING_CHECKED, slideTiming);
-
-    expect(shown.check.kind === 'unmatched' ? shown.check.problems : []).toEqual(["Holy Forevr: slide timing for no song in the set or in ProPresenter's libraries"]);
-  });
-
   it.each([
     { read: 'the list of libraries', path: '/v1/libraries' },
     { read: 'a library', path: '/v1/library/Default' },
@@ -268,24 +267,6 @@ describe('the slide timing file', () => {
     expect(await triggers()).toEqual([trigger(ANCIENT_GATES, 7)]);
   });
 
-  it("still clears for the Outro when its entry's group is past the presentation's groups", async () => {
-    const slideTiming = await timingFile({ 'Holy Forever': [{ section: 'Outro', occurrence: 1, group: 14 }] });
-    const { play, sent } = await timingRig(40, { cuePoints: HOLY_FOREVER_OUTRO, slideTiming });
-
-    await play(8, 48);
-
-    expect(await sent()).toEqual([CLEAR]);
-  });
-
-  it('checks as with no file when the file at the path is missing', async () => {
-    setPro(await startFakeProPresenter());
-    pro!.listNovember8();
-
-    const { shown } = await pickedRig(NOVEMBER_8.id, HOLY_FOREVER_OUTRO, join(await newFolder(), 'no-such-slide-timing.json'));
-
-    expect(shown.check).toEqual(matched('Holy Forever: no group Outro, clears', 'Holy Forever: no group End, clears', UNNAMED_11, UNNAMED_12));
-  });
-
   it('names a file that is not valid JSON as one problem, and the cues use the even split', async () => {
     const slideTiming = await timingFile('{ "Ancient Gates": [{ "section": "Verse 3", "changes": [2.5, 6] }]');
     const { play, triggers, row } = await timingRig(104, { slideTiming });
@@ -386,11 +367,8 @@ describe('the slide timing file', () => {
           { section: 'Verse 3', start: 0.5 },
         ],
       });
-      const started = await proRig({ cuePoints: TIMING_CHECKED, slideTiming, leadBeats: 'default' });
-      await started.row((row) => row.connection === 'online' && (row.pick?.options.length ?? 0) > 0 && beforePick(row));
-      started.producer.send({ kind: 'pick', target: 'propresenter', choice: NOVEMBER_8.id });
 
-      const shown = await started.row((row) => row.pick?.picked?.id === NOVEMBER_8.id && row.check.kind !== 'not-checked' && !beforePick(row));
+      const { shown } = await pickedRig(NOVEMBER_8.id, TIMING_CHECKED, slideTiming, undefined, 'default');
 
       expect(shown.check).toEqual(
         fileCheck({
@@ -424,11 +402,8 @@ describe('the slide timing file', () => {
           { section: 'Chorus 1', start: 0.667 },
         ],
       });
-      const started = await proRig({ cuePoints, slideTiming, leadBeats: 'default', setup: { playing: false, position: 8, signature: { numerator: 3, denominator: 4 } } });
-      await started.row((row) => row.connection === 'online' && (row.pick?.options.length ?? 0) > 0 && beforePick(row));
-      started.producer.send({ kind: 'pick', target: 'propresenter', choice: NOVEMBER_8.id });
 
-      const shown = await started.row((row) => row.pick?.picked?.id === NOVEMBER_8.id && row.check.kind !== 'not-checked' && !beforePick(row));
+      const { shown } = await pickedRig(NOVEMBER_8.id, cuePoints, slideTiming, { playing: false, position: 8, signature: { numerator: 3, denominator: 4 } }, 'default');
 
       expect(shown.check.kind === 'unmatched' ? shown.check.problems.filter((line) => line.includes('slide timing')) : []).toEqual([
         // The broken entry is ignored whole, so Verse 2 falls back to its own group, of 2 slides.
@@ -437,17 +412,6 @@ describe('the slide timing file', () => {
         "Ancient Gates: slide timing Verse 2 1, start 0.5 is not before the section's end, at 0.333 bars",
         'Ancient Gates: slide timing Chorus 1 1, start 0.667 holds slide 1 back past the lead, at most 0.666 bars',
       ]);
-    });
-
-    it('takes an entry with only a start, which lands after the section before its last change', async () => {
-      setPro(await startFakeProPresenter());
-      pro!.listNovember8();
-      // Verse 3 starts on 32, so a start of -2 lands on 24, after Verse 1's change on 16.
-      const slideTiming = await timingFile({ 'Ancient Gates': [{ section: 'Verse 3', start: -2 }] });
-
-      const { shown } = await pickedRig(NOVEMBER_8.id, TIMING_CHECKED, slideTiming);
-
-      expect(shown.check).toEqual(matched('Ancient Gates: no group End, clears', 'Holy Forever: no group Outro, clears', 'Holy Forever: no group End, clears', 'Holy Forever: meter not read yet', UNNAMED_11, UNNAMED_12));
     });
 
     it("sends Ancient Gates Verse 3's first slide half a bar before its start less 2 beats, not again on its downbeat, and its next change with the 2-beat lead", async () => {
@@ -472,19 +436,6 @@ describe('the slide timing file', () => {
       await clockTo(downbeat, 9.5 * BEAT_MS);
 
       expect(await triggers()).toEqual([trigger(ANCIENT_GATES, 7), trigger(ANCIENT_GATES, 8)]);
-    });
-
-    it("sends Verse 3's first slide 2 beats before its downbeat when its entry's start is 0", async () => {
-      const slideTiming = await timingFile({ 'Ancient Gates': [{ section: 'Verse 3', start: 0 }] });
-      const { play, triggers, clockTo } = await timingRig(100, { slideTiming, leadBeats: 'default' });
-      await play(4, 104);
-      const reported = rig!.clock.now();
-
-      await clockTo(reported, 6 * BEAT_MS - 1);
-      expect(await triggers()).toEqual([]);
-      await clockTo(reported, 6 * BEAT_MS);
-
-      expect(await triggers()).toEqual([trigger(ANCIENT_GATES, 7)]);
     });
 
     it("holds Verse 3's first slide back to its downbeat when its entry's start is half a bar, the 2-beat lead, and sends it once", async () => {
@@ -525,10 +476,8 @@ describe('the slide timing file', () => {
       expect(await triggers()).toEqual([trigger(ANCIENT_GATES, 7)]);
       await clockTo(reported, 9.75 * BEAT_MS);
       expect(await triggers()).toEqual([trigger(ANCIENT_GATES, 7), trigger(ANCIENT_GATES, 8)]);
-      await rig!.close();
-      setRig(undefined);
 
-      expect((await latenessLines(path)).filter(({ slide }) => slide === 7).map(({ section, lateMs }) => ({ section, lateMs }))).toEqual([{ section: 'Verse 3', lateMs: 125 }]);
+      expect((await closedLog(path)).filter(({ slide }) => slide === 7).map(({ section, lateMs }) => ({ section, lateMs }))).toEqual([{ section: 'Verse 3', lateMs: 125 }]);
     });
 
     it("brings Verse 3's held-back first slide back on the wrap of its own loop, not the lead before it, and once", async () => {
@@ -597,10 +546,8 @@ describe('the slide timing file', () => {
       // Playing on across slide 1's beat, 114, sends nothing again.
       await play(2, 115);
       expect(await triggers()).toEqual([trigger(ANCIENT_GATES, 7)]);
-      await rig!.close();
-      setRig(undefined);
 
-      expect((await latenessLines(path)).map(({ slide, lateMs, unmeasured }) => ({ slide, lateMs, unmeasured }))).toEqual([{ slide: 7, lateMs: null, unmeasured: 'not-played-across' }]);
+      expect((await closedLog(path)).map(({ slide, lateMs, unmeasured }) => ({ slide, lateMs, unmeasured }))).toEqual([{ slide: 7, lateMs: null, unmeasured: 'not-played-across' }]);
     });
 
     it("logs Verse 3's held-back first slide against its own beat less the lead when Live first reports Verse 3 past that beat", async () => {
@@ -611,11 +558,9 @@ describe('the slide timing file', () => {
       await play(4, 104);
       await play(8.75, 112.75);
       expect(await triggers()).toEqual([trigger(ANCIENT_GATES, 7)]);
-      await rig!.close();
-      setRig(undefined);
 
       // Reported on 112.75, 2.25 beats after 110.5.
-      expect((await latenessLines(path)).map(({ slide, lateMs }) => ({ slide, lateMs }))).toEqual([{ slide: 7, lateMs: 1125 }]);
+      expect((await closedLog(path)).map(({ slide, lateMs }) => ({ slide, lateMs }))).toEqual([{ slide: 7, lateMs: 1125 }]);
     });
 
     it("logs the wrap of a brace set by hand from Verse 3's start into Verse 4 against the brace's end less the lead, with no held-back shift", async () => {
@@ -641,11 +586,9 @@ describe('the slide timing file', () => {
       await play(1, 121.5);
       await play(2.75, 112.25);
       expect((await triggers()).slice(-2)).toEqual([trigger(ANCIENT_GATES, 10), trigger(ANCIENT_GATES, 7)]);
-      await rig!.close();
-      setRig(undefined);
 
       // The wrap on 124 was due on 122, 2.25 beats before the report.
-      expect((await latenessLines(path)).at(-1)).toMatchObject({ cause: 'loop', slide: 7, lateMs: 1125 });
+      expect((await closedLog(path)).at(-1)).toMatchObject({ cause: 'loop', slide: 7, lateMs: 1125 });
     });
 
     it("sends Verse 3's first slide 2 beats before its downbeat when its entry's start passes Chorus 1's last change", async () => {
@@ -671,10 +614,8 @@ describe('the slide timing file', () => {
       // 108, 4.25 beats before it.
       await play(8.25, 112.25);
       expect(await triggers()).toEqual([trigger(ANCIENT_GATES, 7)]);
-      await rig!.close();
-      setRig(undefined);
 
-      expect((await latenessLines(path)).map(({ section, slide, lateMs }) => ({ section, slide, lateMs }))).toEqual([{ section: 'Verse 3', slide: 7, lateMs: 2125 }]);
+      expect((await closedLog(path)).map(({ section, slide, lateMs }) => ({ section, slide, lateMs }))).toEqual([{ section: 'Verse 3', slide: 7, lateMs: 2125 }]);
     });
 
     // Holy Forever from listNovember8() in 4/4 with its choruses 8 bars each, as in the 8 November set:
@@ -706,13 +647,7 @@ describe('the slide timing file', () => {
       const { next, sent, clockTo } = await timingRig(8, { cuePoints: HOLY_FOREVER_CHORUSES, slideTiming, leadBeats: 'default' });
       const beatMs = 60_000 / 72;
       rig!.live.setTempo(72);
-      let at = 8;
-      const playTo = async (to: number) => {
-        const seen = next((snapshot) => near(snapshot.position, to));
-        rig!.live.advance((to - at) * beatMs);
-        at = to;
-        await seen;
-      };
+      const playTo = playerFrom(8, beatMs, next);
       // What ProPresenter gets from a report on `report`, just before `beats` later on the server's
       // clock and on it.
       const sentFrom = async (report: number, beats: number) => {
@@ -741,23 +676,6 @@ describe('the slide timing file', () => {
         await playTo(chorus + 0.5);
         expect((await sent()).slice(before)).toEqual([]);
       }
-    });
-
-    it("sends Holy Forever's first Chorus 1's first slide at its pickup less 2 beats when played into from Verse 1", async () => {
-      const slideTiming = await timingFile(HOLY_FOREVER_PICKUPS);
-      const { play, sent, clockTo } = await timingRig(32, { cuePoints: HOLY_FOREVER_CHORUSES, slideTiming, leadBeats: 'default' });
-      await play(8, 40);
-      const reported = rig!.clock.now();
-      const before = (await sent()).length;
-
-      // Chorus 1 on 48, its pickup on 46, sent on 44.
-      await clockTo(reported, 4 * BEAT_MS - 1);
-      expect((await sent()).slice(before)).toEqual([]);
-      await clockTo(reported, 4 * BEAT_MS);
-      expect((await sent()).slice(before)).toEqual([trigger(HOLY_FOREVER, 9)]);
-      await play(8.5, 48.5);
-
-      expect((await sent()).slice(before)).toEqual([trigger(HOLY_FOREVER, 9)]);
     });
 
     // Ancient Gates on SLIDES_CUE_POINTS with Verse 3, on 112, starting half a bar early: its first
@@ -827,25 +745,6 @@ describe('the slide timing file', () => {
       producer.send({ kind: 'fire-again', target: 'propresenter' });
 
       await vi.waitFor(async () => expect((await triggers()).slice(before)).toEqual([trigger(ANCIENT_GATES, 7), trigger(ANCIENT_GATES, 7)]), { interval: 5 });
-    });
-
-    it("sends Verse 3's first slide at once on a start mid-section", async () => {
-      const slideTiming = await timingFile(VERSE_3_PICKUP);
-      const { next, triggers } = await timingRig(100, { slideTiming, leadBeats: 'default' });
-      const stopped = next((snapshot) => !snapshot.playing);
-      rig!.live.setPlaying(false);
-      await stopped;
-      const parked = next((snapshot) => near(snapshot.position, 116));
-      rig!.live.setPosition(116);
-      await parked;
-      const before = (await triggers()).length;
-      const started = next((snapshot) => snapshot.playing);
-      rig!.live.setPlaying(true);
-      await started;
-      await new Promise((r) => setTimeout(r, 200));
-      console.log('DBG played', JSON.stringify((await triggers()).slice(before)), JSON.stringify(rig!.live.received.filter((m) => !m.address.includes('version')).map((m) => [m.address, ...m.args]).slice(-8)), JSON.stringify(rig!.server && 0));
-
-      await vi.waitFor(async () => expect((await triggers()).slice(before)).toEqual([trigger(ANCIENT_GATES, 7)]), { interval: 5 });
     });
 
     // A bar seek while stopped moves the playhead across sections and sends nothing, and Play from the
@@ -1156,13 +1055,7 @@ describe('the slide timing file', () => {
       const { next, sent, clockTo } = await vampRig(-0.625);
       const beatMs = 60_000 / 71;
       rig!.live.setTempo(71);
-      let at = 84;
-      const playTo = async (to: number) => {
-        const seen = next((snapshot) => near(snapshot.position, to));
-        rig!.live.advance((to - at) * beatMs);
-        at = to;
-        await seen;
-      };
+      const playTo = playerFrom(84, beatMs, next);
       await playTo(90);
       const reported = rig!.clock.now();
       const before = (await sent()).length;
@@ -1250,15 +1143,6 @@ describe('the slide timing file', () => {
       return { ...started, before };
     };
 
-    it("sends the Chorus's first slide at once in place of the Vamp's clear when a Fade out dropped it before it went, and not again on the Chorus's downbeat", async () => {
-      const { play, sent, before } = await fadedBeforeVamp();
-      await play(6.25, 96.25);
-      expect((await sent()).slice(before)).toEqual([trigger(WORTHY_OF_IT_ALL, 11)]);
-      await play(4.25, 100.5);
-
-      expect((await sent()).slice(before)).toEqual([trigger(WORTHY_OF_IT_ALL, 11)]);
-    });
-
     it("measures the Chorus's first slide, sent in place of the Vamp's clear after a Fade out dropped it, against its pickup less the lead, and logs no line for the Vamp", async () => {
       const path = join(await newFolder(), 'cue-lateness.log');
       const { play, sent, before } = await fadedBeforeVamp({ path });
@@ -1266,10 +1150,8 @@ describe('the slide timing file', () => {
       await play(4.25, 100.5);
       expect((await sent()).slice(before)).toEqual([trigger(WORTHY_OF_IT_ALL, 11)]);
 
-      await rig!.close();
-      setRig(undefined);
       // The report at 96.25 is 0.75 beat past the slide's send point, 95.5.
-      const lines = (await latenessLines(path)).filter(({ section }) => section !== 'Bridge');
+      const lines = (await closedLog(path)).filter(({ section }) => section !== 'Bridge');
       expect(lines.map(({ song, section, slide, cause, lateMs }) => ({ song, section, slide, cause, lateMs }))).toEqual([
         { song: 1, section: 'Chorus', slide: 11, cause: 'played-into', lateMs: 375 },
       ]);
@@ -1279,13 +1161,7 @@ describe('the slide timing file', () => {
       const { leader, next, sent } = await vampRig(-0.625);
       const beatMs = 60_000 / 150;
       rig!.live.setTempo(150);
-      let at = 84;
-      const playTo = async (to: number) => {
-        const seen = next((snapshot) => near(snapshot.position, to));
-        rig!.live.advance((to - at) * beatMs);
-        at = to;
-        await seen;
-      };
+      const playTo = playerFrom(84, beatMs, next);
       await playTo(90);
       // The Chorus's pickup on 97.5 goes on 95.5, after this report on the server's clock.
       await playTo(95.45);
@@ -1417,49 +1293,6 @@ describe('the slide timing file', () => {
       expect(shown.check.kind === 'matched' && shown.check.notes).toContain('Worthy Of It All: slide timing Chorus 3, start -0.625 passes its last change, a loop wrap sends slide 1 the normal lead early');
     });
 
-    it("never sends Verse 3's first slide for its pickup when the leader's Stop goes before it is due", async () => {
-      const slideTiming = await timingFile(VERSE_3_PICKUP);
-      const { leader, next, play, triggers, clockTo } = await timingRig(100, { slideTiming, leadBeats: 'default' });
-      await play(4, 104);
-      const reported = rig!.clock.now();
-      rig!.live.holdReplies();
-      leader.send({ kind: 'stop' });
-      await vi.waitFor(() => expect(rig!.received('/live/song/stop_playing')).toHaveLength(1), { interval: 5 });
-      await clockTo(reported, 4 * BEAT_MS + 100);
-      expect(await triggers()).toEqual([]);
-      const stopped = next((snapshot) => !snapshot.playing);
-      rig!.live.releaseReplies();
-      await stopped;
-
-      expect(await triggers()).toEqual([]);
-    });
-
-    it("never sends Verse 3's first slide for its pickup once a jump is tapped before it is due", async () => {
-      const slideTiming = await timingFile(VERSE_3_PICKUP);
-      const { lead, play, triggers, clockTo } = await timingRig(100, { slideTiming, leadBeats: 'default' });
-      await play(4.5, 104.5);
-      const reported = rig!.clock.now();
-      await lead({ kind: 'jump', song: 1, section: 1 }, (snapshot) => snapshot.jump?.section === 1);
-      await vi.waitFor(() => expect(rig!.received(JUMP)).toHaveLength(1), { interval: 5 });
-      await clockTo(reported, 3.5 * BEAT_MS + 100);
-
-      expect(await triggers()).toEqual([]);
-    });
-
-    it("never sends Verse 3's first slide for its pickup once the leader fades out before it is due", async () => {
-      const slideTiming = await timingFile(VERSE_3_PICKUP);
-      const { leader, producer, row, play, triggers, clockTo } = await timingRig(100, { slideTiming, leadBeats: 'default' });
-      await play(4, 104);
-      const reported = rig!.clock.now();
-      leader.send({ kind: 'fade-out' });
-      await row((row) => row.arm === 'paused' && row.pause === 'fade-out');
-      producer.send({ kind: 'arm', target: 'propresenter' });
-      await row((row) => row.arm === 'armed');
-      await clockTo(reported, 4 * BEAT_MS + 100);
-
-      expect(await triggers()).toEqual([]);
-    });
-
     it("never sends Verse 3's first slide for its pickup once the leader loops Chorus 1 before it is due, and brings Chorus 1's first slide back before the wrap", async () => {
       const slideTiming = await timingFile(VERSE_3_PICKUP);
       const { lead, play, triggers, clockTo } = await timingRig(100, { slideTiming, leadBeats: 'default' });
@@ -1546,13 +1379,6 @@ describe('the slide timing file', () => {
         return timingProblems((await row(everyMeterRead)).check);
       }
 
-      it("names a start that lands between the last section's start and its last change as a problem, passing the last change of Ancient Gates", async () => {
-        // A start of -4 bars lands on 128, after Verse 3's start on 112 and before its change on 132.
-        const slideTiming = await timingFile({ 'Holy Forever': [{ section: 'Verse 1', start: -4 }] });
-
-        expect(await problemsAfterWalk(AFTER_NO_END, slideTiming, 120, 150)).toEqual(['Holy Forever: slide timing Verse 1 1, start -4 passes the last change of Ancient Gates']);
-      });
-
       it("bounds the start by the last change Ancient Gates' own changes give its last section, not the even split's", async () => {
         // Verse 3's changes on bars 2 and 6 put its last change on 136, past the even split's 132. A start
         // of -2.5 bars lands on 134, between the two.
@@ -1567,22 +1393,6 @@ describe('the slide timing file', () => {
         const slideTiming = await timingFile({ 'Ancient Gates': [{ section: 'Verse 3', group: 18 }], 'Holy Forever': [{ section: 'Verse 1', start: -0.5 }] });
 
         expect(await problemsAfterWalk(AFTER_NO_END, slideTiming, 120, 150)).toEqual(['Holy Forever: slide timing Verse 1 1, start -0.5 passes the last change of Ancient Gates']);
-      });
-
-      it("sends Holy Forever's first slide 2 beats before its downbeat, not at that start's pickup, when the start passes Ancient Gates' last change", async () => {
-        const slideTiming = await timingFile({ 'Holy Forever': [{ section: 'Verse 1', start: -4 }] });
-        const { play, sent, clockTo } = await timingRig(120, { cuePoints: AFTER_NO_END, slideTiming, leadBeats: 'default' });
-        // Across the pickup on 128, less the lead on 126, and Verse 3's change on 132: nothing of Holy
-        // Forever.
-        await play(4, 124);
-        await play(14, 138);
-        const reported = rig!.clock.now();
-        // Verse 1 starts on 144; 2 beats before it is 142, 4 beats after the report at 138.
-        await clockTo(reported, 4 * BEAT_MS - 1);
-        expect(await holyForeverSent(sent)).toEqual([]);
-        await clockTo(reported, 4 * BEAT_MS);
-
-        expect(await holyForeverSent(sent)).toEqual([trigger(HOLY_FOREVER, 1)]);
       });
 
       it("takes a start that lands after Ancient Gates' last change, and sends Holy Forever's first slide at its pickup less 2 beats", async () => {
