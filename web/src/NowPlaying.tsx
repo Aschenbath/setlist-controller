@@ -1,4 +1,4 @@
-import { sectionAt, songTitle, type SetList, type Snapshot } from '../../src/shared/snapshot.ts';
+import { sectionAt, songTitle, type Snapshot } from '../../src/shared/snapshot.ts';
 import { morePasses } from './chart-strip.ts';
 import { formatSeconds, timeLeft, type TimeLeft } from './durations.ts';
 import { jumpTargetName, nextSectionName } from './section-names.ts';
@@ -14,37 +14,10 @@ import { jumpTargetName, nextSectionName } from './section-names.ts';
 // Every page shows it, and while Live is not connected it says so in place of all of that. With Live
 // connected and no set yet, it shows nothing.
 
-export function NowPlaying({
-  live,
-  set,
-  now,
-  jump,
-  countIn,
-  countInNext,
-  loop,
-  timings,
-  position,
-  playing,
-  jumpsMade,
-  jumpMakes,
-  countInBeats,
-  passesLeft,
-}: {
-  live: Snapshot['live'];
-  set: SetList | null;
-  now: Snapshot['now'];
-  jump: Snapshot['jump'];
-  countIn: Snapshot['countIn'];
-  countInNext: Snapshot['countInNext'];
-  loop: Snapshot['loop'];
-  timings: Snapshot['songTimings'];
-  position: Snapshot['position'];
-  playing: Snapshot['playing'];
-  jumpsMade: Snapshot['jumpsMade'];
-  jumpMakes: Snapshot['jumpMakes'];
-  countInBeats: Snapshot['countInBeats'];
-  passesLeft: Snapshot['passesLeft'];
-}) {
+export function NowPlaying(
+  snapshot: Pick<Snapshot, 'live' | 'set' | 'now' | 'jump' | 'countIn' | 'countInNext' | 'loop' | 'songTimings' | 'position' | 'playing' | 'jumpsMade' | 'jumpMakes' | 'countInBeats' | 'passesLeft'>,
+) {
+  const { live, set, now, jump, countIn, countInNext, loop, songTimings } = snapshot;
   if (live === 'not-connected') return <LiveNotConnected />;
   if (!set) return null;
 
@@ -60,7 +33,7 @@ export function NowPlaying({
   const passes = loop?.left === undefined ? '' : `, ${morePasses(loop.left)}`;
   const loopLine = <p className="now-loop">{looped ? `Looping ${looped.name}${passes}.` : loop ? 'Loop on.' : '\u00a0'}</p>;
   // The same for the time left, which is not known for a set the build did not time until Live plays in it.
-  const left = timeLeft(set, timings, { now, position, jump, countIn, loop, playing, jumpsMade, jumpMakes, countInBeats, passesLeft });
+  const left = timeLeft(set, songTimings, snapshot);
   const leftText = timeLeftText(left) || '\u00a0';
   // With "at least" before both times the line is at its longest, so it is smaller on a phone, in a line of the same height.
   const timeLine = <p className="now-time-left">{left.songAtLeast ? <span className="now-time-left-long">{leftText}</span> : leftText}</p>;

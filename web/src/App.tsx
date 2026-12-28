@@ -88,28 +88,25 @@ export function App() {
   // goes by its role or its part.
   const [clientId] = useState(() => readClientId(deviceStorage(), role));
   const [deviceName, setDeviceName] = useState(() => readDeviceName(deviceStorage()) ?? '');
-  const onDeviceName = useCallback((typed: string) => {
+  const onDeviceName = (typed: string) => {
     setDeviceName(typed);
     storeDeviceName(deviceStorage(), typed);
-  }, []);
+  };
   useEffect(() => watchDeviceName(window, deviceStorage(), (name) => setDeviceName(name ?? '')), []);
   const battery = useBattery(!setup);
   // The band member's part, read once from the device and stored on every change, and the display
   // the device keeps for that part, read again for each part picked.
   const [part, setPart] = useState(() => readPart(deviceStorage()));
   const [display, setDisplay] = useState<Display | null>(() => (part === null ? null : readDisplay(deviceStorage(), part)));
-  const onPart = useCallback((picked: Part | null) => {
+  const onPart = (picked: Part | null) => {
     setPart(picked);
     storePart(deviceStorage(), picked);
     setDisplay(picked === null ? null : readDisplay(deviceStorage(), picked));
-  }, []);
-  const onDisplay = useCallback(
-    (picked: Display) => {
-      setDisplay(picked);
-      if (part !== null) storeDisplay(deviceStorage(), part, picked);
-    },
-    [part],
-  );
+  };
+  const onDisplay = (picked: Display) => {
+    setDisplay(picked);
+    if (part !== null) storeDisplay(deviceStorage(), part, picked);
+  };
   // The chart view's layout and text size, one each for the device whatever the part.
   const [view, onView] = useSetting(readView, storeView);
   const [fontSize, onFontSize] = useSetting(readFontSize, storeFontSize);
@@ -119,21 +116,18 @@ export function App() {
   const [capos, setCapos] = useState<ReadonlyMap<string, number>>(() => new Map());
   // The capos read from the device, each once.
   const stored = useRef(new Map<string, number>());
-  const capoOf = useCallback(
-    (title: string) => {
-      const key = nameKey(title);
-      const picked = capos.get(key);
-      if (picked !== undefined) return picked;
-      const held = stored.current.get(key) ?? readCapo(deviceStorage(), title);
-      stored.current.set(key, held);
-      return held;
-    },
-    [capos],
-  );
-  const onCapo = useCallback((title: string, capo: number) => {
+  const capoOf = (title: string) => {
+    const key = nameKey(title);
+    const picked = capos.get(key);
+    if (picked !== undefined) return picked;
+    const held = stored.current.get(key) ?? readCapo(deviceStorage(), title);
+    stored.current.set(key, held);
+    return held;
+  };
+  const onCapo = (title: string, capo: number) => {
     setCapos((held) => new Map(held).set(nameKey(title), capo));
     storeCapo(deviceStorage(), title, capo);
-  }, []);
+  };
 
   // The leader page's Setlist / Timeline choice, persisted per device; ignored on other pages.
   const [leaderView, onLeaderView] = useSetting(readLeaderView, storeLeaderView);
@@ -152,14 +146,11 @@ export function App() {
   // it. The setup screen is the laptop's own, not a device on the stage.
   const hello: DeviceHello | null = setup ? null : { kind: 'hello', client: clientId, name: deviceName.trim() || defaultDeviceName(role, part), battery, dismissed };
   const { snapshot, connected, send, message } = useServer(socketPath, hello);
-  const onDismissMessage = useCallback(
-    (id: string) => {
-      setDismissed((held) => [...held, id]);
-      storeDismissedMessage(deviceStorage(), role, id);
-      send({ kind: 'dismissed', id });
-    },
-    [role, send],
-  );
+  const onDismissMessage = (id: string) => {
+    setDismissed((held) => [...held, id]);
+    storeDismissedMessage(deviceStorage(), role, id);
+    send({ kind: 'dismissed', id });
+  };
   useEffect(() => watchDismissedMessages(window, deviceStorage(), role, setDismissed), [role]);
   const shownMessage = message !== null && !dismissed.includes(message.id) ? message : null;
   // Held in the page's memory alone, not the device's storage as a dismissed message is: a reload
@@ -436,7 +427,7 @@ export function Page({
           {role === 'leader' && <LeaderViewSwitcher leaderView={leaderView} onLeaderView={onLeaderView} />}
         </div>
       )}
-      <NowPlaying live={live} set={snapshot.set} now={now} jump={jump} countIn={countIn} countInNext={snapshot.countInNext} loop={loop} timings={snapshot.songTimings} position={snapshot.position} playing={playing} jumpsMade={snapshot.jumpsMade} jumpMakes={snapshot.jumpMakes} countInBeats={snapshot.countInBeats} passesLeft={snapshot.passesLeft} />
+      <NowPlaying {...snapshot} />
       {controlsLive && (
         <section className="transport" aria-label="Transport">
           <StopButton available={liveReady} send={send} />
