@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { setName, type SongOrder, type StemMap, type Transition, type Transposition } from './build-set.ts';
+import type { EosColour } from './eos.ts';
 import { isKey } from './pads.ts';
 import { writeJsonAtomic } from './set-manifest.ts';
 
@@ -39,7 +40,12 @@ export type RecipeLights = {
   playlist?: string;
   // The song titles, in set order, that Eos took as its song cue labels on the last lights run that succeeded.
   labelled?: string[];
+  // The template's colour in each cue the lights runs on this weekly show gave a colour, or null where it is not known.
+  templateColours?: TemplateColours;
 };
+
+// By cue number and then by colour channel, the red, green and blue the cue had before a run coloured it.
+export type TemplateColours = Record<string, Record<string, EosColour> | null>;
 
 export type RecipeSongChart = {
   chartKey?: string;
@@ -277,7 +283,8 @@ export function parseRecipe(text: string, path: string): { ok: true; recipe: Set
       !isNonEmptyString(raw.lights.showFolder) ||
       !isNonEmptyString(raw.lights.connectionsConfig) ||
       (raw.lights.playlist !== undefined && !isNonEmptyString(raw.lights.playlist)) ||
-      (raw.lights.labelled !== undefined && (!Array.isArray(raw.lights.labelled) || !raw.lights.labelled.every(isNonEmptyString)))
+      (raw.lights.labelled !== undefined && (!Array.isArray(raw.lights.labelled) || !raw.lights.labelled.every(isNonEmptyString))) ||
+      (raw.lights.templateColours !== undefined && !isTemplateColours(raw.lights.templateColours))
     ) {
       return { ok: false, problem: `${path} has an invalid "lights" section.` };
     }
@@ -286,6 +293,7 @@ export function parseRecipe(text: string, path: string): { ok: true; recipe: Set
       connectionsConfig: raw.lights.connectionsConfig,
       ...(raw.lights.playlist === undefined ? {} : { playlist: raw.lights.playlist }),
       ...(raw.lights.labelled === undefined ? {} : { labelled: raw.lights.labelled as string[] }),
+      ...(raw.lights.templateColours === undefined ? {} : { templateColours: raw.lights.templateColours }),
     };
   }
   return {
@@ -410,6 +418,11 @@ function jsonKind(value: unknown): string {
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isTemplateColours(value: unknown): value is TemplateColours {
+  const isColour = (colour: unknown) => Array.isArray(colour) && colour.length === 3 && colour.every((part) => typeof part === 'number');
+  return isObject(value) && Object.values(value).every((cue) => cue === null || (isObject(cue) && Object.values(cue).every(isColour)));
 }
 
 function isStrings(value: unknown): value is string[] {

@@ -176,19 +176,22 @@ is not near black, when the most saturated of those areas is under 5% saturation
 a slide with no background are, when ProPresenter refuses it, or when it cannot be read. ProPresenter gives the
 placeholder for a picture it has not drawn yet, so the mode asks for a picture it did not get again, once a second, up
 to 5 times, and takes the first it gets. A song that still has no picture, and a song with no presentation or playlist
-item of its name in the playlist, keeps the template's colour: on each colour channel the colour its song cue had,
-recorded into the cue so the colour of the song before it does not track into it. Each song cue's label becomes its
-song's title, as the set holds it, and its colour channels take the song's colour, recorded into the cue with Record
-Only, and into each cue of its chain, which keeps its label. For a song that keeps the template's colour, each cue of
-its chain keeps the colour it had. Each cue no chain holds that stands straight after one of a song's cues gets the
-colour it had recorded back into it, since a colour tracks into the cues after it, so a cue no chain reaches keeps the
-template's colour. Then the show is saved, as Shift and Update save it at the keypad. It prints one line per song, its
-number, its title, its cue, and its colour as hue and as red, green and blue with the background file the colour came
-from, or template colour and why; then one line for each cue of a chain, with the song it belongs to; then one line for
-each cue it copied, with the cue it is a copy of, and one more when a follow or a hang was taken off the copy; then one
-warning line for each colour channel at intensity 0 in a song cue, where the colour will not show; then, with a Mac
-with a name, Eos on <name> at <host>:<port> saved the show:, naming the Mac whose
-ETCnomad saved it; and last the path of the show file the save made. A warning never stops the run. It sets no intensity and no channel but the colour channels.
+item of its name in the playlist, keeps the template's colour: on each colour channel the colour its song cue had in the
+template, recorded into the cue so the colour of the song before it does not track into it. The first run on a weekly
+show file keeps that colour in the set's recipe, so a later run gives it back to a cue that has since held another
+song's colour. When the recipe has none, the cue keeps the colour it holds, and the song's line says that the template's
+is not known. Each song cue's label becomes its song's title, as the set holds it, and its colour channels take the
+song's colour, recorded into the cue with Record Only, and into each cue of its chain, which keeps its label. For a song
+that keeps the template's colour, each cue of its chain keeps its own by the same rule. Each cue no chain holds that
+stands straight after one of a song's cues gets the colour it had recorded back into it, since a colour tracks into the
+cues after it, so a cue no chain reaches keeps the template's colour. Then the show is saved, as Shift and Update save
+it at the keypad. It prints one line per song, its number, its title, its cue, and its colour as hue and as red, green
+and blue with the background file the colour came from, or template colour, or colour kept, the template's is not known,
+and why; then one line for each cue of a chain, with the song it belongs to; then one line for each cue it copied, with
+the cue it is a copy of, and one more when a follow or a hang was taken off the copy; then one warning line for each
+colour channel at intensity 0 in a song cue, where the colour will not show; then, with a Mac with a name, Eos on <name>
+at <host>:<port> saved the show:, naming the Mac whose ETCnomad saved it; and last the path of the show file the save
+made. A warning never stops the run. It sets no intensity and no channel but the colour channels.
 When the lights step is not done, one line on stderr says why, exit 1. Nothing is written to Eos with no set built for
 the date, a connections config that names no Eos or no ProPresenter, Eos or ProPresenter not answering, another show
 open in Eos, a command line that does not read LIVE, no cue for song 1 or for a song before one that has a cue, a chain
@@ -510,6 +513,7 @@ async function lights(): Promise<void> {
     proPresenterAgainMs: proPresenterAgain(),
     playlist: values.playlist,
     previousTitles: recorded.ok ? recorded.recipe.lights?.labelled : undefined,
+    templateColours: recorded.ok ? recorded.recipe.lights?.templateColours : undefined,
     lightsPicks: join(appSupport, LIGHTS_PICKS_FILE),
     lightsConfigPath,
   });
@@ -524,6 +528,7 @@ async function lights(): Promise<void> {
         connectionsConfig: connConfig,
         ...(values.playlist === undefined ? {} : { playlist: values.playlist }),
         labelled: run.labelled,
+        templateColours: run.templateColours,
       },
     })).catch((error: unknown) => {
       err(`${LIGHTS_UNRECORDED} ${oneLine(error)}`);

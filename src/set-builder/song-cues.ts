@@ -43,8 +43,9 @@ import { SONG_NUMBER } from './lights-config.ts';
 
 // A song's cue: the song, the cue's number as Eos writes it, and its chain, the numbers of the cues the song cue runs
 // on into, in the order Eos fires them, none for a cue that does not run on. For an extra song the cue is not in the
-// show yet: `copyOf` is the song cue to copy onto that number, and the chain is empty.
-export type SongCue = { song: BuiltSong; cue: string; chain: string[]; copyOf?: SongCue };
+// show yet: `copyOf` is the song cue to copy onto that number, and the chain is empty. `unlabelled` says the cue still
+// has its song cue label, so no run has labelled it since the template, or since a run reset it.
+export type SongCue = { song: BuiltSong; cue: string; chain: string[]; unlabelled: boolean; copyOf?: SongCue };
 
 // Each song's cue, in set order, the restore cues, in list order, and any trailing cues from an
 // earlier run to re-label back to their template song cue label after a song was dropped; or why
@@ -96,7 +97,12 @@ export function findSongCues(
   const missing = lastWithCue < 0 ? songs : songs.filter((_, at) => places[at] === undefined && at < lastWithCue);
   if (missing.length > 0) return { problem: `cue list ${cueList} has no cue labelled ${listed(missing.map((song) => `"${labelOf(song)}" (song ${song.position}, ${song.title})`), 'or')}.` };
 
-  const songCues: SongCue[] = songs.slice(0, lastWithCue + 1).map((song, at) => ({ song, cue: cues[places[at]!]!.number, chain: [] }));
+  const songCues: SongCue[] = songs.slice(0, lastWithCue + 1).map((song, at) => ({
+    song,
+    cue: cues[places[at]!]!.number,
+    chain: [],
+    unlabelled: nameKey(cues[places[at]!]!.label) === nameKey(labelOf(song)),
+  }));
   // The chains. Which song owns each place of the list: every song cue first, so a chain that reaches a song cue is seen
   // whichever of the two songs comes first, then each song's chain, walked from its song cue.
   const owner = new Map<number, SongCue>(songCues.map((songCue, at) => [places[at]!, songCue]));
@@ -162,7 +168,7 @@ export function findSongCues(
       const where = following === undefined ? `after cue ${cueList}/${written(above)}` : `between cue ${cueList}/${written(above)} and cue ${cueList}/${following.number}`;
       return { problem: `cue list ${cueList} has no cue number free ${where} for the copy song ${song.position}, ${song.title}, needs.` };
     }
-    songCues.push({ song, cue: written(number), chain: [], copyOf: source });
+    songCues.push({ song, cue: written(number), chain: [], unlabelled: false, copyOf: source });
     above = number;
   }
   // The restore cues, in the list as it will stand once the copies are in it: each cue no song owns that stands

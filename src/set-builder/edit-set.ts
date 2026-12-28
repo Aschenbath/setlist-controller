@@ -199,14 +199,15 @@ export async function editSet(options: EditOptions): Promise<EditResult> {
       proPresenterAgainMs: options.proPresenterAgainMs ?? PROPRESENTER_AGAIN_MS,
       playlist: recipe.lights.playlist,
       previousTitles: recipe.lights.labelled ?? recipe.songs.map((song) => song.title),
+      templateColours: recipe.lights.templateColours,
       lightsPicks: options.lightsPicks,
       lightsConfigPath: options.lightsConfigPath,
     });
     lightsLines = run.lines;
     lightsProblem = run.problem;
     if (run.problem === undefined) {
-      const { labelled } = run;
-      lightsProblem = await updateRecipe(folder, (next) => (next.lights === undefined ? next : { ...next, lights: { ...next.lights, labelled } })).then(
+      const { labelled, templateColours } = run;
+      lightsProblem = await updateRecipe(folder, (next) => (next.lights === undefined ? next : { ...next, lights: { ...next.lights, labelled, templateColours } })).then(
         () => undefined,
         (error: unknown) => `${LIGHTS_UNRECORDED} ${oneLine(error)}`,
       );

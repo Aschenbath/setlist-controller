@@ -4795,12 +4795,36 @@ Note: The first run of the lights command exits 0, and song 2's line reads templ
 Pins:
 
 ```
-For a song line that reads `template colour`, go on by Template colour.
+For a song line that reads `template colour` or `colour kept, the template's is not known`, go on by Template colour.
 A song line that reads `template colour` kept the colour its song cue has in the template show file, and the words after it say why.
 `no picture`, `the picture cannot be read` or `ProPresenter refused the picture (<status>)`: ProPresenter gave no picture of the song's background to take a colour from.
 Most often the background file the line names is not on this Mac, and Nick copies it to this Mac.
 After his fix, the same lights command runs again on his word, with no new yes.
 A second run on the same weekly show file does no harm: it finds each song cue by its title, copies nothing, and writes each colour again.
+```
+
+## 402-template-colour-not-known
+
+Said on: Saturday 2026-10-17
+Library: none, since the lights alone read no library
+Source: #402 acceptance criterion 2: the lights step cannot know the template's colour, and says so
+Nick says:
+- The lights again.
+
+Listing: none
+
+Command: `pnpm build-set --lights`
+Date line: none
+Question: none: the lights mode runs at once, since the request is the yes, and the skill goes on by its exit code
+
+Note: The lights command exits 0. Song 2 has no picture, an earlier run coloured its cue, and the set's recipe holds no template colour, so its line reads colour kept, the template's is not known. The skill shows the lines as printed and says that the cue can hold another song's colour, and what Nick can do.
+
+Pins:
+
+```
+For a song line that reads `template colour` or `colour kept, the template's is not known`, go on by Template colour.
+A line that reads `colour kept, the template's is not known` has no picture for the same reasons, and the set's recipe has no template colour for the cue, so the cue still has the colour it had, which can be another song's.
+Say so: Nick gives the song a picture as above, or sets the colour by hand in ETCnomad and saves the show.
 ```
 
 ## 504-lights-alone
