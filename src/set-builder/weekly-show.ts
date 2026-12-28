@@ -1,5 +1,5 @@
 import { open, readdir, readFile, rm } from 'node:fs/promises';
-import { basename, join } from 'node:path';
+import { basename, join, win32 } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import type { LightsConfig } from './lights-config.ts';
 
@@ -53,6 +53,18 @@ export async function makeWeeklyShow({ showFolder, config, date }: { showFolder:
 export async function newestWeeklyShow({ showFolder, config, date }: { showFolder: string; config: LightsConfig; date: string }): Promise<string | undefined> {
   const name = await newestShow(showFolder, `${config.weeklyShowNamePrefix} ${date}`);
   return name === undefined ? undefined : join(showFolder, name);
+}
+
+// Whether `open`, the path of the show open in an Eos on another computer, is the weekly show file `weekly` or a later
+// save of it. That computer has a show folder of its own, and a save there makes no file here, so the paths can never be
+// the same and the name alone decides: a weekly show file of the date, saved at the time of `weekly` or after it. An
+// older one is last build's, and any other name is another show. The path is the other computer's, so its separators
+// can be Windows's.
+export function isWeeklyShowElsewhere(open: string, weekly: string, { config, date }: { config: LightsConfig; date: string }): boolean {
+  const wanted = `${config.weeklyShowNamePrefix} ${date}`.toLowerCase();
+  const openTime = saveTimeOf(win32.basename(open), wanted);
+  const weeklyTime = saveTimeOf(basename(weekly), wanted);
+  return openTime !== undefined && weeklyTime !== undefined && openTime >= weeklyTime;
 }
 
 // The lines that name a weekly show file and the three steps that open it in ETCnomad, for the build to print after the
