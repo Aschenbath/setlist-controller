@@ -159,6 +159,25 @@ describe("a held count-in's step", () => {
   });
 });
 
+describe('a step in Safari before iPadOS 15.4', () => {
+  // Runs `step` with no Array.prototype.findLastIndex, as in that Safari, and puts it back.
+  function withoutFindLastIndex<T>(step: () => T): T {
+    const own = Object.getOwnPropertyDescriptor(Array.prototype, 'findLastIndex')!;
+    Reflect.deleteProperty(Array.prototype, 'findLastIndex');
+    try {
+      return step();
+    } finally {
+      Object.defineProperty(Array.prototype, 'findLastIndex', own);
+    }
+  }
+
+  it('Previous goes to the nearest section before that is not skipped, in the song and with a count-in held', () => {
+    const set = skipping([1, 2]);
+    expect(withoutFindLastIndex(() => stepTarget(set, at(1, 3), 44, 'previous', false))).toEqual(at(1, 1));
+    expect(withoutFindLastIndex(() => countInStep(set.songs[0]!, 3, 'previous', 'end'))).toBe(1);
+  });
+});
+
 describe('a step across a song boundary', () => {
   it("goes from the last section of a song with no End cue to the next song's first section, only with across", () => {
     expect(stepTarget(SET, at(2, 2), 100, 'next', true)).toEqual(at(3, 1));
