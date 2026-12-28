@@ -5,31 +5,15 @@ import { useHold } from './hold.ts';
 import { onChoice, openQuestion } from './pick-question.ts';
 import { CheckResult } from './PreServiceCheck.tsx';
 
-// The producer's view of the connection targets, such as ProPresenter, on the producer page only.
-// One row per target: its label, whether it is online, whether it is armed, disarmed or paused and
-// why, Arm and Disarm, Fire again, the target's own manual buttons, then the choice it asks the
-// producer to pick, such as ProPresenter's playlist, as a labelled select with a line naming the pick,
-// enabled as its buttons are and only while the server knows a set, since a pick is kept for a set:
-// with none, the line says the pick waits for the set from Live. A pick that does not depend on the
-// set, such as the lights' Mac, is enabled whenever the page is connected, the row offline and no set
-// known included, so the producer can move the lights off a Mac that died. A choice that carries a
-// question, such as each of the lights' Macs, asks it before it is sent, and a cancel sends nothing;
-// any other choice, such as a playlist, is sent at once. Then under them any problem the target
-// reports reaching it, such as a connect that failed, online or offline, and then its pre-service
-// check. Arm is enabled while the target is disarmed or paused, Disarm while it is armed or paused.
-// Fire again and the target's own buttons are enabled while it is online, whatever its arm state,
-// since neither changes it, except a button the target greys, such as Stop recording with nothing to
-// stop. Under the check, whatever read-only state the target reports, such as its
-// live cue, in full, then the read-only list it reports under that, such as its cue list, capped in
-// height and scrolled, so a long list neither hides the state lines above it nor pushes the rows
-// below off the screen. The list line the target marks, such as its live cue's, is marked, and the
-// list scrolls itself, never the page, to put it at the top of the box. Under those, how late the cues reach it once one has: the last and the
-// median, and the same for when it acted on them, for a target that reports it. Every button is disabled while the
-// page is not connected. An offline row shows red, as Live not connected does, and so does an online row
-// with a problem, such as a recording that could not start. A target the
-// connections config file disabled shows red too, as not configured with its problems, and has no
-// buttons, since it can never follow the set. A problem with the file itself, which started no
-// target, stands where the rows would be.
+// The connection targets, one row each, on the producer page only. Fire again and the target's own
+// buttons are enabled while it is online, whatever its arm state, since neither changes it. A pick is
+// kept for a set, so it waits for one, except a pick that does not depend on the set, such as the
+// lights' Mac: that one is enabled with the row offline too, so the producer can move the lights off a
+// Mac that died. The list, such as the cue list, sits under the state lines and is capped in height,
+// so a long one neither hides those lines nor pushes the rows below off the screen. An
+// online row with a problem, such as a recording that could not start, shows red, as an offline row
+// does. A target the connections config file disabled has no buttons, since it can never follow the
+// set.
 export function ConnectionsPanel({
   connections,
   problems,
