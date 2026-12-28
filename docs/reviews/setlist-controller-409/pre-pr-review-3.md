@@ -121,3 +121,35 @@ Keep the single-write table and add one compact case with one store. Save both n
 ## Verdict
 
 Three MEDIUM merge blockers, zero CRITICAL, HIGH or LOW. Restore the three independent assertions and rerun each proof and the normal checks before merge. No production changes are required.
+
+## Remediation: 2026-12-28
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `a7db630c` | `page-cuts.sh capo` exits 0: the restored row and the old test both fail with the fault | 0 | fixed |
+| 2 (MEDIUM) | `09258f27` | `page-cuts.sh numbers` exits 0, in the same way | 0 | fixed |
+| 3 (MEDIUM) | `be9085ab` | `page-cuts.sh display` exits 0, in the same way | 0 | fixed |
+
+### The other pairs of inputs
+
+Each finding is a mistake that shows only when two inputs meet: a capo and a second key, numbers and a null key, two parts
+that each save a display. A sweep of single small edits seldom makes such a mistake. So 29 faults of that kind were
+written by hand from the removed cases in the chart, device settings, hold, setup screen, page and producer tests, the three findings
+included, and run against this branch.
+
+- One was not a usable edit.
+- 12 were caught by the tests that stayed.
+- 13 escaped and each has its removed case back: the three findings, and ten more in `93fdd34c` (an empty key and a key of
+  spaces for the chart, an empty stems key, a key change or two unreadable keys with numbers on, the lyrics with numbers
+  on, numbers with a capo in one key, a capo for each song, the Count Off in the strip, and the End of a later song).
+- 3 still escape. The old tests of the release guard miss one too. One treats the key of Bb alone in a way no code path
+  does. One gives the flags route a method check of its own, where all these routes share one function that the foot
+  pedal's test holds.
+
+`pnpm test` has 4086 tests passed and 7 skipped, and lint and the type check pass. A first run of the second half had three
+timeouts in files this branch does not touch, with the machine at a load average of 263. The three files passed by
+themselves and the whole half passed with three workers.
+
+## Approach decisions
+
+- A case that alone puts two inputs together comes back as a row of its table, or as the test it was.
