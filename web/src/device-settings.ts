@@ -14,26 +14,37 @@ export type Part = (typeof PARTS)[number];
 // The part of the browser's localStorage the settings use, so a test can hand in its own.
 export type DeviceStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
+// What the device holds at the key: null with nothing stored, undefined with no storage or one that
+// cannot be read.
+function readKey(storage: DeviceStorage | undefined, key: string): string | null | undefined {
+  try {
+    return storage?.getItem(key);
+  } catch {
+    return undefined;
+  }
+}
+
+// Stores the value, or forgets the key for null.
+function storeKey(storage: DeviceStorage | undefined, key: string, value: string | null): void {
+  try {
+    if (value === null) storage?.removeItem(key);
+    else storage?.setItem(key, value);
+  } catch {
+    // A device that cannot store remembers nothing past this visit.
+  }
+}
+
 const PART_KEY = 'setlist-controller.part';
 
 // The stored part, or null for no part: nothing stored, a value that is not a part, or no storage.
 export function readPart(storage: DeviceStorage | undefined): Part | null {
-  try {
-    const value = storage?.getItem(PART_KEY);
-    return PARTS.find((part) => part === value) ?? null;
-  } catch {
-    return null;
-  }
+  const value = readKey(storage, PART_KEY);
+  return PARTS.find((part) => part === value) ?? null;
 }
 
 // Stores the part, or forgets it for No part.
 export function storePart(storage: DeviceStorage | undefined, part: Part | null): void {
-  try {
-    if (part === null) storage?.removeItem(PART_KEY);
-    else storage?.setItem(PART_KEY, part);
-  } catch {
-    // A device that cannot store keeps the part for this visit only.
-  }
+  storeKey(storage, PART_KEY, part);
 }
 
 // How the chart view draws a song's lines: the chords over the lyrics, the lyrics alone, or the section
@@ -59,21 +70,13 @@ const displayKey = (part: Part) => `setlist-controller.display.${part}`;
 // The display stored for the part, else the part's default: nothing stored, a value that is not a
 // display, or no storage.
 export function readDisplay(storage: DeviceStorage | undefined, part: Part): Display {
-  try {
-    const value = storage?.getItem(displayKey(part));
-    return DISPLAYS.find((display) => display.value === value)?.value ?? defaultDisplay(part);
-  } catch {
-    return defaultDisplay(part);
-  }
+  const value = readKey(storage, displayKey(part));
+  return DISPLAYS.find((display) => display.value === value)?.value ?? defaultDisplay(part);
 }
 
 // Stores the display for the part.
 export function storeDisplay(storage: DeviceStorage | undefined, part: Part, display: Display): void {
-  try {
-    storage?.setItem(displayKey(part), display);
-  } catch {
-    // A device that cannot store keeps the display for this visit only.
-  }
+  storeKey(storage, displayKey(part), display);
 }
 
 // How the chart view lays out the set: the song the playhead is in, which changes song when the next
@@ -89,20 +92,12 @@ const VIEW_KEY = 'setlist-controller.view';
 
 // The stored view, else This song: nothing stored, a value that is not a view, or no storage.
 export function readView(storage: DeviceStorage | undefined): View {
-  try {
-    const value = storage?.getItem(VIEW_KEY);
-    return VIEWS.find((view) => view.value === value)?.value ?? 'song';
-  } catch {
-    return 'song';
-  }
+  const value = readKey(storage, VIEW_KEY);
+  return VIEWS.find((view) => view.value === value)?.value ?? 'song';
 }
 
 export function storeView(storage: DeviceStorage | undefined, view: View): void {
-  try {
-    storage?.setItem(VIEW_KEY, view);
-  } catch {
-    // A device that cannot store keeps the view for this visit only.
-  }
+  storeKey(storage, VIEW_KEY, view);
 }
 
 // The chart text's size in steps, each a scale on the chart's own text sizes, so a phone can read it
@@ -121,20 +116,12 @@ const FONT_SIZE_KEY = 'setlist-controller.font-size';
 
 // The stored font size, else Medium: nothing stored, a value that is not a step, or no storage.
 export function readFontSize(storage: DeviceStorage | undefined): FontSize {
-  try {
-    const value = storage?.getItem(FONT_SIZE_KEY);
-    return FONT_SIZES.find((size) => size.value === value)?.value ?? 'medium';
-  } catch {
-    return 'medium';
-  }
+  const value = readKey(storage, FONT_SIZE_KEY);
+  return FONT_SIZES.find((size) => size.value === value)?.value ?? 'medium';
 }
 
 export function storeFontSize(storage: DeviceStorage | undefined, size: FontSize): void {
-  try {
-    storage?.setItem(FONT_SIZE_KEY, size);
-  } catch {
-    // A device that cannot store keeps the font size for this visit only.
-  }
+  storeKey(storage, FONT_SIZE_KEY, size);
 }
 
 // That the device has shown the Auto-Lock tip, which it shows once.
@@ -151,11 +138,7 @@ export function readTipShown(storage: DeviceStorage | undefined): boolean {
 }
 
 export function storeTipShown(storage: DeviceStorage | undefined): void {
-  try {
-    storage?.setItem(TIP_KEY, 'shown');
-  } catch {
-    // A device that cannot store shows the tip again at its next open.
-  }
+  storeKey(storage, TIP_KEY, 'shown');
 }
 
 // How the chart view names a chord: by its letters, or by its Nashville number from the stems key's
@@ -171,20 +154,12 @@ const CHORD_NAMES_KEY = 'setlist-controller.chord-names';
 
 // The stored chord names, else Letters: nothing stored, a value that is not a choice, or no storage.
 export function readChordNames(storage: DeviceStorage | undefined): ChordNames {
-  try {
-    const value = storage?.getItem(CHORD_NAMES_KEY);
-    return CHORD_NAMES.find((choice) => choice.value === value)?.value ?? 'letters';
-  } catch {
-    return 'letters';
-  }
+  const value = readKey(storage, CHORD_NAMES_KEY);
+  return CHORD_NAMES.find((choice) => choice.value === value)?.value ?? 'letters';
 }
 
 export function storeChordNames(storage: DeviceStorage | undefined, chordNames: ChordNames): void {
-  try {
-    storage?.setItem(CHORD_NAMES_KEY, chordNames);
-  } catch {
-    // A device that cannot store keeps the chord names for this visit only.
-  }
+  storeKey(storage, CHORD_NAMES_KEY, chordNames);
 }
 
 // The capos the chart view offers on a song, 0 for no capo.
@@ -197,22 +172,13 @@ const capoKey = (title: string) => `setlist-controller.capo.${nameKey(title)}`;
 // The capo stored for the song, else no capo: nothing stored, a value that is not 1 to 7, or no
 // storage.
 export function readCapo(storage: DeviceStorage | undefined, title: string): number {
-  try {
-    const value = storage?.getItem(capoKey(title));
-    return CAPOS.find((capo) => capo > 0 && String(capo) === value) ?? 0;
-  } catch {
-    return 0;
-  }
+  const value = readKey(storage, capoKey(title));
+  return CAPOS.find((capo) => capo > 0 && String(capo) === value) ?? 0;
 }
 
 // Stores the capo for the song, or forgets it for no capo.
 export function storeCapo(storage: DeviceStorage | undefined, title: string, capo: number): void {
-  try {
-    if (capo === 0) storage?.removeItem(capoKey(title));
-    else storage?.setItem(capoKey(title), String(capo));
-  } catch {
-    // A device that cannot store keeps the capo for this visit only.
-  }
+  storeKey(storage, capoKey(title), capo === 0 ? null : String(capo));
 }
 
 // Which view the leader page opens on: the Sunday Setlist view (default), or the whole-set
@@ -229,20 +195,12 @@ const LEADER_VIEW_KEY = 'setlist-controller.leader-view';
 // The stored leader view, else Setlist: nothing stored, a value that is not a leader view, or no
 // storage.
 export function readLeaderView(storage: DeviceStorage | undefined): LeaderView {
-  try {
-    const value = storage?.getItem(LEADER_VIEW_KEY);
-    return LEADER_VIEWS.find((choice) => choice.value === value)?.value ?? 'setlist';
-  } catch {
-    return 'setlist';
-  }
+  const value = readKey(storage, LEADER_VIEW_KEY);
+  return LEADER_VIEWS.find((choice) => choice.value === value)?.value ?? 'setlist';
 }
 
 export function storeLeaderView(storage: DeviceStorage | undefined, view: LeaderView): void {
-  try {
-    storage?.setItem(LEADER_VIEW_KEY, view);
-  } catch {
-    // A device that cannot store keeps the leader view for this visit only.
-  }
+  storeKey(storage, LEADER_VIEW_KEY, view);
 }
 
 // The ID the hub knows the device by (src/shared/devices.ts), made on its first visit and kept, so the
@@ -261,18 +219,10 @@ export function newClientId(): string {
 // device that cannot store gets a new one for this visit.
 export function readClientId(storage: DeviceStorage | undefined, role: Role, make: () => string = newClientId): string {
   const key = `${CLIENT_ID_KEY}.${role}`;
-  try {
-    const value = storage?.getItem(key);
-    if (isClientId(value)) return value;
-  } catch {
-    // Made for this visit below.
-  }
+  const value = readKey(storage, key);
+  if (isClientId(value)) return value;
   const made = make();
-  try {
-    storage?.setItem(key, made);
-  } catch {
-    // A device that cannot store is a new device at its next visit.
-  }
+  storeKey(storage, key, made);
   return made;
 }
 
@@ -282,12 +232,7 @@ const DEVICE_NAME_KEY = 'setlist-controller.device-name';
 
 // The stored name, trimmed, or null for none: nothing stored, a blank value, or no storage.
 export function readDeviceName(storage: DeviceStorage | undefined): string | null {
-  try {
-    const value = storage?.getItem(DEVICE_NAME_KEY)?.trim();
-    return value ? value : null;
-  } catch {
-    return null;
-  }
+  return readKey(storage, DEVICE_NAME_KEY)?.trim() || null;
 }
 
 // Calls onName with the stored name each time another tab stores one or clears the storage, so every
@@ -303,13 +248,7 @@ export function watchDeviceName(page: EventTarget, storage: DeviceStorage | unde
 
 // Stores the name, or forgets it for a blank one, so the device goes by its default again.
 export function storeDeviceName(storage: DeviceStorage | undefined, name: string): void {
-  try {
-    const trimmed = name.trim();
-    if (trimmed === '') storage?.removeItem(DEVICE_NAME_KEY);
-    else storage?.setItem(DEVICE_NAME_KEY, trimmed);
-  } catch {
-    // A device that cannot store keeps the name for this visit only.
-  }
+  storeKey(storage, DEVICE_NAME_KEY, name.trim() || null);
 }
 
 // The name a device goes by until its user types one: the leader's or the producer's role, else the
@@ -348,10 +287,6 @@ export function watchDismissedMessages(page: EventTarget, storage: DeviceStorage
 }
 
 export function storeDismissedMessage(storage: DeviceStorage | undefined, role: Role, id: string): void {
-  try {
-    const kept = [...readDismissedMessages(storage, role).filter((held) => held !== id), id].slice(-MAX_DISMISSED_MESSAGES);
-    storage?.setItem(`${DISMISSED_MESSAGES_KEY}.${role}`, JSON.stringify(kept));
-  } catch {
-    // A device that cannot store shows the message again at its next open.
-  }
+  const kept = [...readDismissedMessages(storage, role).filter((held) => held !== id), id].slice(-MAX_DISMISSED_MESSAGES);
+  storeKey(storage, `${DISMISSED_MESSAGES_KEY}.${role}`, JSON.stringify(kept));
 }

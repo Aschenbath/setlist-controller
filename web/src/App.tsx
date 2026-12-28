@@ -11,12 +11,14 @@ import type { ProducerSnapshot, Snapshot } from '../../src/shared/snapshot.ts';
 import { AutoLockTip } from './AutoLockTip.tsx';
 import { watchBattery, type BatteryNavigator } from './battery.ts';
 import { ChartView } from './ChartView.tsx';
-import { ChordNamesPicker } from './ChordNamesPicker.tsx';
 import { ClickButton } from './ClickButton.tsx';
 import { ConnectionsPanel } from './ConnectionsPanel.tsx';
 import { CountInButton } from './CountInButton.tsx';
 import {
+  CHORD_NAMES,
+  DISPLAYS,
   FONT_SIZES,
+  VIEWS,
   defaultDeviceName,
   defaultDisplay,
   readCapo,
@@ -52,10 +54,8 @@ import {
 } from './device-settings.ts';
 import { DeviceNameField } from './DeviceNameField.tsx';
 import { DevicesPanel } from './DevicesPanel.tsx';
-import { DisplayPicker } from './DisplayPicker.tsx';
 import { formatSeconds, setSeconds, songSeconds } from './durations.ts';
 import { FadeOutButton } from './FadeOutButton.tsx';
-import { FontSizePicker } from './FontSizePicker.tsx';
 import { JumpTargets } from './JumpTargets.tsx';
 import { LeaderViewSwitcher } from './LeaderViewSwitcher.tsx';
 import { MessageBanner } from './MessageBanner.tsx';
@@ -71,6 +71,7 @@ import { SectionControls } from './SectionControls.tsx';
 import { jumpsMadeIn } from './section-names.ts';
 import { marksOf, sectionState } from './section-state.ts';
 import { connectToServer, type ServerConnection } from './server-connection.ts';
+import { SettingPicker } from './SettingPicker.tsx';
 import { Setup } from './Setup.tsx';
 import { SongHeading } from './SongHeading.tsx';
 import { SongStepButton } from './SongStepButton.tsx';
@@ -78,7 +79,6 @@ import { StageStatusLine } from './StageStatusLine.tsx';
 import { StopButton } from './StopButton.tsx';
 import { TimelineBoundary } from './TimelineBoundary.tsx';
 import { TimelineView } from './TimelineView.tsx';
-import { ViewPicker } from './ViewPicker.tsx';
 
 export function App() {
   const { role, socketPath } = pageRole(location.pathname);
@@ -111,23 +111,11 @@ export function App() {
     [part],
   );
   // The chart view's layout and text size, one each for the device whatever the part.
-  const [view, setView] = useState(() => readView(deviceStorage()));
-  const onView = useCallback((picked: View) => {
-    setView(picked);
-    storeView(deviceStorage(), picked);
-  }, []);
-  const [fontSize, setFontSize] = useState(() => readFontSize(deviceStorage()));
-  const onFontSize = useCallback((picked: FontSize) => {
-    setFontSize(picked);
-    storeFontSize(deviceStorage(), picked);
-  }, []);
+  const [view, onView] = useSetting(readView, storeView);
+  const [fontSize, onFontSize] = useSetting(readFontSize, storeFontSize);
   // The chord names, one for the device, and each song's capo, kept by its title as the name rule
   // reads it: read from the device the first time a song asks, and stored on every change.
-  const [chordNames, setChordNames] = useState(() => readChordNames(deviceStorage()));
-  const onChordNames = useCallback((picked: ChordNames) => {
-    setChordNames(picked);
-    storeChordNames(deviceStorage(), picked);
-  }, []);
+  const [chordNames, onChordNames] = useSetting(readChordNames, storeChordNames);
   const [capos, setCapos] = useState<ReadonlyMap<string, number>>(() => new Map());
   // The capos read from the device, each once.
   const stored = useRef(new Map<string, number>());
@@ -148,11 +136,7 @@ export function App() {
   }, []);
 
   // The leader page's Setlist / Timeline choice, persisted per device; ignored on other pages.
-  const [leaderView, setLeaderView] = useState<LeaderView>(() => readLeaderView(deviceStorage()));
-  const onLeaderView = useCallback((picked: LeaderView) => {
-    setLeaderView(picked);
-    storeLeaderView(deviceStorage(), picked);
-  }, []);
+  const [leaderView, onLeaderView] = useSetting(readLeaderView, storeLeaderView);
 
   // The Auto-Lock tip, on the view-only page of a device that has not shown it yet. Read once, so it
   // stays for the visit once the device marks it shown.
@@ -229,6 +213,16 @@ function deviceStorage(): DeviceStorage | undefined {
   } catch {
     return undefined;
   }
+}
+
+// A setting read once from the device, and stored on every change.
+function useSetting<T>(read: (storage: DeviceStorage | undefined) => T, store: (storage: DeviceStorage | undefined, value: T) => void) {
+  const [value, setValue] = useState(() => read(deviceStorage()));
+  const onPick = (picked: T) => {
+    setValue(picked);
+    store(deviceStorage(), picked);
+  };
+  return [value, onPick] as const;
 }
 
 // The leader page, the producer page or the view-only page, once the server has sent a snapshot. The
@@ -386,10 +380,10 @@ export function Page({
       <main className="chart-page" style={style}>
         {pageTop}
         {picker}
-        <DisplayPicker display={shownDisplay} onDisplay={onDisplay} />
-        {shownDisplay === 'chords-over-lyrics' && <ChordNamesPicker chordNames={chordNames} onChordNames={onChordNames} />}
-        <ViewPicker view={view} onView={onView} />
-        <FontSizePicker fontSize={fontSize} onFontSize={onFontSize} />
+        <SettingPicker name="display" label="Display" choices={DISPLAYS} value={shownDisplay} onPick={onDisplay} />
+        {shownDisplay === 'chords-over-lyrics' && <SettingPicker name="chord-names" label="Chord names" choices={CHORD_NAMES} value={chordNames} onPick={onChordNames} />}
+        <SettingPicker name="view" label="View" choices={VIEWS} value={view} onPick={onView} />
+        <SettingPicker name="font-size" label="Font size" choices={FONT_SIZES} value={fontSize} onPick={onFontSize} />
         {autoLockTip}
         {nameField}
         {live === 'not-connected' && <LiveNotConnected />}
