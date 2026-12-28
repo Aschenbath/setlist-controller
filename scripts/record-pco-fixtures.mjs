@@ -15,7 +15,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { readToken, tokenFilePath, USER_AGENT } from '../src/set-builder/plan-reader.ts';
+import { API_BASE as API, readToken, tokenFilePath, USER_AGENT } from '../src/set-builder/plan-reader.ts';
 
 const { values } = parseArgs({
   options: {
@@ -29,7 +29,6 @@ if (values.plan.length === 0 && values.date.length === 0) {
   process.exit(2);
 }
 
-const API = 'https://api.planningcenteronline.com/services/v2';
 const OUT = resolve(import.meta.dirname, '../dist/pco-raw');
 mkdirSync(OUT, { recursive: true });
 
@@ -86,11 +85,6 @@ for (const { type, plan, date } of found) {
   console.log(`plan ${plan.id} in ${type.id} ${type.attributes.name.trim()}, ${date}, "${plan.attributes.title ?? ''}"`);
   const items = await getAll(`/service_types/${type.id}/plans/${plan.id}/items?include=song,key,arrangement&per_page=100`);
   console.log(`  items: ${items.map((i) => `${i.attributes.item_type}:${i.attributes.title.trim()}`).join(' | ')}`);
-  // Item notes: try the include first, then each item's own notes, so the fixture shows which one the API answers.
   await get(`/service_types/${type.id}/plans/${plan.id}/items?include=item_notes&per_page=100`);
-  for (const item of items) {
-    const notes = await get(`/service_types/${type.id}/plans/${plan.id}/items/${item.id}/item_notes`);
-    if (notes?.data?.length) console.log(`  notes on "${item.attributes.title.trim()}": ${notes.data.length}`);
-  }
 }
 for (const id of wanted) if (!found.some(({ plan }) => plan.id === id)) console.log(`plan ${id} not found in any service type`);

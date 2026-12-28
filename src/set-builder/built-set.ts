@@ -1,13 +1,13 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { parseSet } from '../server/set-parser.ts';
 import { songTitle } from '../shared/snapshot.ts';
-import { child, childElements, readAls, valueOf } from './als.ts';
+import { child, readAls } from './als.ts';
 import { setFolder, setName } from './build-set.ts';
+import { setSongs } from './set-durations.ts';
 
 // The songs of the set built for a date, read back from its Live set, <output root>/<date> <weekday>/<date>
 // <weekday>.als, where the build wrote it. The set manifest cannot say them: it is one file with no date, and every build
-// replaces it. The locators are read as the server reads them from Live (parseSet), so a song's title here is the very
+// replaces it. The locators are read as the server reads them from Live (setSongs), so a song's title here is the very
 // string the server's lights match a cue's label by, and a song whose Count Off carries no title reads as "Song <n>", as
 // it does there.
 
@@ -21,9 +21,7 @@ export async function readBuiltSet(outputRoot: string, date: string): Promise<{ 
   if (!existsSync(path)) return { ok: false, problem: `no set is built for ${date}, since ${path} is not there. Build the set, then run the lights step again.` };
   let songs: BuiltSong[];
   try {
-    const locators = childElements(child((await readAls(path)).root, 'LiveSet', 'Locators', 'Locators'), 'Locator');
-    const cuePoints = locators.map((locator) => ({ name: valueOf(locator, 'Name'), time: Number(valueOf(locator, 'Time')) }));
-    songs = parseSet(cuePoints).songs.map((song, index) => ({ position: index + 1, title: songTitle(song) }));
+    songs = setSongs(child((await readAls(path)).root, 'LiveSet')).map((song, index) => ({ position: index + 1, title: songTitle(song) }));
   } catch (error) {
     const cause = (error instanceof Error ? error.message : String(error)).replace(/\s*\n\s*/g, ' ').replace(/\.$/, '');
     return { ok: false, problem: `the set built for ${date}, ${path}, cannot be read: ${cause}.` };

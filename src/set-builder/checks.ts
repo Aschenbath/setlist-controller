@@ -2,15 +2,12 @@ import { valueOf, type Element } from './als.ts';
 import type { StemMap, Transition } from './build-set.ts';
 import type { Pad } from './pads.ts';
 import { hasStartingValues, mainEvents, type Song, type SongTrack } from './song.ts';
+import { listed } from './song-cues.ts';
 import { padTrack, stemTargets, type SharedName, type Target } from './template.ts';
 import { findEnding, findIntro, onBarLine, padAudio, ringingBeat, silenceAfter } from './timeline.ts';
 
 // The checks of the template and each song against the stem map. Each problem is one line the operator can act on.
 
-// Each map name the template lacks, in map order, then each template group or single track the map lacks, in
-// template track order, then each name more than one template group, or single track, carries, and each name a group
-// and a single track share, in template track order (sharedTargetNames), then each stem the map lists under more than
-// one target, in map order (repeatedStemProblems).
 export function templateProblems(targets: Map<string, Target>, stemMap: StemMap, sharedNames: SharedName[]): string[] {
   return [
     ...Object.keys(stemMap)
@@ -39,10 +36,7 @@ function repeatedStemProblems(stemMap: StemMap): string[] {
   }
   return [...targetsOf]
     .filter(([, targets]) => targets.size > 1)
-    .map(([stem, targets]) => {
-      const names = [...targets];
-      return `The stem map lists the stem "${stem}" under ${names.slice(0, -1).join(', ')} and ${names.at(-1)}.`;
-    });
+    .map(([stem, targets]) => `The stem map lists the stem "${stem}" under ${listed([...targets], 'and')}.`);
 }
 
 // A template with no PAD track, when the build asks for a pad. A build with no pad needs none.
@@ -112,10 +106,8 @@ export const FILE_FADE_OUT_SECONDS = 20;
 
 // Each pad's problem, in service order: a pad after a song with no locator named Ending, where its clip starts, named once
 // for the song; else a pad file too short for its clip (padAudio) and FILE_FADE_OUT_SECONDS after it. The file is left
-// unchecked when the clip cannot be measured: for a pad whose file could not be found or read, whose own problem names
-// it; when the song or the holder has no starting tempo or meter; when the song after the pad stands in the service with
-// its own problem; or when it has no Intro (introProblems). A problem calls the song at a position by its number
-// (numberOf).
+// unchecked when the clip cannot be measured: a file, a song or an Intro that is missing has its own problem, and
+// placement throws on a song with no starting tempo or meter.
 export function padProblems(
   service: (Song | undefined)[],
   transitions: Partial<Record<number, Transition>>,
@@ -189,9 +181,7 @@ function holdsAt(song: Song, ending: number, next: Song, start: number, rightBef
 // of an earlier song (`earlier`, ringingSongs) that still holds a track where the song starts, and one for each of the
 // song's own stems. The problem names the songs from the earliest one that holds a track in the group, or the song right
 // before when none before it does, through `started`, with each one's share. Single tracks are left out: the overlap cuts
-// the click and the guide on the Ending, so they never ring. A target the template lacks is left out: its template
-// problem already names it. Each count leaves out a stem the map lists under more than one target, whose repeated-stem
-// problem names it.
+// the click and the guide on the Ending, so they never ring.
 function slotProblems(started: Song, earlier: RingingSong[], targets: Map<string, Target>, stemMap: StemMap): string[] {
   const targetOf = stemTargets(stemMap);
   return Object.keys(stemMap).flatMap((name) => {

@@ -1,27 +1,15 @@
 import type { SectionFlags } from '../shared/locator-flags.ts';
 import { valueOf, type Element } from './als.ts';
 import type { Transition } from './build-set.ts';
-import { barAfter, barLength, barLineAtOrAfter, roundUpToBar, type Meter } from './meter.ts';
+import { barAfter, barLength, barLineAtOrAfter, type Meter } from './meter.ts';
 import { mainEvents, type Song } from './song.ts';
 import { secondsBetween } from './tempo.ts';
 
-// Places the songs end to end. Song 1 starts at beat 0. Each song hands off to the next at a set beat, its handoff,
-// where the next song's starting tempo and meter come in, by the transition after it:
-// - a gap: the song's end point is the later of its audio end and its End; the handoff is the first bar line at or
-//   after that end point, walked through the song's own meter changes, counting an audio end at most the tolerance
-//   past a bar line as on it (onOrNextBarLine), and the next song starts 4 bars of its own starting meter later.
-// - an overlap: the song's End moves onto its Ending locator, which is the handoff, and the next song's Count Off
-//   starts there, over the song's last bars.
-// - a pad: the handoff is the Pad locator, the first bar line at or after the song's audio end, walked through the
-//   song's own meter, counting an audio end at most the tolerance past a bar line as on it (onOrNextBarLine), and the
-//   Pad section after it lasts PAD_SECONDS in beats at the next song's starting tempo, rounded down to whole bars of the
-//   next song's starting meter. The song's End moves to the section's end, where the next song's Count Off starts. The
-//   pad clip starts earlier, on the song's Ending, under its last bars.
-// The last song hands off to no song, so its transition is a pad or none. A pad after it is placed as one between
-// songs, but its handoff steps back to the song's own starting tempo and meter, which its Pad section holds and is
-// sized by, and a fade of PAD_OUT_BARS of that meter follows the section: the song's End moves to the end of the fade.
-// The built set's meter is each song's own up to its handoff, then the next song's, so its bars are counted song by
-// song.
+// Places the songs end to end, song 1 at beat 0. Each song hands off to the next at a set beat, its handoff, where the
+// next song's starting tempo and meter come in: the first bar line at or after its end before a gap, its Ending before
+// an overlap, and its Pad locator before a pad. A pad after the last song hands off to no song, so its handoff steps
+// back to the song's own starting tempo and meter. The built set's meter is each song's own up to its handoff, so its
+// bars are counted song by song.
 
 export type PlacedSong = {
   song: Song;
@@ -129,11 +117,8 @@ function onOrNextBarLine(point: number, meter: Meter): { bar: number; passed: nu
   return barLineAtOrAfter(point - ON_BAR_LINE_TOLERANCE, meter);
 }
 
-// The Pad section after `song`, before `next`, or after the last song when `next` is undefined. Its Pad locator is the
-// first bar line at or after the song's audio end (onOrNextBarLine), and it holds the starting tempo and meter of the
-// holder, the next song, or after the last song, the song itself: PAD_SECONDS in beats at that tempo, rounded down to
-// whole bars of that meter. After the last song, PAD_OUT_BARS of that meter follow it. buildSet has already stopped on a
-// pad after a song with no Ending (padProblems).
+// The Pad section after `song`, before `next`, or after the last song when `next` is undefined. buildSet has already
+// stopped on a pad after a song with no Ending (padProblems).
 function padSection(song: Song, next: Song | undefined): PadSection {
   const at = onOrNextBarLine(song.audioEnd, meterOf(song)).bar;
   const ending = findEnding(song);
@@ -190,7 +175,7 @@ export function findEnding(song: Song): number | undefined {
 // Count Off starts on it, and the next song's start bar counts the song's bars up to it. The song must have a starting
 // meter (hasStartingValues).
 export function onBarLine(song: Song, beat: number): boolean {
-  return roundUpToBar(beat, meterOf(song)) === beat;
+  return barLineAtOrAfter(beat, meterOf(song)).bar === beat;
 }
 
 // The Time of the song's Intro, in its own beats, where an overlap's ringing clips and a pad clip start to fade

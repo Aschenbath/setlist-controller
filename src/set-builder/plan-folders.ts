@@ -4,14 +4,11 @@ import { isKey, KEY_GRAMMAR, sameKey, songKey, songNoteKey } from './pads.ts';
 import type { PlanSong } from './plan-reader.ts';
 import type { Skipped } from './plan-transitions.ts';
 import { songTitle } from './song.ts';
+import { listed as joined } from './song-cues.ts';
 
-// Each plan song's library folder: the folders whose title, the text before the folder name's first hyphen, is the plan
-// song's title under the name rule, and among those the one whose folder name writes the plan's key, an enharmonic
-// spelling being the same key (sameKey). Each song that has no one folder is one problem, checked in this order: no
-// folder of its title, no key in the plan (never a folder picked without one, even when the title has one folder), a
-// plan key that is not a note name (isKey) as read (planKey), no folder in the plan's key, and two or more folders in it. Every song's problem is reported, in plan order, before the
-// build stops. A song --skip leaves out (skipped, by position from 1) gets no folder and no problem, so the folders are
-// those of the songs kept, in plan order. An unreadable library is its one problem.
+// Each plan song's library folder, in plan order, less the songs --skip leaves out: the one folder of its title, under
+// the name rule, in the plan's key (sameKey). A folder is never picked without a key, even when the title has one
+// folder. Every song's problem is reported before the build stops.
 export async function planFolders(
   folders: LibraryFolders,
   songs: PlanSong[],
@@ -55,12 +52,8 @@ function pickFolder(libraryPath: string, library: string[], song: PlanSong, posi
   return { ok: false, problem: `"${song.title}" in ${song.key} has ${matches.length} song folders in ${libraryPath}; keep one:${listed(matches)}` };
 }
 
-// The keys `folders` are in, as a problem names them, in folder order, joined `C, D and E`: each distinct note-name key a
-// folder name writes (songNoteKey) once, and a folder whose name writes a key that is not a note name by its folder name
-// and that key, `Odd-x-e-70.00bpm (its folder name's key, "e", is not a note name)`, since its name is what to fix. Then
-// the folders whose names write no key, by folder name, since that is what to fix too: `A-x, whose name writes no key`,
-// or `A-x and A-y, whose names write no key`, after any keys as `D, and in A-x, whose name writes no key`. The words "no
-// key" never stand in for a key.
+// The keys `folders` are in, as a problem names them. A folder whose name writes no key, or a key that is not a note
+// name, is named by its folder name, since its name is what to fix.
 function keysOf(folders: string[]): string {
   const keys = [
     ...new Set(
@@ -72,13 +65,7 @@ function keysOf(folders: string[]): string {
     ),
   ];
   const keyless = folders.filter((folder) => songKey(folder) === undefined);
-  const named = keyless.length === 0 ? undefined : `${joined(keyless)}, whose ${keyless.length === 1 ? 'name writes' : 'names write'} no key`;
-  if (named === undefined) return joined(keys);
-  return keys.length === 0 ? named : `${joined(keys)}, and in ${named}`;
-}
-
-// `items` joined as a problem lists them: `C`, `C and D`, `C, D and E`.
-function joined(items: string[]): string {
-  const last = items.at(-1) ?? '';
-  return items.length <= 1 ? last : `${items.slice(0, -1).join(', ')} and ${last}`;
+  const named = keyless.length === 0 ? undefined : `${joined(keyless, 'and')}, whose ${keyless.length === 1 ? 'name writes' : 'names write'} no key`;
+  if (named === undefined) return joined(keys, 'and');
+  return keys.length === 0 ? named : `${joined(keys, 'and')}, and in ${named}`;
 }

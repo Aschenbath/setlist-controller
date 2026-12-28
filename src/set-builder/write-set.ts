@@ -11,28 +11,23 @@ import { introOf, isEndMarker, padAudio, ringingBeat, silenceAfter, type PadSect
 
 // Writes the placed songs into the template, which becomes the built set.
 
-export type SetPlace = {
-  // The project folder that holds the built .als and the copied audio; clip file references are relative
-  // to it.
-  projectFolder: string;
-};
-
 // `targets` are the set's own, from templateTargets; buildSet has checked them, and every stem, against the map. `pads`
 // holds the pad file each pad plays, by the song position it follows; buildSet has checked that the template has a PAD
-// track when there is one. `unpitched` names the stem map's groups and single stems a song's pitch shift never touches.
+// track when there is one. `projectFolder` holds the built .als and the copied audio, and clip file references are relative
+// to it. `unpitched` names the stem map's groups and single stems a song's pitch shift never touches.
 export function writeSet(
   set: AlsDocument,
   targets: Map<string, Target>,
   placed: PlacedSong[],
   stemMap: StemMap,
-  place: SetPlace,
+  projectFolder: string,
   pads: Record<number, PadFile>,
   unpitched: readonly string[],
 ): void {
   const liveSet = child(set.root, 'LiveSet');
   const tempo = stitch(placed, 'Tempo');
-  placeClips(targets, placed, stemMap, place, { tempo: tempoPoints(tempo), unpitched });
-  placePads(liveSet, placed, pads, place);
+  placeClips(targets, placed, stemMap, projectFolder, { tempo: tempoPoints(tempo), unpitched });
+  placePads(liveSet, placed, pads, projectFolder);
   const mainTrack = child(liveSet, 'MainTrack');
   replaceEnvelope(mainTrack, 'Tempo', tempo);
   replaceEnvelope(mainTrack, 'TimeSignature', stitch(placed, 'TimeSignature'));
@@ -51,7 +46,7 @@ function placeClips(
   targets: Map<string, Target>,
   placed: PlacedSong[],
   stemMap: StemMap,
-  place: SetPlace,
+  projectFolder: string,
   { tempo, unpitched }: { tempo: TempoPoint[]; unpitched: readonly string[] },
 ): void {
   const targetOf = stemTargets(stemMap);
@@ -77,7 +72,7 @@ function placeClips(
       const clips = stem.clips.flatMap((clip) => {
         const played = overlap ? cutOrRing(clip, song, destination.kind, overlap) : clip;
         if (!played) return [];
-        const copy = copyClip(played, song, offset, place);
+        const copy = copyClip(played, song, offset, projectFolder);
         return [shift === 0 ? copy : warpForPitch(copy, tempo, shift)];
       });
       clipsFor.set(track, [...(clipsFor.get(track) ?? []), ...clips]);
@@ -140,12 +135,12 @@ function warpBeats(tempo: readonly TempoPoint[], start: number, end: number): nu
 
 // The pad clips on the template's PAD track, written once, after every song: one for each pad. A set with no pad leaves
 // the PAD track, and a template with none, as they are.
-function placePads(liveSet: Element, placed: PlacedSong[], pads: Record<number, PadFile>, place: SetPlace): void {
+function placePads(liveSet: Element, placed: PlacedSong[], pads: Record<number, PadFile>, projectFolder: string): void {
   const clips = placed.flatMap((song, index) => {
     if (!song.pad) return [];
     const file = pads[song.number];
     if (!file) throw new Error(`The pad after song ${song.number} has no pad file.`);
-    return [padClip(song, placed[index + 1], file, place)];
+    return [padClip(song, placed[index + 1], file, projectFolder)];
   });
   if (clips.length === 0) return;
   const track = padTrack(liveSet);
@@ -153,60 +148,67 @@ function placePads(liveSet: Element, placed: PlacedSong[], pads: Record<number, 
   replaceListItems(arrangerAutomation(track), 'Events', numbered(byTime(clips)));
 }
 
-// The clip that plays the pad file after `song`, before `next`, or after the last song when `next` is undefined. It
-// starts on the song's Ending (padSection), under its last bars, and runs through the Pad section: before a song, on
-// through its Count Off to its silence point (introAndSilence), fading out from its Intro, so the pad sounds under the
-// count-off and fades into the song; after the last song, on through the fade after the section to the song's End,
-// fading out over it. The clip is a copy of the holder's first clip, the next song's or after the last song the song's
-// own, so it takes the shape Live writes for an unwarped song clip, and it plays the file from `from` for the seconds the
-// set takes over it (padAudio). It refers to the file's copy in the project the way Live writes a file inside the
-// project, and carries what Live records for a file it has never seen: the file's real size, CRC 0 (Live skips the
-// check), its modification time, and its length in frames and sample rate. Live names a clip after its file. The copied
-// clip's own gain, transposition, activation and loop switch would play the pad as they play the song clip, so the pad
-// clip plays at gain 1, untransposed, enabled and unlooped, as Live plays a WAV dropped on a track. Its fade-in is left
-// at Live's default, whatever the copied clip carries: the file's own swell brings it in. A warped song clip, or one with
-// clip envelopes, has already stopped the build (readSong).
-function padClip(song: PlacedSong, next: PlacedSong | undefined, file: PadFile, place: SetPlace): Element {
-  const pad = song.pad;
-  if (!pad) throw new Error(`Song ${song.number} has no pad after it.`);
-  const holder = next ?? song;
-  const shape = holder.song.tracks.flatMap((track) => track.clips)[0];
-  if (!shape) throw new Error(`${holder.song.folder} has no clip for the pad clip beside it to copy.`);
+// A file the built set plays that Live has never seen, a pad or a spoken cue: its copy's path from the project folder, its
+// size in bytes, its modification time in Unix seconds, its length in frames and its sample rate.
+type SetFile = { path: string; size: number; modified: number; frames: number; sampleRate: number };
+
+// The clip from `start` to `end` that plays `file` from second `from` for `seconds`. It is a copy of the song clip `shape`,
+// so it takes the shape Live writes for an unwarped clip. The copied clip's own gain, transposition, activation and loop
+// switch would play the file as they play the song, so they are set as Live sets them for a WAV dropped on a track, and
+// its fades are Live's defaults. CRC 0 is what Live records for a file it has never seen, and it skips the check.
+export function fileClip(
+  shape: Element,
+  { name, start, end, from, seconds, file }: { name: string; start: number; end: number; from: number; seconds: number; file: SetFile },
+  projectFolder: string,
+): Element {
   const clip = structuredClone(shape);
-  const start = song.offset + pad.clipStart;
-  const { end, fadeOut } = padClipEnd(song, pad, next);
   clip.attributes.Time = String(start);
   setValue(clip, ['CurrentStart'], String(start));
   setValue(clip, ['CurrentEnd'], String(end));
-  const { from, seconds } = padAudio(song.song, next?.song);
-  for (const name of ['LoopStart', 'HiddenLoopStart']) setValue(clip, ['Loop', name], String(from));
+  for (const part of ['LoopStart', 'HiddenLoopStart']) setValue(clip, ['Loop', part], String(from));
   setValue(clip, ['Loop', 'StartRelative'], '0');
-  for (const name of ['LoopEnd', 'OutMarker', 'HiddenLoopEnd']) setValue(clip, ['Loop', name], String(from + seconds));
+  for (const part of ['LoopEnd', 'OutMarker', 'HiddenLoopEnd']) setValue(clip, ['Loop', part], String(from + seconds));
   setValue(clip, ['Loop', 'LoopOn'], 'false');
   setValue(clip, ['SampleVolume'], '1');
   setValue(clip, ['PitchCoarse'], '0');
   setValue(clip, ['PitchFine'], '0');
   setValue(clip, ['Disabled'], 'false');
-  setValue(clip, ['Name'], file.key);
+  setValue(clip, ['Name'], name);
   const sampleRef = child(clip, 'SampleRef');
   const fileRef = child(sampleRef, 'FileRef');
-  const relative = padProjectFile(file);
   setValue(fileRef, ['RelativePathType'], '3');
-  setValue(fileRef, ['RelativePath'], relative);
-  setValue(fileRef, ['Path'], join(place.projectFolder, relative));
+  setValue(fileRef, ['RelativePath'], file.path);
+  setValue(fileRef, ['Path'], join(projectFolder, file.path));
   setValue(fileRef, ['OriginalFileSize'], String(file.size));
   setValue(fileRef, ['OriginalCrc'], '0');
   setValue(sampleRef, ['LastModDate'], String(file.modified));
   setValue(sampleRef, ['DefaultDuration'], String(file.frames));
   setValue(sampleRef, ['DefaultSampleRate'], String(file.sampleRate));
-  setDefaultFade(clip, 'In');
+  for (const side of ['In', 'Out']) {
+    setValue(clip, ['Fades', `Fade${side}Length`], '0');
+    setValue(clip, ['Fades', `IsDefaultFade${side}`], 'true');
+  }
+  return clip;
+}
+
+// The clip that plays the pad file after `song`, before `next`, or after the last song when `next` is undefined (fileClip).
+// Its fade-in stays Live's default: the file's own swell brings it in. A warped song clip, or one with clip envelopes, has
+// already stopped the build (readSong).
+function padClip(song: PlacedSong, next: PlacedSong | undefined, file: PadFile, projectFolder: string): Element {
+  const pad = song.pad;
+  if (!pad) throw new Error(`Song ${song.number} has no pad after it.`);
+  const holder = next ?? song;
+  const shape = holder.song.tracks.flatMap((track) => track.clips)[0];
+  if (!shape) throw new Error(`${holder.song.folder} has no clip for the pad clip beside it to copy.`);
+  const { end, fadeOut } = padClipEnd(song, pad, next);
+  const { from, seconds } = padAudio(song.song, next?.song);
+  const clip = fileClip(shape, { name: file.key, start: song.offset + pad.clipStart, end, from, seconds, file: { ...file, path: padProjectFile(file) } }, projectFolder);
   setFade(clip, 'Out', fadeOut);
   return clip;
 }
 
-// Where the pad clip after `song` ends, in set beats, and the beats it fades out over: before `next`, its silence point
-// and the 2 bars from its Intro (introAndSilence); after the last song, the song's End, at the end of the fade after the
-// Pad section, and that fade.
+// Where the pad clip after `song` ends, in set beats, and the beats it fades out over. Before a song it sounds on under
+// the count-off and fades into the song; after the last song it fades out to the song's End.
 function padClipEnd(song: PlacedSong, pad: PadSection, next: PlacedSong | undefined): { end: number; fadeOut: number } {
   if (!next) return { end: song.offset + song.end, fadeOut: pad.fadeOut };
   const { intro, silence } = introAndSilence(next);
@@ -228,9 +230,7 @@ function overlapAfter(placed: PlacedSong[], index: number): Overlap | undefined 
   return { ending: song.end, nextTempo: Number(valueOf(mainEvents(next.song, 'Tempo').start)), intro: song.end + intro, silence: song.end + silence };
 }
 
-// The Intro of `next`, the song after an overlap or a pad, and its silence point, in its own beats: its Intro (introOf),
-// and 2 bars of its starting meter after it, where what plays before the song, a ringing clip or a pad clip, has faded
-// out.
+// The Intro of `next`, the song after an overlap or a pad, and its silence point (silenceAfter), in its own beats.
 function introAndSilence(next: PlacedSong): { intro: number; silence: number } {
   const intro = introOf(next.song);
   return { intro, silence: silenceAfter(next.song, intro) };
@@ -282,17 +282,11 @@ function setFade(clip: Element, side: 'In' | 'Out', length: number): void {
   setValue(clip, ['Fades', `IsDefaultFade${side}`], 'false');
 }
 
-// Gives the clip no fade on one side, as Live writes a side left at its default: length 0, the IsDefault flag true.
-function setDefaultFade(clip: Element, side: 'In' | 'Out'): void {
-  setValue(clip, ['Fades', `Fade${side}Length`], '0');
-  setValue(clip, ['Fades', `IsDefaultFade${side}`], 'true');
-}
-
 // A copy of the song's clip, moved by the song's offset (its Loop values stay), pointing at its WAV's copy in
 // the project the way Live writes a file inside the project: relative path type 3, the path from the project
 // folder, and the absolute path. OriginalFileSize, OriginalCrc and LastModDate stay as Live wrote them, since
 // the copy is the same file.
-function copyClip(clip: Element, song: Song, offset: number, place: SetPlace): Element {
+function copyClip(clip: Element, song: Song, offset: number, projectFolder: string): Element {
   const copy = structuredClone(clip);
   const time = copy.attributes.Time;
   if (time === undefined) throw new Error(`A clip in ${song.folder} has no Time.`);
@@ -301,20 +295,15 @@ function copyClip(clip: Element, song: Song, offset: number, place: SetPlace): E
   const file = projectFile(song, clip);
   const fileRef = child(copy, 'SampleRef', 'FileRef');
   setValue(fileRef, ['RelativePath'], file);
-  setValue(fileRef, ['Path'], join(place.projectFolder, file));
+  setValue(fileRef, ['Path'], join(projectFolder, file));
   return copy;
 }
 
-// One tempo or time-signature map for the whole set. Each song's events come at their own times plus its
-// offset, up to its handoff: a later one would play on in the gap and the next song, and one at the handoff would
-// stand beside the next song's starting value. So before an overlap, a song's events at or after its Ending go, and
-// before a pad, those at or after its Pad locator, so the Pad section holds the next song's starting values. At each
-// handoff the next song's starting value comes in: the tempo as an instant step, two events at one Time, from the tempo
-// the previous song has reached there to the new one, and the meter as one event. A song's events at or before its beat
-// 0 make its starting value; a tempo ramp that starts at its beat 0 keeps its start there (mainEvents), except after an
-// overlap, whose opening already sits on that beat. The last song keeps every event, unless a pad follows it: then it keeps those before its
-// Pad locator, its handoff, and steps back there to its own starting value, as if it handed off to itself, so a late
-// fermata or meter change never sets the click over the Pad section.
+// One tempo or time-signature map for the whole set. A song keeps its events up to its handoff: a later one would play
+// on in the gap or the Pad section and in the next song, and one at the handoff would stand beside the next song's
+// starting value. That value comes in at the handoff, the tempo as an instant step, two events at one Time, from the
+// tempo the song has reached there to the new one. A pad after the last song brings that song's own starting value back
+// there, so a late fermata or meter change never sets the click over the Pad section.
 function stitch(placed: PlacedSong[], parameter: MainParameter): Element[] {
   const songs = placed.map(({ song, offset, handoff, pad }, index) => {
     const { start, later } = mainEvents(song, parameter);
@@ -375,15 +364,10 @@ function replaceEnvelope(mainTrack: Element, parameter: MainParameter, events: E
   if (start) setValue(mainTrack, ['DeviceChain', 'Mixer', parameter, 'Manual'], valueOf(start));
 }
 
-// The song's locators in the controller's grammar, `<song number> - <section>`, moved by its offset:
-// `Count Off` carries the title, each end marker becomes `End`, a section the song's flags name carries them
-// (`3 - Chorus +LOOP:2`, `3 - Verse 2 +SKIP`, `3 - Bridge >>> Chorus@2`, locator-flags.ts), and the computer-key mappings are dropped so two songs never share a key. A song with no end marker gets the `End` the
-// timeline gave it, made from its first locator; the timeline has already stopped on a song with none. Before an
-// overlap the song's End is its Ending: its end marker moves there, and every other locator at or after it, the Ending
-// itself included, is dropped. Before a pad the song keeps every locator, gains `N - Pad` on its Pad locator, and its
-// end marker moves to the end of the Pad section, the next song's Count Off. After the last song, a pad's section ends on
-// `N - Pad Out`, so a loop on the Pad holds no fade, and the end marker moves to the end of the fade after it. Only the
-// inner locator list is written; the template's own locator key mappings stay as they are.
+// The song's locators in the controller's grammar, `<song number> - <section>`, with its flags (locator-flags.ts),
+// moved by its offset. The computer-key mappings are dropped so two songs never share a key. An added locator is made
+// from the song's first one: the timeline has already stopped on a song with none. After the last song a pad's section
+// ends on `N - Pad Out`, so a loop on the Pad holds no fade.
 function locatorsFor(placed: PlacedSong): Element[] {
   const { song, number, offset, end, endAdded, transition, pad, flags } = placed;
   const overlap = transition?.type === 'overlap';

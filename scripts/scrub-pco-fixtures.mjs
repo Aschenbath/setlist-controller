@@ -11,18 +11,11 @@
 // attributes the plan reader reads or a test needs. Everything else goes: lyrics and chord charts, the people who
 // created or edited a record, the organization in meta.parent, item descriptions and details, and the text of every
 // note on an item that is not a song.
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
-import { parseArgs } from 'node:util';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { replaceFixtures, scrubFolders } from './scrub-folders.mjs';
 
-const { values } = parseArgs({
-  options: {
-    raw: { type: 'string', default: resolve(import.meta.dirname, '../dist/pco-raw') },
-    out: { type: 'string', default: resolve(import.meta.dirname, '../test/fixtures/planning-center') },
-  },
-});
-const RAW = resolve(values.raw);
-const OUT = resolve(values.out);
+const { RAW, OUT, names } = scrubFolders('dist/pco-raw', 'test/fixtures/planning-center');
 
 const ATTRIBUTES = {
   ServiceType: ['name', 'sequence'],
@@ -42,23 +35,7 @@ const RELATIONSHIPS = {
 };
 const META = ['count', 'total_count', 'next', 'can_include', 'can_filter', 'can_order_by', 'can_query_by'];
 
-// The names in the raw folder, or none when a recording never made it.
-function rawNames() {
-  try {
-    return readdirSync(RAW);
-  } catch (error) {
-    if (error.code === 'ENOENT') return [];
-    throw error;
-  }
-}
-
-const files = rawNames().filter((name) => name.endsWith('.json'));
-if (files.length === 0) {
-  console.error(`No recorded responses in ${RAW}. Record them first.`);
-  process.exit(1);
-}
-// Every response is read before a fixture is removed, so a run whose --raw and --out name one folder (directly or
-// through a symlink) scrubs it in place instead of deleting what it is about to read.
+const files = names.filter((name) => name.endsWith('.json'));
 const responses = files.map((name) => [name, JSON.parse(readFileSync(join(RAW, name), 'utf8'))]);
 
 // The ids of every song item in the recordings, so a note keeps its text only when it sits on a song.
@@ -84,17 +61,14 @@ function scrubRecord(record) {
   return { type: record.type, id: record.id, attributes, relationships };
 }
 
-mkdirSync(OUT, { recursive: true });
-for (const entry of readdirSync(OUT, { withFileTypes: true })) {
-  if (entry.isFile() && entry.name.endsWith('.json')) rmSync(join(OUT, entry.name));
-}
-for (const [name, { path, status, body }] of responses) {
+const fixtures = responses.map(([name, { path, status, body }]) => {
   const scrubbed = body && {
     links: body.links,
     data: Array.isArray(body.data) ? body.data.map(scrubRecord) : body.data && scrubRecord(body.data),
     included: (body.included ?? []).map(scrubRecord),
     meta: pick(body.meta ?? {}, META),
   };
-  writeFileSync(join(OUT, name), `${JSON.stringify({ path, status, body: scrubbed }, null, 2)}\n`);
-}
+  return [name, { path, status, body: scrubbed }];
+});
+replaceFixtures(OUT, fixtures);
 console.log(`${files.length} fixtures written to ${OUT}`);

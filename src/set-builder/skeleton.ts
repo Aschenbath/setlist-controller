@@ -1,5 +1,6 @@
 import { chartHeading } from '../shared/chart-heading.ts';
 import { nameKey } from './name-rule.ts';
+import { listed } from './song-cues.ts';
 
 // `pnpm build-set --skeleton`: the chart skeleton, each song's locator names as the section headings Nick pastes into
 // the song's chord chart in Planning Center, so the chart's headings match the locators by design. Each name the
@@ -36,9 +37,8 @@ export function skeletonLines(songs: { number: number; title: string; headings: 
 
 // The note that names the locators a song's skeleton leaves out, or undefined when it leaves none out.
 export function leftOutNote(title: string, leftOut: string[]): string | undefined {
-  const last = leftOut.at(-1);
-  if (last === undefined) return undefined;
-  const names = leftOut.length === 1 ? last : `${leftOut.slice(0, -1).join(', ')} and ${last}`;
+  if (leftOut.length === 0) return undefined;
+  const names = listed(leftOut, 'and');
   return leftOut.length === 1
     ? `Note: "${title}" has the locator ${names}, which is no chart heading, so the skeleton leaves it out. The chart view shows it with its name and bar count.`
     : `Note: "${title}" has the locators ${names}, which are no chart heading, so the skeleton leaves them out. The chart view shows each with its name and bar count.`;
