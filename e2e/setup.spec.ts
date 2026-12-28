@@ -139,3 +139,16 @@ async function decodeDrawn(page: Page, code: Locator): Promise<string | undefine
   }, png);
   return jsQR(Uint8ClampedArray.from(pixels), width, height)?.data;
 }
+
+test('the setup screen reads the QR codes once, with no poll', async ({ page }) => {
+  e2e = await startE2eRig();
+  let reads = 0;
+  page.on('request', (request) => {
+    if (new URL(request.url()).pathname === SETUP_API) reads += 1;
+  });
+  await page.goto(e2e.setupUrl);
+  await expect(page.getByRole('img', { name: /^QR code for/ })).toHaveCount(3);
+
+  await page.waitForTimeout(500);
+  expect(reads).toBe(1);
+});

@@ -556,6 +556,7 @@ function useServer(
   const [message, setMessage] = useState<BandMessage | null>(null);
   const [connected, setConnected] = useState(false);
   const connection = useRef<ServerConnection | null>(null);
+  const latestHello = useEffectEvent(() => hello);
 
   useEffect(() => {
     const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -565,6 +566,7 @@ function useServer(
       onSnapshot: setSnapshot,
       onStatus: setConnected,
       onMessage: setMessage,
+      hello: () => latestHello(),
       visibility: document,
     });
     connection.current = opened;
@@ -574,20 +576,14 @@ function useServer(
     };
   }, [socketPath]);
 
-  // Declared after the connection's effect, so a first hello reaches the connection it made. A
-  // change to the dismissed IDs alone sends no hello, since each Dismiss goes on its own frame from the
-  // tab it was tapped in, and an ID from another tab or tapped while the socket was down reaches the
-  // hub in the next hello: the connection keeps it for the next socket.
-  const { client, name, battery, dismissed } = hello ?? {};
-  const latestHello = useEffectEvent(() => hello);
+  // A change to the dismissed IDs alone sends no hello, since each Dismiss goes on its own frame from
+  // the tab it was tapped in. An ID from another tab, or tapped while the socket was down, reaches the
+  // hub in the hello the next socket opens with.
+  const { client, name, battery } = hello ?? {};
   useEffect(() => {
     const next = latestHello();
     if (next) connection.current?.introduce(next);
-  }, [client, name, battery, socketPath]);
-  useEffect(() => {
-    const next = latestHello();
-    if (next) connection.current?.keep(next);
-  }, [dismissed, socketPath]);
+  }, [client, name, battery]);
 
   const send = useCallback((command: PageCommand) => connection.current?.send(command), []);
 

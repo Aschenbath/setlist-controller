@@ -230,6 +230,24 @@ test('while playing: timeline tracks the pinned playhead, dragging peeks with Fo
   await expect.poll(() => scrollLeft(page)).toBeCloseTo(432, 0);
 });
 
+// A wheel or touch scroll moves the strip with no drag behind it, so only the scroll event tells the page.
+test('a native scroll while Live plays shows Follow, and the strip comes back to the playhead on its own', async ({ page }) => {
+  e2e = await startE2eRig({ playing: true, position: 8 }, MIXED_SET);
+  const watcher = await e2e.rig.connectViewer();
+  await watcher.snapshot((snapshot) => loaded(snapshot) && snapshot.playing);
+  await page.goto(e2e.leaderUrl);
+  await switchToTimeline(page);
+  await expect.poll(() => scrollLeft(page)).toBeCloseTo(144, 0);
+
+  await page.locator('.timeline-scroll').evaluate((el) => el.scrollTo({ left: 600 }));
+  await expect(page.getByRole('button', { name: 'Follow' })).toBeVisible();
+  await page.waitForTimeout(1500);
+  expect(await scrollLeft(page)).toBeCloseTo(600, 0);
+
+  await expect(page.getByRole('button', { name: 'Follow' })).toHaveCount(0, { timeout: 4000 });
+  await expect.poll(() => scrollLeft(page)).toBeCloseTo(144, 0);
+});
+
 test('holding a pointer on the timeline while peeking pauses auto-return and reschedules it on release', async ({ page }) => {
   const manifestPath = await manifestFile(MIXED_MANIFEST);
   e2e = await startE2eRig({ playing: true, position: 8 }, MIXED_SET, { setManifest: manifestPath });

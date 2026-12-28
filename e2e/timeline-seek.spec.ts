@@ -120,6 +120,17 @@ test('a stopped native scroll, as a touch scroll is, previews the bar and seeks 
   expect(rig.received(JUMP)).toHaveLength(1);
 });
 
+// The page's clock stands still here, so the idle wait never ends and only scrollend can send the seek.
+test('a stopped native scroll seeks at its scrollend, with no idle wait', async ({ page }) => {
+  const { rig } = await stoppedAt(page, 8);
+  await page.clock.install();
+  await page.clock.pauseAt(Date.now() + 60_000);
+
+  await page.locator('.timeline-scroll').evaluate((el, left) => el.scrollTo({ left, behavior: 'smooth' }), 5 * BAR_PX);
+
+  await expect.poll(() => rig.received(JUMP).map((message) => message.args)).toEqual([[SONG_1_INTRO_CUE]]);
+});
+
 test('a stopped tap on bar 3 of the Verse parks Live there, and Play starts Live from that bar and turns into Pause', async ({ page }) => {
   const { rig, watcher } = await stoppedAt(page, 24);
   const verse = (await page.locator('.timeline-section[data-song="1"][data-section="2"]').boundingBox())!;
