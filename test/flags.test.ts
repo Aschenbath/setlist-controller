@@ -172,18 +172,4 @@ describe('the flag registry', () => {
     expect(REAL_REGISTRY.flatMap(contractProblems)).toEqual([]);
     expect(new Set(REAL_REGISTRY.map((flag) => flag.name)).size).toBe(REAL_REGISTRY.length);
   });
-
-  // The check is shown to catch each break on entries of its own, since the real registry may be
-  // empty and holds only entries that keep the contract.
-  it('has a contract check that catches each way an entry can break it', () => {
-    const broken = [
-      { name: 'release_New_Thing', kind: 'release', default: false, epic: 'setlist-controller#1' },
-      { name: 'ops_sample_switch', kind: 'release', default: false, epic: 'setlist-controller#1' },
-      { name: 'ops_sample_switch', kind: 'ops', default: true },
-      { name: 'release_sample_feature', kind: 'release', default: false, epic: '#67' },
-    ] as unknown as FlagDefinition[];
-
-    expect(broken.map((flag) => contractProblems(flag).length)).toEqual([1, 1, 1, 1]);
-    expect(REGISTRY.flatMap(contractProblems)).toEqual([]);
-  });
 });

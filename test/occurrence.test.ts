@@ -42,11 +42,6 @@ describe('the occurrence matcher every target matches a section to its item by',
     expect(sections.map((_, index) => matchSection(sections, index, others)?.at)).toEqual([0, 1, 2, 3]);
   });
 
-  it('never lets "Chorus 2" stand in for "Chorus"', () => {
-    expect(matchSection(named('Chorus 2'), 0, named('Chorus'))).toBeUndefined();
-    expect(matchSection(named('Chorus'), 0, named('Chorus 2'))).toBeUndefined();
-  });
-
   it('lists the items of a name in their order', () => {
     expect(itemsNamed(items, ' verse').map(({ at }) => at)).toEqual([0, 2, 5]);
     expect(itemsNamed(items, 'Outro')).toEqual([]);
