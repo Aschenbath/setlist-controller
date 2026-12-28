@@ -138,6 +138,7 @@ describe('the fixture scrubber', () => {
     const name = (await fixtureNames())[0]!;
     await mkdir(join(root, 'scripts'));
     await cp(SCRIPT, join(root, 'scripts/scrub-pco-fixtures.mjs'));
+    await cp(join(REPO_ROOT, 'scripts/scrub-folders.mjs'), join(root, 'scripts/scrub-folders.mjs'));
     await mkdir(join(root, 'dist/pco-raw'), { recursive: true });
     await cp(join(FIXTURES, name), join(root, 'dist/pco-raw', name));
     const out = join(root, 'test/fixtures/planning-center');

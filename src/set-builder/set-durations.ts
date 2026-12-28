@@ -1,7 +1,7 @@
 import { parseSet } from '../server/set-parser.ts';
 import type { Span, SongDurations } from '../shared/set-manifest.ts';
-import { gapAfter } from '../shared/snapshot.ts';
-import { child, childElements, valueOf, type AlsDocument } from './als.ts';
+import { gapAfter, type Song } from '../shared/snapshot.ts';
+import { child, childElements, valueOf, type AlsDocument, type Element } from './als.ts';
 import { mainEnvelope } from './song.ts';
 import { secondsThrough, tempoPoints, type TempoPoint } from './tempo.ts';
 
@@ -10,12 +10,17 @@ import { secondsThrough, tempoPoints, type TempoPoint } from './tempo.ts';
 // gives the server the arrangement in beats and only the tempo it plays now, so the seconds across a tempo change come
 // from here, by way of the set manifest.
 
+// The songs a set's locators give, read as the server reads them from Live (parseSet).
+export function setSongs(liveSet: Element): Song[] {
+  const locators = childElements(child(liveSet, 'Locators', 'Locators'), 'Locator');
+  return parseSet(locators.map((locator) => ({ name: valueOf(locator, 'Name'), time: Number(valueOf(locator, 'Time')) }))).songs;
+}
+
 // Each song's durations, in set order: its sections, the last one to its End, and the gap from its End to the next
 // song's first locator. A song with no End, which a build never writes, gives the sections it can measure and no gap.
 export function setDurations(set: AlsDocument): SongDurations[] {
   const liveSet = child(set.root, 'LiveSet');
-  const locators = childElements(child(liveSet, 'Locators', 'Locators'), 'Locator');
-  const { songs } = parseSet(locators.map((locator) => ({ name: valueOf(locator, 'Name'), time: Number(valueOf(locator, 'Time')) })));
+  const songs = setSongs(liveSet);
   const tempo = tempoPoints(childElements(child(mainEnvelope(child(liveSet, 'MainTrack'), 'Tempo'), 'Automation', 'Events'), 'FloatEvent'));
   return songs.map((song, index) => {
     const gap = gapAfter(songs, index);

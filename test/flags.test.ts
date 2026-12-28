@@ -2,7 +2,7 @@ import { resolve } from 'node:path';
 import { afterEach, describe, expect, expectTypeOf, it } from 'vitest';
 import type { CuePoint } from '../src/fake-live/fake-live.ts';
 import { loadConnectionsConfig } from '../src/server/connections-config.ts';
-import { FLAGS, readFlags, type FlagDefinition, type Flags } from '../src/server/flags.ts';
+import { FLAGS, type FlagDefinition, type Flags } from '../src/server/flags.ts';
 import type { FlagsStatus } from '../src/shared/setup.ts';
 import { NO_CONNECTIONS, startRig, type Rig } from './harness.ts';
 
@@ -98,7 +98,7 @@ describe('the features block in the connections config file', () => {
 // The read function has no call site yet, so no route shows what it returns: it is read here, from
 // the loader's own result, as the server builds it at start.
 describe('the read function', () => {
-  const reader = async (path: string) => readFlags((await loadConnectionsConfig(path, {})).features, REGISTRY);
+  const reader = async (path: string) => (await loadConnectionsConfig(path, {}, REGISTRY)).flags as Flags<(typeof REGISTRY)[number]['name']>;
 
   it('returns the value the block gives a flag, and off for a flag the block leaves out', async () => {
     const flags = await reader(FEATURES);

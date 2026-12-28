@@ -3,43 +3,21 @@ import { matchChart } from '../shared/chart-match.ts';
 import { namesMatch } from '../shared/match-name.ts';
 import { chartForSong } from '../shared/set-manifest.ts';
 import { songTitle, type SetList, type Song } from '../shared/snapshot.ts';
+import { alwaysOnlineTarget, type AlwaysOnlineTarget } from './always-online.ts';
 import type { SetManifestFile } from './set-manifest.ts';
-import type { FileCheck, Target, TargetReport } from './target.ts';
+import type { FileCheck } from './target.ts';
 
 // The Charts connection target: a file target over the set manifest the server holds
 // (set-manifest.ts), so the producer's Connections panel and the setup screen show its pre-service
-// check, each song of the set against its chart there, before the chart view is needed. It follows
-// no cue: it is always online, acts on none, and offers no button. The server builds it whenever it
-// has a manifest path (server.ts), and calls changed() each time a read finds the manifest changed,
-// which runs the check again.
-
-export type ChartsTarget = Target & {
-  // The manifest changed, so the check runs again. Nothing before the target starts.
-  changed(): void;
-};
+// check, each song of the set against its chart there, before the chart view is needed. The server
+// builds it whenever it has a manifest path (server.ts), and calls changed() each time a read finds the
+// manifest changed, which runs the check again.
 
 // The line the page shows when every song of the set has its chart.
 const PASS_TEXT = 'Every song and section matches.';
 
-export function chartsTarget({ path, manifest }: { path: string; manifest: SetManifestFile }): ChartsTarget {
-  let report: TargetReport | null = null;
-  return {
-    name: 'charts',
-    label: 'Charts',
-    pausesOnFade: false,
-    actsOn: false,
-    buttons: [],
-    start(given) {
-      report = given;
-      // A file the server reads itself is always there to check.
-      given.status('online');
-    },
-    stop: async () => {},
-    cue: () => {},
-    runButton: () => {},
-    check: (set) => check(set, path, manifest),
-    changed: () => report?.fileChanged(),
-  };
+export function chartsTarget({ path, manifest }: { path: string; manifest: SetManifestFile }): AlwaysOnlineTarget {
+  return alwaysOnlineTarget({ name: 'charts', label: 'Charts', check: (set) => check(set, path, manifest) });
 }
 
 function check(set: SetList, path: string, manifest: SetManifestFile): FileCheck {

@@ -37,19 +37,12 @@ function listedKey(folder: string): string | undefined {
   return reading.ok ? reading.key : undefined;
 }
 
-// The first candidate that names `folder` alone among `folders`, one word winning over two: the title's lowercase words
-// of three letters or more, from the last word to the first, then its shorter words, last to first, then its pairs of
-// adjacent words, from the last pair to the first. A title's last word is most often its own noun, and a short word such
-// as "of" reads badly on a command. A word is a title token, a run of non-space characters, with every character at its
-// start and end that is no letter, mark or digit taken off, so `(live)` is `live` and `holy,` is `holy`, while `10,000`
-// keeps its comma. A token that holds no letter or digit is no word, so a lone `&` or `+` in the title is no word, alone
-// or in a pair. A pair is the title's own text from the start of one word to the end of the word in the next token, so
-// `Holy, Holy` keeps its comma and its spacing and is always a part of the folder's name, which a name has to be to
-// match it. When none names it alone, as for two downloads of one title, the short name is the whole folder name, which
-// names that folder alone even when a longer folder name, such as a Finder copy's, holds it (foldersNamed); only two
-// folders whose names differ in letter case alone, on a disk that minds letter case, share it. Every candidate is cut
-// from the title, so one that names a single folder names `folder`; the check that it names `folder` itself stays, so
-// that a listed short name can never build another song.
+// The first candidate that names `folder` alone among `folders`. A title's last word is most often its own noun, so
+// words go last to first, those of three letters or more before the rest, since a short word such as "of" reads badly
+// on a command. A pair of words keeps the title's own punctuation and spacing, as `Holy, Holy` does, since a name has
+// to be a part of the folder's name to match it. When none names it alone, the short name is the whole folder name,
+// which names that folder even when a Finder copy's holds it (foldersNamed). The check that a candidate names `folder`
+// itself stays, so that a listed short name can never build another song.
 function shortName(folder: string, folders: string[]): string {
   const title = songTitle(folder).toLowerCase();
   const tokens = [...title.matchAll(/\S+/gu)].map(({ 0: token, index }) => {

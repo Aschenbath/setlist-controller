@@ -3,43 +3,25 @@ import type { BuiltSong } from './built-set.ts';
 import type { EosCue } from './eos.ts';
 import { SONG_NUMBER } from './lights-config.ts';
 
-// Which cues of the cue list are each song's, for the lights mode (lights.ts). It talks to nothing: from the cue list
-// as read, the set's songs and the song cue label, it gives each song its cue and its chain, or the copy to make for
-// it, and the cues that get the template's colour back, or the one reason it cannot.
+// Which cues of the cue list are each song's, for the lights mode (lights.ts). It talks to nothing.
 //
-// Song n's cue is the first cue of the list, in list order, that no earlier song took, whose label is the song cue
-// label for n, "Song 1" for "Song {n}", under the shared name rule; with none, the first cue no earlier song took whose
-// label is the title the song at the same position had when the cues were last labelled (`previousTitles`); with none,
-// the first cue no earlier song took whose label is the song's title under that rule, as a run before this one left it.
-// A cue is one song's, so a set that holds one title twice gives its two songs two cues on a second run. With
-// `previousTitles` longer than the set, each cue still labelled with a title past the new end goes back to its `Song N`
-// label (`reset`).
+// Song n's cue is found in three steps, under the shared name rule: by the song cue label for n ("Song 1" for
+// "Song {n}"); else by the title the song at that position had when the cues were last labelled (`previousTitles`);
+// else by the song's own title, as an earlier run left it. A cue is one song's, so a set that holds one title twice
+// gives its two songs two cues on a second run.
 //
 // A song owns its chain (setlist-controller#508). A cue runs on when it has a follow or a hang: Eos then fires, by
 // itself, the cue its link names, or with no link the next cue of the list (test/fixtures/eos/README.md, "Follows and
-// links, 2026-10-24"). A link with no follow and no hang runs on into nothing. A song's chain is every cue its song cue
-// runs on into, cue after cue, in the order Eos fires them, up to a cue that does not run on, the end of the list, or
-// a cue the song already owns, a link back. A song's cue and its chain are that song's, its owned cues, and a cue is
-// one song's: a chain that runs on into another song's cue of the set, or into a cue of another song's chain, is a
-// problem. So is a chain that runs on into the cue of a song past the set's last, one labelled with the song cue label
-// of a higher number or reset to it: a set with fewer songs leaves that cue as it is (setlist-controller#315), and the
-// cues of its chain too, so a chain that runs on into one of those is a problem as well (setlist-controller#344). So is a
-// cue of a chain that runs on by a link to a cue the list does not hold, a cue of another list among them, since what
-// Eos fires from it is not this list's.
+// links, 2026-10-24"). A link with no follow and no hang runs on into nothing. A chain that runs on into another song's
+// cue or chain is a problem. So is one that runs on into the cue of a song past the set's last, since a set with fewer
+// songs leaves that cue as it is (setlist-controller#315), and the cues of its chain too (setlist-controller#344). So
+// is a link to a cue the list does not hold, since what Eos fires from it is not this list's.
 //
 // Colour tracks forward in list order, so a song's colour would show in the cue after each cue it owns. The restore
-// cues are the cues no song owns that stand straight after an owned cue in the list: each gets the colour the template
-// gave it recorded back into it. With no chain and the song cues next to each other, that is the one cue after the
-// last song cue.
+// cues are the cues no song owns that stand straight after an owned one: each gets its colour recorded back into it.
 //
-// A song with no cue, when an earlier song has one and no later song has one, is an extra song: the set has more songs
-// than the list has song cues. Each extra song gets a copy of one cue, the cue of the last song that has one, and has
-// no chain: the chain of the song it copies stays that song's. The first copy's number sorts after that song's owned
-// cue that stands last in the list, so past its chain, and before the cue that follows it there, and each later copy's
-// after the copy before it and before that same following cue, so the copies stand in set order: the next whole number
-// when it is free, otherwise a decimal between the two. Any other song with no cue, song 1 or a song before one that
-// has a cue, is a problem: there is no last song cue to copy that keeps the songs in order. So is an extra song with
-// no cue number free for its copy.
+// With more songs than song cues, each song after the last that has a cue gets a copy of that song's cue, numbered past
+// its chain, and no chain. Any other song with no cue is a problem: no copy there would keep the songs in order.
 
 // A song's cue: the song, the cue's number as Eos writes it, and its chain, the numbers of the cues the song cue runs
 // on into, in the order Eos fires them, none for a cue that does not run on. For an extra song the cue is not in the

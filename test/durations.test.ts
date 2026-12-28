@@ -4,7 +4,8 @@ import { describe, expect, it } from 'vitest';
 import type { Role } from '../src/shared/routes.ts';
 import type { NowPlaying, SetList, Snapshot } from '../src/shared/snapshot.ts';
 import { Page } from '../web/src/App.tsx';
-import { formatSeconds, setSeconds, songSeconds, timeLeft, type Playhead } from '../web/src/durations.ts';
+import { formatSeconds } from '../src/shared/format-seconds.ts';
+import { setSeconds, songSeconds, timeLeft, type Playhead } from '../web/src/durations.ts';
 import { NowPlaying as NowPlayingPanel } from '../web/src/NowPlaying.tsx';
 
 // The totals a page shows from each song's timing: a song's and the set's, gaps included and skipped sections left out,

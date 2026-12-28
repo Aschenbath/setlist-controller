@@ -9,7 +9,6 @@ export type { CuePoint };
 
 export type FakeLiveOptions = {
   cuePoints: CuePoint[];
-  host?: string;
   // AbletonOSC listens on 11000. Port 0 lets the OS pick one.
   port?: number;
   // AbletonOSC replies to the sender's IP on port 11001. Without a reply port, the fake Live
@@ -156,7 +155,6 @@ const REALTIME_TICK_MS = 50;
 
 export function startFakeLive({
   cuePoints: initialCuePoints,
-  host = '127.0.0.1',
   port = 0,
   replyPort,
   position = 0,
@@ -214,8 +212,7 @@ export function startFakeLive({
   };
   const reply = (to: RemoteInfo, address: string, args: OscOutArgument[]) => send(to.address, replyPort ?? to.port, address, args);
 
-  // AbletonOSC sends it to 127.0.0.1 on load, and to the last client's address on a reload, on its
-  // reply port either way. A reload clears every listener first.
+  // The first goes to 127.0.0.1, before any client has spoken. A reload clears every listener first.
   const sendStartup = () => {
     const host = lastSender?.address ?? '127.0.0.1';
     const port = replyPort ?? lastSender?.port;
@@ -406,19 +403,13 @@ export function startFakeLive({
       // Plays from the start marker, and while playing restarts there at once. Sends no reply.
       playFrom(startMarker);
     } else if (message.address === '/live/song/set/current_song_time') {
-      // Moves the playhead at once and reports it, and sends no reply. While stopped it moves the
-      // playhead alone: the start marker, the stop point and the loop brace stay where they were, so
-      // neither start_playing nor continue_playing plays from it. While playing, right after a
-      // start_playing included, playback moves there at once, with no wait for the bar line
-      // (setlist-controller-archive#619, Live 12.4.16), in the tick of a jump while stopped too (the
-      // contract run of 2026-12-03, Live 12.4.16, the contract test set, setlist-controller#195). Live
-      // reports once per tick, so there it reports only the set's beat, where the fake Live reports the
-      // jump's locator first; the contract check leaves that report out. setlist-controller-archive#619
-      // saw Live ignore such a set on a three-song set with a 2/4 bar, a case whose condition is not
-      // known, so it is not modelled. Nor are Live's other same-tick quirks: a set to the beat Live
-      // already sits on right after start_playing, which Live ignores; a set beside continue_playing;
-      // and a set across into another song's bar grid before Live has switched to it, which Live
-      // quantizes.
+      // While playing, right after a start_playing included, playback moves there at once, with no wait
+      // for the bar line. In the tick of a jump while stopped Live reports only the set's beat, where the
+      // fake Live reports the jump's locator first; the contract check leaves that report out. Live once
+      // ignored such a set, for a reason not yet known (abletonosc.ts setSongTime), so that is not
+      // modelled. Nor are Live's other same-tick quirks: a set to the beat Live already sits on right after
+      // start_playing, which Live ignores; a set beside continue_playing; and a set across into another
+      // song's bar grid before Live has switched to it, which Live quantizes.
       const [beats] = message.args;
       if (typeof beats !== 'number') return;
       change({ position: beats });
@@ -505,7 +496,7 @@ export function startFakeLive({
 
   return new Promise((resolve, reject) => {
     socket.once('error', reject);
-    socket.bind(port, host, () => {
+    socket.bind(port, '127.0.0.1', () => {
       // Bound, so the promise has settled. Report later errors instead of dropping them.
       socket.off('error', reject);
       socket.on('error', (error) => console.error('Fake Live: UDP socket error', error));

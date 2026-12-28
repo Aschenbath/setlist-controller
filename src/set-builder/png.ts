@@ -12,8 +12,7 @@ const SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 // The bytes of a pixel, which a filter reaches back by.
 const PIXEL = 4;
 
-// The picture a PNG file holds. Throws an Error whose message says why the file is not one this decoder reads, to
-// follow "the picture cannot be read:" in a problem line.
+// The picture a PNG file holds. Throws on a file this decoder does not read; the caller drops the message.
 export function decodePng(file: Buffer): Picture {
   if (!file.subarray(0, SIGNATURE.length).equals(SIGNATURE)) throw new Error('it is no PNG');
   let size: { width: number; height: number } | undefined;
@@ -26,9 +25,7 @@ export function decodePng(file: Buffer): Picture {
     if (body.length < length) throw new Error('it is cut short');
     if (type === 'IHDR' && length >= 13) {
       const [depth, colourType, interlace] = [body[8], body[9], body[12]];
-      if (depth !== 8 || colourType !== 6 || interlace !== 0) {
-        throw new Error(`it is not 8-bit RGBA without interlacing: its bit depth is ${depth}, its colour type ${colourType} and its interlace method ${interlace}`);
-      }
+      if (depth !== 8 || colourType !== 6 || interlace !== 0) throw new Error('it is not 8-bit RGBA without interlacing');
       size = { width: body.readUInt32BE(0), height: body.readUInt32BE(4) };
     }
     if (type === 'IDAT') data.push(body);
@@ -37,19 +34,14 @@ export function decodePng(file: Buffer): Picture {
   }
   if (!size) throw new Error('it has no header');
   const { width, height } = size;
-  let lines: Buffer;
-  try {
-    lines = inflateSync(Buffer.concat(data));
-  } catch {
-    throw new Error('its picture data cannot be inflated');
-  }
+  const lines = inflateSync(Buffer.concat(data));
   // Each line of the picture is one byte that names its filter, then its pixels.
   const row = width * PIXEL;
   if (lines.length < (row + 1) * height) throw new Error('its picture data is cut short');
   const rgba = Buffer.alloc(row * height);
   for (let y = 0; y < height; y += 1) {
     const filter = lines[y * (row + 1)]!;
-    if (filter > 4) throw new Error(`a line of it has the filter ${filter}, which no PNG has`);
+    if (filter > 4) throw new Error('a line of it has a filter no PNG has');
     const line = y * (row + 1) + 1;
     const out = y * row;
     for (let x = 0; x < row; x += 1) {

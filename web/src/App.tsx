@@ -54,7 +54,8 @@ import {
 } from './device-settings.ts';
 import { DeviceNameField } from './DeviceNameField.tsx';
 import { DevicesPanel } from './DevicesPanel.tsx';
-import { formatSeconds, setSeconds, songSeconds } from './durations.ts';
+import { formatSeconds } from '../../src/shared/format-seconds.ts';
+import { setSeconds, songSeconds } from './durations.ts';
 import { FadeOutButton } from './FadeOutButton.tsx';
 import { JumpTargets } from './JumpTargets.tsx';
 import { LeaderViewSwitcher } from './LeaderViewSwitcher.tsx';
