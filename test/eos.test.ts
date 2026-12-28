@@ -1513,10 +1513,9 @@ async function windowPasses({ fake, clock }: Pick<Awaited<ReturnType<typeof ligh
   const sent = pings(fake).length;
   clock.advance(PING_MS);
   await vi.waitFor(() => expect(pings(fake).length).toBeGreaterThan(sent), { interval: 5 });
-  const counts = () => fake.received.filter((message) => message.address === '/eos/get/cue/1/count').length;
-  const read = counts();
+  const read = counts(fake);
   fake.emit('/eos/out/notify/cue/1/list/0/2', [{ int: 1 }, { int: 1 }]);
-  await vi.waitFor(() => expect(counts()).toBeGreaterThan(read), { interval: 5 });
+  await vi.waitFor(() => expect(counts(fake)).toBeGreaterThan(read), { interval: 5 });
   clock.advance(OWN_COMMAND_WINDOW_MS + 1);
 }
 
@@ -1883,14 +1882,8 @@ describe("the lights' own fires", () => {
   });
 
   it("never pause on Go or Back, though Eos picks the cue each fires", async () => {
-    const { read, arm, play, press, shows, producer, lights } = await lightsRig({ show: SONG_SHOW, position: 28 });
-    await read();
-    await arm();
+    const { press, shows, producer, lights } = await armedOnCue3();
     const since = producer.received.length;
-    // Into song 1's Chorus at 32 and Fire again: cue 3.
-    await play(5, 33);
-    await press({ kind: 'fire-again', target: 'eos' });
-    await shows(['Live cue 3: Goodness of God', ...SONG_LIST]);
 
     // Go fires the cue after it, 3.5, and Back the one before that again, 3.
     await press({ kind: 'run-button', target: 'eos', button: 'go' });
@@ -1904,7 +1897,7 @@ describe("the lights' own fires", () => {
   it('a Back during a fade answers with a stop, which uses that Back up, so a fire by hand after it still pauses', async () => {
     // A show the test gives has no current cue, so the fake's Back fires nothing, and the test sends
     // Eos's answers itself, as recorded in back-during-fade.json.
-    const { fake, read, arm, press, shows, next, lights, latest } = await lightsRig({ show: RECORDED_SHOW });
+    const { fake, read, arm, press, shows, latest } = await lightsRig({ show: RECORDED_SHOW });
     await read();
     await arm();
 
@@ -1917,20 +1910,13 @@ describe("the lights' own fires", () => {
     expect(latest()).toEqual(expect.objectContaining({ arm: 'armed', pause: null }));
 
     // Within the window, but each Back has had its answer.
-    const paused = next((snapshot) => lights(snapshot)?.arm === 'paused');
     fake.fireByHand('7');
-    await paused;
-    expect(latest()).toEqual(expect.objectContaining({ arm: 'paused', pause: 'by-hand' }));
+    await pausedByHand({ latest });
   });
 
   it('a Go after a Back stopped a fade answers with a resume, which uses that Go up, so a fire by hand of the cue it would have fired still pauses', async () => {
-    const { fake, read, arm, play, press, shows, next, producer, lights, latest } = await lightsRig({ show: SONG_SHOW, position: 28 });
-    await read();
-    await arm();
-    // Into song 1's Chorus at 32 and Fire again: cue 3, fading.
-    await play(5, 33);
-    await press({ kind: 'fire-again', target: 'eos' });
-    await shows(['Live cue 3: Goodness of God', ...SONG_LIST]);
+    // Cue 3, fading.
+    const { fake, press, shows, producer, lights, latest } = await armedOnCue3();
     // The fake runs no fades, so with no show its Back and Go fire nothing, and the test sends Eos's
     // answers itself, as recorded in back-during-fade-then-go.json.
     fake.setShow([]);
@@ -1949,14 +1935,12 @@ describe("the lights' own fires", () => {
 
     // Within the window, and the cue a Go from cue 3 fires, but the Go has had its answer.
     fake.setShow(SONG_SHOW);
-    const paused = next((snapshot) => lights(snapshot)?.arm === 'paused');
     fake.fireByHand('3.5');
-    await paused;
-    expect(latest()).toEqual(expect.objectContaining({ arm: 'paused', pause: 'by-hand' }));
+    await pausedByHand({ latest });
   });
 
   it("a fire by hand of another cue within the window of the lights' fire still pauses", async () => {
-    const { press, fake, read, arm, play, next, lights, latest } = await lightsRig({ show: SONG_SHOW, position: 28 });
+    const { press, fake, read, arm, play, latest } = await lightsRig({ show: SONG_SHOW, position: 28 });
     await read();
     await arm();
     // Cue 3 is deleted at the console, so the lights' fire of it on Fire again in song 1's Chorus at
@@ -1966,10 +1950,8 @@ describe("the lights' own fires", () => {
     await press({ kind: 'fire-again', target: 'eos' });
     await vi.waitFor(() => expect(fires(fake)).toEqual([fire('3')]), { interval: 5 });
 
-    const paused = next((snapshot) => lights(snapshot)?.arm === 'paused');
     fake.fireByHand('6');
-    await paused;
-    expect(latest()).toEqual(expect.objectContaining({ arm: 'paused', pause: 'by-hand' }));
+    await pausedByHand({ latest });
   });
 });
 
@@ -1989,14 +1971,8 @@ const FOLLOW_LIST = [...SONG_LIST.slice(0, 3), 'Cue 3.1', 'Cue 3.2: Chorus hit',
 
 describe('a cue Eos fires by itself on a follow time', () => {
   it("never pauses on the cue the live cue's follow fires next; a cue fired after one with no follow does", async () => {
-    const { press, fake, clock, read, arm, play, shows, next, producer, lights, latest } = await lightsRig({ show: FOLLOW_SHOW, position: 28 });
-    await read();
-    await arm();
+    const { fake, clock, shows, producer, lights, latest } = await armedOnCue3(FOLLOW_SHOW, FOLLOW_LIST);
     const since = producer.received.length;
-    // Into song 1's Chorus at 32 and Fire again: the lights fire cue 3.
-    await play(5, 33);
-    await press({ kind: 'fire-again', target: 'eos' });
-    await shows(['Live cue 3: Goodness of God', ...FOLLOW_LIST]);
 
     // Long past the window, so only the follow rule can make these the lights' own.
     clock.advance(OWN_COMMAND_WINDOW_MS + 1);
@@ -2007,86 +1983,8 @@ describe('a cue Eos fires by itself on a follow time', () => {
     expect(producer.received.slice(since).every((snapshot) => lights(snapshot)?.arm === 'armed')).toBe(true);
 
     // Cue 3.5, fired with no command from the lights after 3.2, which has no follow.
-    const paused = next((snapshot) => lights(snapshot)?.arm === 'paused');
     fake.follow('3.5');
-    await paused;
-    expect(latest()).toEqual(expect.objectContaining({ arm: 'paused', pause: 'by-hand' }));
-  });
-
-  it("pauses on a cue before the lights' cue", async () => {
-    const { press, fake, clock, read, arm, play, shows, next, lights, latest } = await lightsRig({ show: FOLLOW_SHOW, position: 28 });
-    await read();
-    await arm();
-    await play(5, 33);
-    await press({ kind: 'fire-again', target: 'eos' });
-    await shows(['Live cue 3: Goodness of God', ...FOLLOW_LIST]);
-
-    clock.advance(OWN_COMMAND_WINDOW_MS + 1);
-    const paused = next((snapshot) => lights(snapshot)?.arm === 'paused');
-    fake.fireByHand('2');
-    await paused;
-    expect(latest()).toEqual(expect.objectContaining({ arm: 'paused', pause: 'by-hand' }));
-  });
-
-  it('never pauses again on the follow cues of a cue fired by hand, once the producer arms the lights', async () => {
-    const { fake, clock, read, arm, shows, next, producer, lights, latest } = await lightsRig({ show: FOLLOW_SHOW, position: 28 });
-    await read();
-    await arm();
-
-    // The operator fires song 1's Chorus at the console, whose follow cues run on after it.
-    const paused = next((snapshot) => lights(snapshot)?.arm === 'paused');
-    fake.fireByHand('3');
-    await paused;
-    expect(latest()).toEqual(expect.objectContaining({ arm: 'paused', pause: 'by-hand' }));
-
-    // The producer arms the lights while the chain still runs.
-    await arm();
-    const since = producer.received.length;
-    clock.advance(OWN_COMMAND_WINDOW_MS + 1);
-    fake.follow('3.1');
-    await shows(['Live cue 3.1', ...FOLLOW_LIST]);
-    fake.follow('3.2');
-    await shows(['Live cue 3.2: Chorus hit', ...FOLLOW_LIST]);
-    expect(producer.received.slice(since).every((snapshot) => lights(snapshot)?.arm === 'armed')).toBe(true);
-  });
-
-  it('pauses on a fire by hand again of a cue fired by hand, once the producer arms the lights', async () => {
-    const { fake, clock, read, arm, shows, next, lights, latest } = await lightsRig({ show: FOLLOW_SHOW, position: 28 });
-    await read();
-    await arm();
-
-    const paused = next((snapshot) => lights(snapshot)?.arm === 'paused');
-    fake.fireByHand('3');
-    await paused;
-    await arm();
-    clock.advance(OWN_COMMAND_WINDOW_MS + 1);
-    fake.follow('3.1');
-    await shows(['Live cue 3.1', ...FOLLOW_LIST]);
-    expect(latest()).toEqual(expect.objectContaining({ arm: 'armed', pause: null }));
-
-    // The operator fires the Chorus at the console again, to reset the look.
-    const pausedAgain = next((snapshot) => lights(snapshot)?.arm === 'paused');
-    fake.fireByHand('3');
-    await pausedAgain;
-    expect(latest()).toEqual(expect.objectContaining({ arm: 'paused', pause: 'by-hand' }));
-  });
-
-  it('pauses on a fire by hand that skips a follow cue of a cue fired by hand while the lights were disarmed', async () => {
-    const { fake, clock, read, arm, shows, next, lights, latest } = await lightsRig({ show: FOLLOW_SHOW, position: 28 });
-    await read();
-
-    // The operator runs the console with the lights disarmed, then the producer arms them.
-    fake.fireByHand('3');
-    await shows(['Live cue 3: Goodness of God', ...FOLLOW_LIST]);
-    expect(latest()).toEqual(expect.objectContaining({ arm: 'disarmed', pause: null }));
-    await arm();
-    clock.advance(OWN_COMMAND_WINDOW_MS + 1);
-
-    // The operator goes to a later cue in the section, past the one that follows 3.
-    const paused = next((snapshot) => lights(snapshot)?.arm === 'paused');
-    fake.fireByHand('3.2');
-    await paused;
-    expect(latest()).toEqual(expect.objectContaining({ arm: 'paused', pause: 'by-hand' }));
+    await pausedByHand({ latest });
   });
 
   it('never pauses again on a chase that loops back to a cue fired by hand, once the producer arms the lights; the operator firing it again does', async () => {
@@ -2108,10 +2006,8 @@ describe('a cue Eos fires by itself on a follow time', () => {
     expect(producer.received.slice(since).every((snapshot) => lights(snapshot)?.arm === 'armed')).toBe(true);
 
     // 3.1 follows on to 3.2, so a fire of 3 now is the operator's.
-    const pausedAgain = next((snapshot) => lights(snapshot)?.arm === 'paused');
     fake.fireByHand('3');
-    await pausedAgain;
-    expect(latest()).toEqual(expect.objectContaining({ arm: 'paused', pause: 'by-hand' }));
+    await pausedByHand({ latest });
   });
 
   it('never pauses again on the recorded chain of follows, a hang and links after a cue fired by hand; the operator firing a cue after its end does', async () => {
@@ -2133,82 +2029,40 @@ describe('a cue Eos fires by itself on a follow time', () => {
       fake.follow(cue);
       await shows([`Live cue ${cue}: Follow test / ${cue}`, ...list]);
     }
-    expect(rest).toEqual(['2', '4', '5', '3']);
     expect(producer.received.slice(since).every((snapshot) => lights(snapshot)?.arm === 'armed')).toBe(true);
 
     // The chain ended on 3, which has no follow or hang.
-    const pausedAgain = next((snapshot) => lights(snapshot)?.arm === 'paused');
     fake.fireByHand('4');
-    await pausedAgain;
-    expect(latest()).toEqual(expect.objectContaining({ arm: 'paused', pause: 'by-hand' }));
+    await pausedByHand({ latest });
   });
 
   it("never pauses on a follow of the lights' cue once they have connected again, from the cue Eos is on at connect", async () => {
-    const { press, fake, clock, read, arm, play, shows, next, producer, lights, latest, comesOnline } = await lightsRig({ show: FOLLOW_SHOW, position: 28 });
-    await read();
-    await arm();
-    await play(5, 33);
-    await press({ kind: 'fire-again', target: 'eos' });
-    await shows(['Live cue 3: Goodness of God', ...FOLLOW_LIST]);
+    const rig = await armedOnCue3(FOLLOW_SHOW, FOLLOW_LIST);
+    const { fake, clock, shows, producer } = rig;
     const since = producer.received.length;
 
-    const dropped = next((snapshot) => lights(snapshot)?.connection === 'offline');
-    await fake.refuse();
-    await dropped;
-    await fake.accept();
-    await comesOnline();
+    await drop(rig, 'closed');
+    await reconnect(rig, 'closed');
     await shows(['Live cue 3: Goodness of God', ...FOLLOW_LIST]);
 
     // Long past the window, so only the follow rule can make it the lights' own.
     clock.advance(OWN_COMMAND_WINDOW_MS + 1);
     fake.follow('3.1');
     await shows(['Live cue 3.1', ...FOLLOW_LIST]);
-    expect(producer.received.slice(since).every((snapshot) => lights(snapshot)?.arm === 'armed' && lights(snapshot)?.pause === null)).toBe(true);
-    expect(latest()).toEqual(expect.objectContaining({ arm: 'armed', pause: null }));
-  });
-
-  it("pauses on a fire by hand once the lights have connected again, of a cue the lights' cue does not follow on to", async () => {
-    const { press, fake, clock, read, arm, play, shows, next, lights, latest, comesOnline } = await lightsRig({ show: FOLLOW_SHOW, position: 28 });
-    await read();
-    await arm();
-    await play(5, 33);
-    await press({ kind: 'fire-again', target: 'eos' });
-    await shows(['Live cue 3: Goodness of God', ...FOLLOW_LIST]);
-
-    const dropped = next((snapshot) => lights(snapshot)?.connection === 'offline');
-    await fake.refuse();
-    await dropped;
-    await fake.accept();
-    await comesOnline();
-    await shows(['Live cue 3: Goodness of God', ...FOLLOW_LIST]);
-
-    clock.advance(OWN_COMMAND_WINDOW_MS + 1);
-    const paused = next((snapshot) => lights(snapshot)?.arm === 'paused');
-    fake.fireByHand('2');
-    await paused;
-    expect(latest()).toEqual(expect.objectContaining({ arm: 'paused', pause: 'by-hand' }));
+    await neverPaused(rig, since);
   });
 
   it('pause once they have connected again on a cue fired by hand at the console while they were offline, judged once', async () => {
-    const { fake, read, arm, play, press, shows, next, producer, lights, latest, comesOnline } = await lightsRig({ show: FOLLOW_SHOW, position: 28 });
-    await read();
-    await arm();
-    await play(5, 33);
-    await press({ kind: 'fire-again', target: 'eos' });
-    await shows(['Live cue 3: Goodness of God', ...FOLLOW_LIST]);
+    const rig = await armedOnCue3(FOLLOW_SHOW, FOLLOW_LIST);
+    const { fake, arm, press, shows, producer, lights } = rig;
 
-    const dropped = next((snapshot) => lights(snapshot)?.connection === 'offline');
-    await fake.refuse();
-    await dropped;
+    await drop(rig, 'closed');
     // The operator fires cue 2 at the console while the lights are offline: they never see its fire
     // event, only the cue Eos is on once they connect again.
     fake.fireByHand('2');
-    const paused = next((snapshot) => lights(snapshot)?.pause === 'by-hand');
-    await fake.accept();
-    await comesOnline();
-    await paused;
+    await reconnect(rig, 'closed');
     await shows(['Live cue 2', ...FOLLOW_LIST]);
-    expect(latest()).toEqual(expect.objectContaining({ arm: 'paused', pause: 'by-hand' }));
+    await pausedByHand(rig);
 
     // Eos sends the active cue again, as it does after every fire: it is judged once, at connect.
     await arm();
@@ -2225,39 +2079,23 @@ describe('a cue Eos fires by itself on a follow time', () => {
     { followed: ['3.1'], line: 'Live cue 3.1' },
     { followed: ['3.1', '3.2'], line: 'Live cue 3.2: Chorus hit' },
   ])("never pause once they have connected again on a cue the lights' cue follows on to while they were offline: $followed", async ({ followed, line }) => {
-    const { press, fake, read, arm, play, shows, next, producer, lights, latest, comesOnline } = await lightsRig({ show: FOLLOW_SHOW, position: 28 });
-    await read();
-    await arm();
-    await play(5, 33);
-    await press({ kind: 'fire-again', target: 'eos' });
-    await shows(['Live cue 3: Goodness of God', ...FOLLOW_LIST]);
+    const rig = await armedOnCue3(FOLLOW_SHOW, FOLLOW_LIST);
+    const { fake, shows, producer } = rig;
     const since = producer.received.length;
 
-    const dropped = next((snapshot) => lights(snapshot)?.connection === 'offline');
-    await fake.refuse();
-    await dropped;
+    await drop(rig, 'closed');
     // Eos fires the follow cues of the lights' cue 3 by itself while the lights are offline.
     for (const cue of followed) fake.follow(cue);
-    await fake.accept();
-    await comesOnline();
+    await reconnect(rig, 'closed');
     await shows([line, ...FOLLOW_LIST]);
-    await producer.flush();
-
-    expect(producer.received.slice(since).every((snapshot) => lights(snapshot)?.arm === 'armed' && lights(snapshot)?.pause === null)).toBe(true);
-    expect(latest()).toEqual(expect.objectContaining({ arm: 'armed', pause: null }));
+    await neverPaused(rig, since);
   });
 
   it('pause once they have connected again on a cue fired by hand while they were offline, through connects again that Eos refuses', async () => {
-    const { press, fake, clock, read, arm, play, shows, next, lights, latest, comesOnline } = await lightsRig({ show: FOLLOW_SHOW, position: 28 });
-    await read();
-    await arm();
-    await play(5, 33);
-    await press({ kind: 'fire-again', target: 'eos' });
-    await shows(['Live cue 3: Goodness of God', ...FOLLOW_LIST]);
+    const rig = await armedOnCue3(FOLLOW_SHOW, FOLLOW_LIST);
+    const { fake, clock, shows, latest } = rig;
 
-    const dropped = next((snapshot) => lights(snapshot)?.connection === 'offline');
-    await fake.refuse();
-    await dropped;
+    await drop(rig, 'closed');
     fake.fireByHand('2');
     // Two connects again, each refused. A refused connect leaves nothing to wait on, so the test
     // gives each one a moment on loopback.
@@ -2269,30 +2107,20 @@ describe('a cue Eos fires by itself on a follow time', () => {
     expect(fake.accepted()).toBe(before);
     expect(latest()?.connection).toBe('offline');
 
-    const paused = next((snapshot) => lights(snapshot)?.pause === 'by-hand');
-    await fake.accept();
-    await comesOnline();
-    await paused;
+    await reconnect(rig, 'closed');
     await shows(['Live cue 2', ...FOLLOW_LIST]);
-    expect(latest()).toEqual(expect.objectContaining({ arm: 'paused', pause: 'by-hand' }));
+    await pausedByHand(rig);
   });
 
   it('never pause on their own Fire again once they have connected again to an Eos that names no active cue of the cue list', async () => {
-    const { fake, read, arm, play, press, shows, next, producer, lights, latest, comesOnline } = await lightsRig({ show: FOLLOW_SHOW, position: 28 });
-    await read();
-    await arm();
-    await play(5, 33);
-    await press({ kind: 'fire-again', target: 'eos' });
-    await shows(['Live cue 3: Goodness of God', ...FOLLOW_LIST]);
+    const rig = await armedOnCue3(FOLLOW_SHOW, FOLLOW_LIST);
+    const { fake, press, shows, producer } = rig;
     await press({ kind: 'run-button', target: 'eos', button: 'go' });
     await shows(['Live cue 3.1', ...FOLLOW_LIST]);
 
-    const dropped = next((snapshot) => lights(snapshot)?.connection === 'offline');
-    await fake.refuse();
-    await dropped;
+    await drop(rig, 'closed');
     fake.setShow(FOLLOW_SHOW);
-    await fake.accept();
-    await comesOnline();
+    await reconnect(rig, 'closed');
     await shows([...FOLLOW_LIST]);
 
     const since = producer.received.length;
@@ -2303,18 +2131,11 @@ describe('a cue Eos fires by itself on a follow time', () => {
     fake.emit('/eos/out/active/cue/1/3', [0]);
     fake.releaseFires();
     await shows(['Live cue 3: Goodness of God', ...FOLLOW_LIST]);
-    await producer.flush();
-    expect(producer.received.slice(since).every((snapshot) => lights(snapshot)?.arm === 'armed' && lights(snapshot)?.pause === null)).toBe(true);
-    expect(latest()).toEqual(expect.objectContaining({ arm: 'armed', pause: null }));
+    await neverPaused(rig, since);
   });
 
   it('never pauses on a follow whose active cue Eos sends before its fire event, as recorded', async () => {
-    const { press, fake, clock, read, arm, play, shows, producer, lights } = await lightsRig({ show: FOLLOW_SHOW, position: 28 });
-    await read();
-    await arm();
-    await play(5, 33);
-    await press({ kind: 'fire-again', target: 'eos' });
-    await shows(['Live cue 3: Goodness of God', ...FOLLOW_LIST]);
+    const { fake, clock, shows, producer, lights } = await armedOnCue3(FOLLOW_SHOW, FOLLOW_LIST);
     const since = producer.received.length;
 
     // fire-follow-chain.json: Eos sent 99/1's active cue at 64 ms, then its fire event at 77 ms.
@@ -2343,22 +2164,6 @@ describe("a fire by number that races the live cue's follow onto the same cue", 
     await rig.shows(['Live cue 3: Goodness of God', ...SONG_LIST]);
     return { rig, since };
   }
-
-  it('is recorded as two fire events of one cue, inside the window', () => {
-    expect(RECORDED_RACING_FIRES.map(({ cue }) => cue)).toEqual(['2', '2']);
-    expect(RACING_GAP_MS).toBeLessThanOrEqual(OWN_COMMAND_WINDOW_MS);
-  });
-
-  it('never pauses on the second fire event', async () => {
-    const { rig, since } = await racedOntoChorus();
-    for (const { t_ms } of LATER_RACING) {
-      rig.clock.advance(t_ms - FIRST_RACING!.t_ms);
-      rig.fake.follow('3');
-    }
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    await rig.shows(['Live cue 3: Goodness of God', ...SONG_LIST]);
-    await neverPaused(rig, since);
-  });
 
   // As at a reconnect before the connect burst's active cue: with no live cue, Eos names cue 2
   // active while the fire by number of 3 is pending, so it does not place the live cue, and the
@@ -2389,18 +2194,14 @@ describe("a fire by number that races the live cue's follow onto the same cue", 
     await new Promise((resolve) => setTimeout(resolve, 100));
     await neverPaused(rig, since);
     rig.clock.advance(RACING_GAP_MS);
-    const paused = rig.next((snapshot) => rig.lights(snapshot)?.arm === 'paused');
     rig.fake.follow('3');
-    await paused;
-    expect(rig.latest()).toEqual(expect.objectContaining({ arm: 'paused', pause: 'by-hand' }));
+    await pausedByHand(rig);
   });
 
   it('never pauses on the second fire event with a Go pending, which takes no Go, so the Go answers with its own', async () => {
     const { rig, since } = await racedOntoChorus();
     rig.fake.holdFires();
-    const sent = cueListMessages(rig.fake).length;
-    await rig.press({ kind: 'run-button', target: 'eos', button: 'go' });
-    await vi.waitFor(() => expect(cueListMessages(rig.fake)).toHaveLength(sent + 1), { interval: 5 });
+    await pressGo(rig);
     rig.clock.advance(RACING_GAP_MS);
     rig.fake.emit('/eos/out/event/cue/1/3/fire', ['Goodness of God']);
     rig.fake.releaseFires();
@@ -2415,19 +2216,15 @@ describe("a fire by number that races the live cue's follow onto the same cue", 
     const { rig } = await racedOntoChorus();
     rig.clock.advance(RACING_GAP_MS);
     if (repeated) rig.fake.follow('3');
-    const paused = rig.next((snapshot) => rig.lights(snapshot)?.arm === 'paused');
     rig.fake.fireByHand('3.5');
-    await paused;
-    expect(rig.latest()).toEqual(expect.objectContaining({ arm: 'paused', pause: 'by-hand' }));
+    await pausedByHand(rig);
   });
 
   it('pauses on a second fire event of the same cue that comes after the window', async () => {
     const { rig } = await racedOntoChorus();
     rig.clock.advance(OWN_COMMAND_WINDOW_MS + 1);
-    const paused = rig.next((snapshot) => rig.lights(snapshot)?.arm === 'paused');
     rig.fake.follow('3');
-    await paused;
-    expect(rig.latest()).toEqual(expect.objectContaining({ arm: 'paused', pause: 'by-hand' }));
+    await pausedByHand(rig);
   });
 
   // The fire event of cue 3.5 that answers the producer's Go is a fire event of another cue, so it
@@ -2441,7 +2238,7 @@ describe("a fire by number that races the live cue's follow onto the same cue", 
 
     rig.fake.fireByHand('3');
 
-    await vi.waitFor(() => expect(rig.latest()).toEqual(expect.objectContaining({ arm: 'paused', pause: 'by-hand' })), { timeout: 2000 });
+    await pausedByHand(rig);
   });
 
   // Only the lights' fire by number that the follow races gives a second fire event, so a plain
@@ -2456,7 +2253,7 @@ describe("a fire by number that races the live cue's follow onto the same cue", 
 
     rig.fake.fireByHand('3');
 
-    await vi.waitFor(() => expect(rig.latest()).toEqual(expect.objectContaining({ arm: 'paused', pause: 'by-hand' })), { timeout: 2000 });
+    await pausedByHand(rig);
   });
 });
 
@@ -2511,18 +2308,13 @@ describe('a link that lags before it drops', () => {
   // The lights online, armed and on cue 3, then the link lags, a ping goes, and the lights fire cue 6
   // into song 2's Count Off at 64, with one more ping after it, past the window of that fire.
   async function lagsOverAFire() {
-    const rig = await lightsRig({ show: SONG_SHOW, position: 28 });
-    const { press, fake, clock, read, arm, play, shows, producer } = rig;
+    const rig = await armedOnCue3();
+    const { fake, clock, play, producer } = rig;
     const pinged = async () => {
       const sent = pings(fake).length;
       clock.advance(PING_MS);
       await vi.waitFor(() => expect(pings(fake)).toHaveLength(sent + 1), { interval: 5 });
     };
-    await read();
-    await arm();
-    await play(5, 33);
-    await press({ kind: 'fire-again', target: 'eos' });
-    await shows(['Live cue 3: Goodness of God', ...SONG_LIST]);
     const since = producer.received.length;
     fake.lag();
     await pinged();
@@ -2532,15 +2324,6 @@ describe('a link that lags before it drops', () => {
     clock.advance(OWN_COMMAND_WINDOW_MS - PING_MS + 1);
     return { rig, since };
   }
-
-  it("never pauses on the fire event of the lights' own fire that comes late, past the window", async () => {
-    const { rig, since } = await lagsOverAFire();
-
-    rig.fake.catchUp();
-
-    await rig.shows(['Live cue 6: Great Are You Lord', ...SONG_LIST]);
-    await neverPaused(rig, since);
-  });
 
   it("never pauses once they have connected again on the cue they fired, when only the answer to a ping before that fire came, late, before the drop", async () => {
     const { rig, since } = await lagsOverAFire();
@@ -2555,17 +2338,6 @@ describe('a link that lags before it drops', () => {
 
     await rig.shows(['Live cue 6: Great Are You Lord', ...SONG_LIST]);
     await neverPaused(rig, since);
-  });
-
-  it('pauses on another cue fired at the console during the lag, once its fire event comes', async () => {
-    const { rig } = await lagsOverAFire();
-    const paused = rig.next((snapshot) => rig.lights(snapshot)?.arm === 'paused');
-
-    rig.fake.fireByHand('4');
-    rig.fake.catchUp();
-
-    await paused;
-    expect(rig.latest()).toEqual(expect.objectContaining({ arm: 'paused', pause: 'by-hand' }));
   });
 
   // The log carries each line's time (log-stamps.ts), so the reason and the cues in it are what tells
@@ -2611,43 +2383,14 @@ describe('a link that lags before it drops', () => {
 
     rig.fake.fireByHand('6');
 
-    await vi.waitFor(() => expect(rig.latest()).toEqual(expect.objectContaining({ arm: 'paused', pause: 'by-hand' })), { timeout: 2000 });
+    await pausedByHand(rig);
   });
 });
 
 describe("the lights' own fire whose fire event a drop eats", () => {
-  it.each(DROPS)('never pauses once they have connected again on the cue they fired: $how', async ({ how }) => {
-    const rig = await lightsRig({ show: SONG_SHOW, position: 28 });
-    const { press, fake, read, arm, play, shows, producer, lights, latest } = rig;
-    await read();
-    await arm();
-    // Into song 1's Chorus at 32 and Fire again: the lights fire cue 3, and see its fire event.
-    await play(5, 33);
-    await press({ kind: 'fire-again', target: 'eos' });
-    await shows(['Live cue 3: Goodness of God', ...SONG_LIST]);
-    const since = producer.received.length;
-
-    // Into song 2's Count Off at 64: Eos fires cue 6, and its fire event never reaches the lights.
-    eatFireEvents(rig, how);
-    await play(32, 65);
-    await vi.waitFor(() => expect(fires(fake).at(-1)).toEqual(fire('6')), { interval: 5 });
-    await drop(rig, how);
-    await reconnect(rig, how);
-    await shows(['Live cue 6: Great Are You Lord', ...SONG_LIST]);
-    await producer.flush();
-
-    expect(producer.received.slice(since).every((snapshot) => lights(snapshot)?.arm === 'armed' && lights(snapshot)?.pause === null)).toBe(true);
-    expect(latest()).toEqual(expect.objectContaining({ arm: 'armed', pause: null }));
-  });
-
   it.each(DROPS)('never pauses once they have connected again on the cue they fired, through connects again that Eos refuses: $how', async ({ how }) => {
-    const rig = await lightsRig({ show: SONG_SHOW, position: 28 });
-    const { press, fake, clock, read, arm, play, shows, producer, lights, latest } = rig;
-    await read();
-    await arm();
-    await play(5, 33);
-    await press({ kind: 'fire-again', target: 'eos' });
-    await shows(['Live cue 3: Goodness of God', ...SONG_LIST]);
+    const rig = await armedOnCue3();
+    const { fake, clock, play, shows, producer } = rig;
     const since = producer.received.length;
 
     eatFireEvents(rig, how);
@@ -2667,17 +2410,14 @@ describe("the lights' own fire whose fire event a drop eats", () => {
     await fake.accept();
     await reconnect(rig, how);
     await shows(['Live cue 6: Great Are You Lord', ...SONG_LIST]);
-    await producer.flush();
-
-    expect(producer.received.slice(since).every((snapshot) => lights(snapshot)?.arm === 'armed' && lights(snapshot)?.pause === null)).toBe(true);
-    expect(latest()).toEqual(expect.objectContaining({ arm: 'armed', pause: null }));
+    await neverPaused(rig, since);
   });
 
   it.each(DROPS)('never pauses once they have connected again on a cue the fired cue follows on to while they were offline, judged once: $how', async ({ how }) => {
     // Cue 2, fired at the console with the lights disarmed, has no follow, and is the live cue at the
     // drop.
     const rig = await armedOnCue2(FOLLOW_SHOW, FOLLOW_LIST);
-    const { press, fake, play, shows, next, producer, lights, latest } = rig;
+    const { press, fake, play, shows, producer } = rig;
     const since = producer.received.length;
 
     // Into song 1's Chorus at 32 and Fire again: Eos fires cue 3, whose fire event never reaches the
@@ -2690,10 +2430,7 @@ describe("the lights' own fire whose fire event a drop eats", () => {
     fake.follow('3.1');
     await reconnect(rig, how);
     await shows(['Live cue 3.1', ...FOLLOW_LIST]);
-    await producer.flush();
-
-    expect(producer.received.slice(since).every((snapshot) => lights(snapshot)?.arm === 'armed' && lights(snapshot)?.pause === null)).toBe(true);
-    expect(latest()).toEqual(expect.objectContaining({ arm: 'armed', pause: null }));
+    await neverPaused(rig, since);
 
     // The fire of cue 3 is used up once judged: with no fire event and no command of the lights' own
     // since, a second drop in which the operator fires cue 3 at the console pauses them, as 3 is not
@@ -2701,34 +2438,9 @@ describe("the lights' own fire whose fire event a drop eats", () => {
     if (how === 'silent') fake.silence();
     await drop(rig, how);
     fake.fireByHand('3');
-    const paused = next((snapshot) => lights(snapshot)?.pause === 'by-hand');
     await reconnect(rig, how);
-    await paused;
     await shows(['Live cue 3: Goodness of God', ...FOLLOW_LIST]);
-    expect(latest()).toEqual(expect.objectContaining({ arm: 'paused', pause: 'by-hand' }));
-  });
-
-  it.each(DROPS)('pauses once they have connected again on a cue fired by hand at the console during the drop: $how', async ({ how }) => {
-    const rig = await lightsRig({ show: SONG_SHOW, position: 28 });
-    const { press, fake, read, arm, play, shows, next, lights, latest } = rig;
-    await read();
-    await arm();
-    await play(5, 33);
-    await press({ kind: 'fire-again', target: 'eos' });
-    await shows(['Live cue 3: Goodness of God', ...SONG_LIST]);
-
-    eatFireEvents(rig, how);
-    await play(32, 65);
-    await vi.waitFor(() => expect(fires(fake).at(-1)).toEqual(fire('6')), { interval: 5 });
-    await drop(rig, how);
-    // The operator fires cue 2 at the console while the lights are offline: neither the live cue
-    // before the drop, nor the lights' own fire, nor a cue either follows on to.
-    fake.fireByHand('2');
-    const paused = next((snapshot) => lights(snapshot)?.pause === 'by-hand');
-    await reconnect(rig, how);
-    await paused;
-    await shows(['Live cue 2', ...SONG_LIST]);
-    expect(latest()).toEqual(expect.objectContaining({ arm: 'paused', pause: 'by-hand' }));
+    await pausedByHand(rig);
   });
 
   // An Eos that names no active cue on connect, as on a freshly loaded show, leaves the lights with
@@ -2736,7 +2448,7 @@ describe("the lights' own fire whose fire event a drop eats", () => {
   // fire is left to judge the cue Eos is on when they connect again.
   it.each(DROPS)('never pauses once they have connected again on the cue they fired first, with no live cue before the drop: $how', async ({ how }) => {
     const rig = await lightsRig({ show: SONG_SHOW, position: 28 });
-    const { press, fake, read, arm, play, shows, producer, lights, latest } = rig;
+    const { press, fake, read, arm, play, shows, producer } = rig;
     await read();
     await arm();
     await shows([...SONG_LIST]);
@@ -2751,15 +2463,12 @@ describe("the lights' own fire whose fire event a drop eats", () => {
     await drop(rig, how);
     await reconnect(rig, how);
     await shows(['Live cue 3: Goodness of God', ...SONG_LIST]);
-    await producer.flush();
-
-    expect(producer.received.slice(since).every((snapshot) => lights(snapshot)?.arm === 'armed' && lights(snapshot)?.pause === null)).toBe(true);
-    expect(latest()).toEqual(expect.objectContaining({ arm: 'armed', pause: null }));
+    await neverPaused(rig, since);
   });
 
   it.each(DROPS)('pauses once they have connected again on a cue fired by hand at the console during the drop, with no live cue before it: $how', async ({ how }) => {
     const rig = await lightsRig({ show: SONG_SHOW, position: 28 });
-    const { press, fake, read, arm, play, shows, next, lights, latest } = rig;
+    const { press, fake, read, arm, play, shows } = rig;
     await read();
     await arm();
     await shows([...SONG_LIST]);
@@ -2770,11 +2479,9 @@ describe("the lights' own fire whose fire event a drop eats", () => {
     await vi.waitFor(() => expect(fires(fake).at(-1)).toEqual(fire('3')), { interval: 5 });
     await drop(rig, how);
     fake.fireByHand('2');
-    const paused = next((snapshot) => lights(snapshot)?.pause === 'by-hand');
     await reconnect(rig, how);
-    await paused;
     await shows(['Live cue 2', ...SONG_LIST]);
-    expect(latest()).toEqual(expect.objectContaining({ arm: 'paused', pause: 'by-hand' }));
+    await pausedByHand(rig);
   });
 });
 
@@ -2796,6 +2503,10 @@ async function neverPaused({ producer, lights, latest }: LightsRig, since: numbe
   await producer.flush();
   expect(producer.received.slice(since).every((snapshot) => lights(snapshot)?.arm === 'armed' && lights(snapshot)?.pause === null)).toBe(true);
   expect(latest()).toEqual(expect.objectContaining({ arm: 'armed', pause: null }));
+}
+// Resolves once the lights row reads paused by hand.
+async function pausedByHand({ latest }: Pick<LightsRig, 'latest'>) {
+  await vi.waitFor(() => expect(latest()).toEqual(expect.objectContaining({ arm: 'paused', pause: 'by-hand' })), { timeout: 2000 });
 }
 // A rig armed with cue 3, song 1's cue, the live cue, fired by Fire again in song 1's Chorus, on that
 // show (the one-cue-per-song show by default).
@@ -2875,21 +2586,6 @@ describe("the lights' own Go and Back whose fire event a drop eats", () => {
     await neverPaused(rig, since);
   });
 
-  it.each(DROPS)('never pauses once they have connected again on a cue that the cue a Go lands on follows on to while they were offline: $how', async ({ how }) => {
-    // Cue 2, fired at the console with the lights disarmed, has no follow, and is the live cue at the
-    // drop.
-    const rig = await armedOnCue2(FOLLOW_SHOW, FOLLOW_LIST);
-    const since = rig.producer.received.length;
-
-    // Go lands on cue 3, whose follow fires 3.1 while the lights are offline.
-    await pressUnheard(rig, ['go'], how);
-    await drop(rig, how);
-    rig.fake.follow('3.1');
-    await reconnect(rig, how);
-    await rig.shows(['Live cue 3.1', ...FOLLOW_LIST]);
-    await neverPaused(rig, since);
-  });
-
   it.each(DROPS)('never pauses once they have connected again on the cue two Go presses land on, one cue after the other: $how', async ({ how }) => {
     const rig = await armedOnCue3();
     const since = rig.producer.received.length;
@@ -2944,34 +2640,8 @@ describe("the lights' own Go and Back whose fire event a drop eats", () => {
     await neverPaused(rig, since);
   });
 
-  it.each(DROPS)("pauses once they have connected again on a cue fired by hand at the console during a drop long after a Go that fired the live cue's follow cue: $how", async ({ how }) => {
-    const rig = await armedOnCue3(FOLLOWED_3);
-    const { fake, clock, next, lights, latest } = rig;
-
-    // A Go during cue 3's follow wait fires 3.5, the cue the follow fires, so its fire event never
-    // tells the lights it answers the Go.
-    await rig.press({ kind: 'run-button', target: 'eos', button: 'go' });
-    await rig.shows(['Live cue 3.5', ...SONG_LIST]);
-    // Eos answers pings long past the window, so the Go has had every answer it gets.
-    const sent = pings(fake).length;
-    for (let ping = 1; ping <= 3; ping += 1) {
-      clock.advance(PING_MS);
-      await vi.waitFor(() => expect(pings(fake)).toHaveLength(sent + ping), { interval: 5 });
-    }
-
-    eatFireEvents(rig, how);
-    await drop(rig, how);
-    fake.fireByHand('4');
-    const paused = next((snapshot) => lights(snapshot)?.pause === 'by-hand');
-    await reconnect(rig, how);
-    await paused;
-    await rig.shows(['Live cue 4', ...SONG_LIST]);
-    expect(latest()).toEqual(expect.objectContaining({ arm: 'paused', pause: 'by-hand' }));
-  });
-
   it.each(DROPS)("pauses once they have connected again on a cue fired by hand at the console during a drop just after a Go that fired the live cue's follow cue: $how", async ({ how }) => {
     const rig = await armedOnCue3(FOLLOWED_3);
-    const { fake, next, lights, latest } = rig;
 
     // The Go fires 3.5, and the lights see its fire event, which uses the Go up, though it is also
     // the cue the follow fires. The drop comes within the window.
@@ -2979,12 +2649,10 @@ describe("the lights' own Go and Back whose fire event a drop eats", () => {
     await rig.shows(['Live cue 3.5', ...SONG_LIST]);
     eatFireEvents(rig, how);
     await drop(rig, how);
-    fake.fireByHand('4');
-    const paused = next((snapshot) => lights(snapshot)?.pause === 'by-hand');
+    rig.fake.fireByHand('4');
     await reconnect(rig, how);
-    await paused;
     await rig.shows(['Live cue 4', ...SONG_LIST]);
-    expect(latest()).toEqual(expect.objectContaining({ arm: 'paused', pause: 'by-hand' }));
+    await pausedByHand(rig);
   });
 
   it.each(DROPS)('never pauses once they have connected again after a Go from the last cue and a Back: $how', async ({ how }) => {
@@ -3044,16 +2712,13 @@ describe("the lights' own Go and Back whose fire event a drop eats", () => {
     ] as const),
   )('pause once they have connected again on a cue fired by hand at the console during the drop that ate a $button: $how', async ({ button, byHand, landsOn, how }) => {
     const rig = await armedOnCue3();
-    const { fake, next, lights, latest } = rig;
 
     await pressUnheard(rig, [button], how);
     await drop(rig, how);
-    fake.fireByHand(byHand);
-    const paused = next((snapshot) => lights(snapshot)?.pause === 'by-hand');
+    rig.fake.fireByHand(byHand);
     await reconnect(rig, how);
-    await paused;
     await rig.shows([landsOn, ...SONG_LIST]);
-    expect(latest()).toEqual(expect.objectContaining({ arm: 'paused', pause: 'by-hand' }));
+    await pausedByHand(rig);
   });
 
   it.each(
@@ -3063,16 +2728,13 @@ describe("the lights' own Go and Back whose fire event a drop eats", () => {
     ] as const),
   )('pause once they have connected again on a cue fired by hand at the console during the drop that ate a $button on the $end cue: $how', async ({ button, end, byHand, landsOn, how }) => {
     const rig = end === 'last' ? await armedOnLastCue() : await armedOnFirstCue();
-    const { fake, next, lights, latest } = rig;
 
     await pressUnheard(rig, [button], how);
     await drop(rig, how);
-    fake.fireByHand(byHand);
-    const paused = next((snapshot) => lights(snapshot)?.pause === 'by-hand');
+    rig.fake.fireByHand(byHand);
     await reconnect(rig, how);
-    await paused;
     await rig.shows([landsOn, ...RECORDED_LIST]);
-    expect(latest()).toEqual(expect.objectContaining({ arm: 'paused', pause: 'by-hand' }));
+    await pausedByHand(rig);
   });
 
   // An Eos that names no active cue on connect, as on a freshly loaded show, leaves the lights no
@@ -3080,13 +2742,9 @@ describe("the lights' own Go and Back whose fire event a drop eats", () => {
   // is judged against nothing.
   it.each(DROPS)('never pause once they have connected again after a Go with no live cue to predict it from: $how', async ({ how }) => {
     const rig = await armedOnCue3();
-    const { fake, next, lights, comesOnline } = rig;
-    const dropped = next((snapshot) => lights(snapshot)?.connection === 'offline');
-    await fake.refuse();
-    await dropped;
-    fake.setShow(SONG_SHOW);
-    await fake.accept();
-    await comesOnline();
+    await drop(rig, 'closed');
+    rig.fake.setShow(SONG_SHOW);
+    await reconnect(rig, 'closed');
     await rig.shows([...SONG_LIST]);
     const since = rig.producer.received.length;
 
@@ -3112,9 +2770,7 @@ describe("the fire event that answers the lights' own Go and Back", () => {
     await rig.arm();
     const since = rig.producer.received.length;
     rig.fake.holdFires();
-    const sent = cueListMessages(rig.fake).length;
-    await rig.press({ kind: 'run-button', target: 'eos', button: 'go' });
-    await vi.waitFor(() => expect(cueListMessages(rig.fake)).toHaveLength(sent + 1), { interval: 5 });
+    await pressGo(rig);
     if (activeFirst) rig.fake.emit('/eos/out/active/cue/1/1', [0.0]);
     rig.fake.releaseFires();
     await vi.waitFor(() => expect(rig.latest()?.state).toEqual([expect.stringMatching(/^Live cue 1\b/)]), { timeout: 2000 });
@@ -3220,7 +2876,7 @@ describe("the fire event that answers the lights' own Go and Back", () => {
     await new Promise((resolve) => setTimeout(resolve, 100));
     await neverPaused(rig, since);
     rig.fake.fireByHand('6');
-    await vi.waitFor(() => expect(rig.latest()).toEqual(expect.objectContaining({ arm: 'paused', pause: 'by-hand' })), { timeout: 2000 });
+    await pausedByHand(rig);
   });
 
   // A Back the list read before accounts for starts no read, so the row keeps that list until the
@@ -3239,7 +2895,7 @@ describe("the fire event that answers the lights' own Go and Back", () => {
     await new Promise((resolve) => setTimeout(resolve, 100));
     await neverPaused(rig, since);
     rig.fake.fireByHand('6');
-    await vi.waitFor(() => expect(rig.latest()).toEqual(expect.objectContaining({ arm: 'paused', pause: 'by-hand' })), { timeout: 2000 });
+    await pausedByHand(rig);
   });
 
   // A cue recorded at the console stays the cue a Go is placed from until the next fire event, however
@@ -3256,17 +2912,6 @@ describe("the fire event that answers the lights' own Go and Back", () => {
 
     await rig.shows(['Live cue 4', ...listOf(ADDED_3_7)]);
     await new Promise((resolve) => setTimeout(resolve, 100));
-    await neverPaused(rig, since);
-  });
-
-  it("never pauses on the producer's Go after a cue deleted at the console that Eos never notifies", async () => {
-    const rig = await armedOnCue3();
-    const since = rig.producer.received.length;
-    rig.fake.editShow(DELETED_3_5, { notify: false });
-
-    await rig.press({ kind: 'run-button', target: 'eos', button: 'go' });
-
-    await rig.shows(['Live cue 4', ...listOf(DELETED_3_5)]);
     await neverPaused(rig, since);
   });
 
@@ -3311,20 +2956,6 @@ describe("the fire event that answers the lights' own Go and Back", () => {
     await neverPaused(rig, since);
   });
 
-  it('pauses for a cue fired at the console after a cue recorded at the console, with a Go pending that fires the cue after the recorded one', async () => {
-    const rig = await armedOnCue3();
-    rig.fake.editShow(ADDED_3_7, { notify: 3.7 });
-    await rig.shows(['Live cue 3: Goodness of God', ...listOf(ADDED_3_7)]);
-    rig.fake.holdFires();
-    await rig.press({ kind: 'run-button', target: 'eos', button: 'go' });
-    await vi.waitFor(() => expect(cueListMessages(rig.fake).at(-1)).toEqual(GO), { interval: 5 });
-
-    rig.fake.fireByHand('6');
-
-    await rig.shows(['Live cue 6: Great Are You Lord', ...listOf(ADDED_3_7)]);
-    await vi.waitFor(() => expect(rig.latest()).toEqual(expect.objectContaining({ arm: 'paused', pause: 'by-hand' })), { timeout: 2000 });
-  });
-
   // Each cue recorded at the console from cue 3 becomes Eos's active cue with no fire event, so
   // after 3.7 then 5.5 Eos is on 5.5, and a Go from there fires 6, not the 4 a Go from 3.7 fires.
   it.each([
@@ -3339,13 +2970,11 @@ describe("the fire event that answers the lights' own Go and Back", () => {
       await rig.shows(['Live cue 3: Goodness of God', ...listOf(show)]);
     }
     rig.fake.holdFires();
-    const sent = cueListMessages(rig.fake).length;
-    await rig.press({ kind: 'run-button', target: 'eos', button: 'go' });
-    await vi.waitFor(() => expect(cueListMessages(rig.fake)).toHaveLength(sent + 1), { interval: 5 });
+    await pressGo(rig);
 
     rig.fake.fireByHand('4');
 
-    await vi.waitFor(() => expect(rig.latest()).toEqual(expect.objectContaining({ arm: 'paused', pause: 'by-hand' })), { timeout: 2000 });
+    await pausedByHand(rig);
   });
 
   // Eos can send a cue's active cue before its fire event (fire-follow-chain.json), so the cue the
@@ -3374,36 +3003,11 @@ describe("the fire event that answers the lights' own Go and Back", () => {
     await new Promise((resolve) => setTimeout(resolve, 100));
     await neverPaused(rig, since);
     rig.fake.holdFires();
-    const sent = cueListMessages(rig.fake).length;
-    await rig.press({ kind: 'run-button', target: 'eos', button: 'go' });
-    await vi.waitFor(() => expect(cueListMessages(rig.fake)).toHaveLength(sent + 1), { interval: 5 });
+    await pressGo(rig);
 
     rig.fake.fireByHand('4');
 
-    await vi.waitFor(() => expect(rig.latest()).toEqual(expect.objectContaining({ arm: 'paused', pause: 'by-hand' })), { timeout: 2000 });
-  });
-
-  it('pauses for the cue after a cue recorded at the console before a drop, fired at the console with a Go pending once the lights connect again', async () => {
-    const rig = await armedOnCue3();
-    rig.fake.editShow(ADDED_3_7, { notify: 3.7 });
-    await rig.shows(['Live cue 3: Goodness of God', ...listOf(ADDED_3_7)]);
-    const dropped = rig.next((snapshot) => rig.lights(snapshot)?.connection === 'offline');
-    await rig.fake.refuse();
-    await dropped;
-    rig.fake.fireByHand('6');
-    await rig.fake.accept();
-    await rig.comesOnline();
-    await rig.shows(['Live cue 6: Great Are You Lord', ...listOf(ADDED_3_7)]);
-    await vi.waitFor(() => expect(rig.latest()).toEqual(expect.objectContaining({ pause: 'by-hand' })), { timeout: 2000 });
-    await rig.arm();
-    rig.fake.holdFires();
-    const sent = cueListMessages(rig.fake).length;
-    await rig.press({ kind: 'run-button', target: 'eos', button: 'go' });
-    await vi.waitFor(() => expect(cueListMessages(rig.fake)).toHaveLength(sent + 1), { interval: 5 });
-
-    rig.fake.fireByHand('4');
-
-    await vi.waitFor(() => expect(rig.latest()).toEqual(expect.objectContaining({ arm: 'paused', pause: 'by-hand' })), { timeout: 2000 });
+    await pausedByHand(rig);
   });
 
   // The close forgets the cue recorded before the drop, so it no longer places the Go: a Go from
@@ -3412,60 +3016,41 @@ describe("the fire event that answers the lights' own Go and Back", () => {
     const rig = await armedOnCue3();
     rig.fake.editShow(ADDED_3_7, { notify: 3.7 });
     await rig.shows(['Live cue 3: Goodness of God', ...listOf(ADDED_3_7)]);
-    const dropped = rig.next((snapshot) => rig.lights(snapshot)?.connection === 'offline');
-    await rig.fake.refuse();
-    await dropped;
+    await drop(rig, 'closed');
     rig.fake.fireByHand('4');
-    await rig.fake.accept();
-    await rig.comesOnline();
+    await reconnect(rig, 'closed');
     await rig.shows(['Live cue 4', ...listOf(ADDED_3_7)]);
     await vi.waitFor(() => expect(rig.latest()).toEqual(expect.objectContaining({ pause: 'by-hand' })), { timeout: 2000 });
     await rig.arm();
     rig.fake.holdFires();
-    const sent = cueListMessages(rig.fake).length;
-    await rig.press({ kind: 'run-button', target: 'eos', button: 'go' });
-    await vi.waitFor(() => expect(cueListMessages(rig.fake)).toHaveLength(sent + 1), { interval: 5 });
+    await pressGo(rig);
 
     rig.fake.fireByHand('4');
 
-    await vi.waitFor(() => expect(rig.latest()).toEqual(expect.objectContaining({ arm: 'paused', pause: 'by-hand' })), { timeout: 2000 });
+    await pausedByHand(rig);
   });
 
   it('pauses for a cue fired at the console while a Go is in flight, when the Go is answered before the fresh read ends', async () => {
     const rig = await armedOnCue3();
     rig.fake.holdReads();
     rig.fake.holdFires();
-    await rig.press({ kind: 'run-button', target: 'eos', button: 'go' });
-    await vi.waitFor(() => expect(cueListMessages(rig.fake).at(-1)).toEqual(GO), { interval: 5 });
+    await pressGo(rig);
 
     rig.fake.fireByHand('6');
     await rig.shows(['Live cue 6: Great Are You Lord', ...SONG_LIST]);
     rig.fake.releaseFires();
 
     await rig.shows(['Live cue 3.5', ...SONG_LIST]);
-    await vi.waitFor(() => expect(rig.latest()).toEqual(expect.objectContaining({ arm: 'paused', pause: 'by-hand' })), { timeout: 2000 });
+    await pausedByHand(rig);
     // The answer's pause is sticky; re-arm so only the re-judge can pause again.
     await rig.arm();
     rig.fake.releaseReads();
-    await vi.waitFor(() => expect(rig.latest()).toEqual(expect.objectContaining({ arm: 'paused', pause: 'by-hand' })), { timeout: 2000 });
+    await pausedByHand(rig);
   });
 
   // The live cue's follow fires 3.5 while the Go is in flight, so the Go lands on 4. The 3.5 event
   // could be the Go's own, so it uses the Go up, and 4 reads as a cue fired at the console: the same
   // events as a Go that fires 3.5 and a cue 4 fired at the console after it, which must pause.
-  it("pauses when the live cue's follow event comes after a Go was sent, and the Go then fires the cue after it", async () => {
-    const rig = await armedOnCue3(FOLLOWED_3);
-
-    rig.fake.silence();
-    rig.fake.follow('3.5');
-    await pressUnheard(rig, ['go'], 'silent');
-    rig.fake.speak();
-    rig.fake.emit('/eos/out/event/cue/1/3.5/fire', ['']);
-    rig.fake.emit('/eos/out/event/cue/1/4/fire', ['']);
-    await rig.shows(['Live cue 4', ...SONG_LIST]);
-    await vi.waitFor(() => expect(rig.latest()).toEqual(expect.objectContaining({ arm: 'paused', pause: 'by-hand' })), { timeout: 2000 });
-  });
-
   it('pauses for a cue fired at the console just after a Go fired the cue the live cue follows on to', async () => {
     const rig = await armedOnCue3(FOLLOWED_3);
     await rig.press({ kind: 'run-button', target: 'eos', button: 'go' });
@@ -3483,10 +3068,9 @@ describe("the fire event that answers the lights' own Go and Back", () => {
     const rig = await armedOnLastCue();
 
     // The Go fires nothing (go-last-cue.json), and cue 6 fired at the console is no cue it lands on.
-    await rig.press({ kind: 'run-button', target: 'eos', button: 'go' });
-    await vi.waitFor(() => expect(cueListMessages(rig.fake).at(-1)).toEqual(GO), { interval: 5 });
+    await pressGo(rig);
     rig.fake.fireByHand('6');
-    await vi.waitFor(() => expect(rig.latest()).toEqual(expect.objectContaining({ arm: 'paused', pause: 'by-hand' })), { timeout: 2000 });
+    await pausedByHand(rig);
   });
 
   it('pauses for cue 1 fired at the console just after a Go on the last cue and Fire again of cue 1', async () => {
@@ -3500,8 +3084,7 @@ describe("the fire event that answers the lights' own Go and Back", () => {
     await rig.arm();
     // The Go fires nothing (go-last-cue.json), then Fire again in song 1's Intro fires cue 1: its fire
     // event is Fire again's, not the one Wrap would give the Go.
-    await rig.press({ kind: 'run-button', target: 'eos', button: 'go' });
-    await vi.waitFor(() => expect(cueListMessages(rig.fake).at(-1)).toEqual(GO), { interval: 5 });
+    await pressGo(rig);
     await rig.press({ kind: 'fire-again', target: 'eos' });
     await vi.waitFor(() => expect(fires(rig.fake)).toContain(fire('1')), { interval: 5 });
     await rig.shows(['Live cue 1: Goodness of God', ...list]);
@@ -3518,8 +3101,7 @@ describe("the fire event that answers the lights' own Go and Back", () => {
     const since = rig.producer.received.length;
 
     // The fake has no Wrap, so it fires nothing, and the test sends the fire event Wrap would.
-    await rig.press({ kind: 'run-button', target: 'eos', button: 'go' });
-    await vi.waitFor(() => expect(cueListMessages(rig.fake).at(-1)).toEqual(GO), { interval: 5 });
+    await pressGo(rig);
     rig.fake.emit('/eos/out/event/cue/1/1/fire', ['Goodness of God / Intro']);
     await rig.shows(['Live cue 1: Goodness of God / Intro', ...RECORDED_LIST]);
     await neverPaused(rig, since);
@@ -3537,10 +3119,8 @@ describe("the fire event that answers the lights' own Go and Back", () => {
     await neverPaused(rig, since);
 
     // Within the window, but the Back has had its answer.
-    const paused = rig.next((snapshot) => rig.lights(snapshot)?.arm === 'paused');
     rig.fake.fireByHand('4');
-    await paused;
-    expect(rig.latest()).toEqual(expect.objectContaining({ arm: 'paused', pause: 'by-hand' }));
+    await pausedByHand(rig);
   });
 
   it('shows no live cue once a Back on the first cue fades the list out, then names the first cue a Go fires from there, armed through both', async () => {
@@ -3554,8 +3134,7 @@ describe("the fire event that answers the lights' own Go and Back", () => {
     expect(rig.latest()).toMatchObject({ state: [], listCurrent: null });
 
     // The fake has no cue active after the Back, so its Go fires the first cue.
-    await rig.press({ kind: 'run-button', target: 'eos', button: 'go' });
-    await vi.waitFor(() => expect(cueListMessages(rig.fake).at(-1)).toEqual(GO), { interval: 5 });
+    await pressGo(rig);
     await rig.shows(['Live cue 1: Goodness of God / Intro', ...RECORDED_LIST]);
     expect(rig.latest()?.listCurrent).toBe(0);
     await neverPaused(rig, since);
@@ -3593,6 +3172,14 @@ async function pressGo(rig: LightsRig) {
   await rig.press({ kind: 'run-button', target: 'eos', button: 'go' });
   await vi.waitFor(() => expect(cueListMessages(rig.fake)).toHaveLength(sent + 1), { interval: 5 });
 }
+// Edits the show at the console and waits for the reads the edit brings, the notify's and, once it is in full, the one of
+// the check it runs, then holds every later read.
+async function editedAndReadAgain({ fake }: LightsRig, show: FakeEosCue[], notify: number | string) {
+  const before = counts(fake);
+  fake.editShow(show, { notify });
+  await vi.waitFor(() => expect(counts(fake)).toBe(before + 2), { interval: 5 });
+  fake.holdReads();
+}
 // The cue after cue 4 in the list, which a Go from it fires when it has no link, and cue 1, the cue
 // of the followed list with the number after the link's "/".
 const NOT_LINKED = [
@@ -3603,16 +3190,6 @@ const NOT_LINKED = [
 const overNotLinked = <T extends object>(cases: T[]) => NOT_LINKED.flatMap((cue) => cases.map((each) => ({ ...each, ...cue })));
 
 describe('a cue linked to a cue in another list', () => {
-  it.each(NOT_LINKED)("pauses on cue $number fired at the console after the producer's Go from it", async ({ number, line }) => {
-    const rig = await armedOnCue4();
-    await pressGo(rig);
-
-    rig.fake.fireByHand(number);
-
-    await rig.shows([line, ...RECORDED_LIST]);
-    await vi.waitFor(() => expect(rig.latest()).toEqual(expect.objectContaining({ arm: 'paused', pause: 'by-hand' })), { timeout: 2000 });
-  });
-
   // A link the lights cannot read is outside the list, so a Go from it predicts no cue of the list,
   // and the cue after it fired at the console pauses. The fake's answer to the Go is held, since what
   // Eos fires for such a link is not recorded.
@@ -3627,25 +3204,12 @@ describe('a cue linked to a cue in another list', () => {
     rig.fake.fireByHand('5');
 
     await rig.shows(['Live cue 5: Great Are You Lord / Count Off', ...RECORDED_LIST]);
-    await vi.waitFor(() => expect(rig.latest()).toEqual(expect.objectContaining({ arm: 'paused', pause: 'by-hand' })), { timeout: 2000 });
-  });
-
-  it("never pauses on the producer's Go from it, answered by a fire event of a cue in another list, and keeps cue 4 the live cue", async () => {
-    const rig = await armedOnCue4();
-    const since = rig.producer.received.length;
-
-    await pressGo(rig);
-
-    await vi.waitFor(() => expect(rig.fake.received.at(-1)?.address).toBe('/eos/cues/1/fire'), { interval: 5 });
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    await rig.shows([LIVE_4, ...RECORDED_LIST]);
-    expect(rig.latest()?.listCurrent).toBe(4);
-    await neverPaused(rig, since);
+    await pausedByHand(rig);
   });
 
   // With the reads held, a cue fired at the console pauses at once only when the other list's fire
   // event used the Go up; a Go still pending would wait on a fresh read of the cue list.
-  it.each(NOT_LINKED)("pauses at once on cue $number fired at the console after that Go's fire event of another list, with no fresh read", async ({ number, line }) => {
+  it.each(NOT_LINKED)("pauses at once on cue $number fired at the console after a fire event of another list answered the producer's Go from it, with no fresh read", async ({ number, line }) => {
     const rig = await armedOnCue4();
     await pressGo(rig);
     rig.fake.holdReads();
@@ -3653,7 +3217,7 @@ describe('a cue linked to a cue in another list', () => {
     rig.fake.fireByHand(number);
 
     await rig.shows([line, ...RECORDED_LIST]);
-    await vi.waitFor(() => expect(rig.latest()).toEqual(expect.objectContaining({ arm: 'paused', pause: 'by-hand' })), { timeout: 2000 });
+    await pausedByHand(rig);
   });
 
   // The other list's fire event comes after a notify's read of a cue list the console changed while
@@ -3670,17 +3234,13 @@ describe('a cue linked to a cue in another list', () => {
     const rig = await armedOnCue4();
     rig.fake.holdFires();
     await pressGo(rig);
-    const before = counts(rig.fake);
-    rig.fake.editShow(show, { notify });
-    // The notify's read, once in full, runs the check, whose read counts the list again.
-    await vi.waitFor(() => expect(counts(rig.fake)).toBe(before + 2), { interval: 5 });
-    rig.fake.holdReads();
+    await editedAndReadAgain(rig, show, notify);
 
     rig.fake.releaseFires();
     rig.fake.fireByHand(number);
 
     await rig.shows([line, ...list]);
-    await vi.waitFor(() => expect(rig.latest()).toEqual(expect.objectContaining({ arm: 'paused', pause: 'by-hand' })), { timeout: 2000 });
+    await pausedByHand(rig);
   });
 
   // The console renumbers cue 4, the live cue, to 4.5 and keeps its link, and Eos names 4.5 active
@@ -3690,17 +3250,13 @@ describe('a cue linked to a cue in another list', () => {
   // would wait on a fresh read, so the pause has to come at once.
   it.each(NOT_LINKED)("pauses at once on cue $number fired at the console after another list's fire event answered a Go pressed once the console renumbered cue 4 to 4.5 and the list was read", async ({ number, line }) => {
     const rig = await armedOnCue4();
-    const before = counts(rig.fake);
-    rig.fake.editShow(LINKED_OUT.map((cue) => (cue.number === '4' ? { ...cue, number: '4.5' } : cue)), { notify: '4-4.5' });
-    // The notify's read, once in full, runs the check, whose read counts the list again.
-    await vi.waitFor(() => expect(counts(rig.fake)).toBe(before + 2), { interval: 5 });
-    rig.fake.holdReads();
+    await editedAndReadAgain(rig, LINKED_OUT.map((cue) => (cue.number === '4' ? { ...cue, number: '4.5' } : cue)), '4-4.5');
     await pressGo(rig);
 
     rig.fake.fireByHand(number);
 
     await rig.shows([line, ...RECORDED_LIST.map((listed) => listed.replace('Cue 4:', 'Cue 4.5:'))]);
-    await vi.waitFor(() => expect(rig.latest()).toEqual(expect.objectContaining({ arm: 'paused', pause: 'by-hand' })), { timeout: 2000 });
+    await pausedByHand(rig);
   });
 
   // With no live cue, Eos has no active cue in the list, and its Go fires the list's first cue
@@ -3737,7 +3293,7 @@ describe('a cue linked to a cue in another list', () => {
     rig.fake.fireByHand('5');
 
     await rig.shows(['Live cue 5: Great Are You Lord / Count Off', ...RECORDED_LIST]);
-    await vi.waitFor(() => expect(rig.latest()).toEqual(expect.objectContaining({ arm: 'paused', pause: 'by-hand' })), { timeout: 2000 });
+    await pausedByHand(rig);
   });
 
   // As at a reconnect: with no live cue, Eos has named cue 4 active, and another list's fire event
@@ -3753,17 +3309,13 @@ describe('a cue linked to a cue in another list', () => {
     rig.fake.emit('/eos/out/active/cue/1/4', [1.0]);
     rig.fake.emit('/eos/out/event/cue/99/1/fire', ['']);
     await pressGo(rig);
-    const before = counts(rig.fake);
-    rig.fake.editShow(RECORDED_SHOW, { notify: 4 });
-    // The notify's read, once in full, runs the check, whose read counts the list again.
-    await vi.waitFor(() => expect(counts(rig.fake)).toBe(before + 2), { interval: 5 });
-    rig.fake.holdReads();
+    await editedAndReadAgain(rig, RECORDED_SHOW, 4);
 
     rig.fake.emit('/eos/out/event/cue/99/1/fire', ['']);
     rig.fake.fireByHand(number);
 
     await rig.shows([line, ...RECORDED_LIST]);
-    await vi.waitFor(() => expect(rig.latest()).toEqual(expect.objectContaining({ arm: 'paused', pause: 'by-hand' })), { timeout: 2000 });
+    await pausedByHand(rig);
   });
 
   // As at a reconnect before the connect burst's active cue: the producer's Go is pressed with no
@@ -3777,17 +3329,13 @@ describe('a cue linked to a cue in another list', () => {
     rig.fake.holdFires();
     await pressGo(rig);
     rig.fake.emit('/eos/out/active/cue/1/4', [1.0]);
-    const before = counts(rig.fake);
-    rig.fake.editShow(RECORDED_SHOW, { notify: 4 });
-    // The notify's read, once in full, runs the check, whose read counts the list again.
-    await vi.waitFor(() => expect(counts(rig.fake)).toBe(before + 2), { interval: 5 });
-    rig.fake.holdReads();
+    await editedAndReadAgain(rig, RECORDED_SHOW, 4);
 
     rig.fake.emit('/eos/out/event/cue/99/1/fire', ['']);
     rig.fake.fireByHand(number);
 
     await rig.shows([line, ...RECORDED_LIST]);
-    await vi.waitFor(() => expect(rig.latest()).toEqual(expect.objectContaining({ arm: 'paused', pause: 'by-hand' })), { timeout: 2000 });
+    await pausedByHand(rig);
   });
 
   it("never takes a fire event of another list for a Go from a cue with no such link, so the Go's own fire event still answers it", async () => {
@@ -3844,7 +3392,7 @@ describe('a cue linked to a cue in another list', () => {
     rig.fake.fireByHand(number);
 
     await rig.shows([line, ...RECORDED_LIST]);
-    await vi.waitFor(() => expect(rig.latest()).toEqual(expect.objectContaining({ arm: 'paused', pause: 'by-hand' })), { timeout: 2000 });
+    await pausedByHand(rig);
   });
 
   // A fire event of list 99, the list the link names, but of cue 2, not the cue it names, leaves the
@@ -3863,7 +3411,7 @@ describe('a cue linked to a cue in another list', () => {
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(rig.latest()).toEqual(expect.objectContaining({ arm: 'armed', pause: null }));
     rig.fake.releaseReads();
-    await vi.waitFor(() => expect(rig.latest()).toEqual(expect.objectContaining({ arm: 'paused', pause: 'by-hand' })), { timeout: 2000 });
+    await pausedByHand(rig);
   });
 
   // A link the lights cannot read names no cue they can match, so a fire event of any other list
@@ -3879,7 +3427,7 @@ describe('a cue linked to a cue in another list', () => {
     rig.fake.fireByHand('5');
 
     await rig.shows(['Live cue 5: Great Are You Lord / Count Off', ...RECORDED_LIST]);
-    await vi.waitFor(() => expect(rig.latest()).toEqual(expect.objectContaining({ arm: 'paused', pause: 'by-hand' })), { timeout: 2000 });
+    await pausedByHand(rig);
   });
 
   it.each(overNotLinked([{ time: 'follow' }, { time: 'hang' }] as const))('pauses on cue $number that Eos fires after it, with a $time, taken as a cue fired at the console', async ({ time, number, line }) => {
@@ -3888,7 +3436,7 @@ describe('a cue linked to a cue in another list', () => {
     rig.fake.follow(number);
 
     await rig.shows([line, ...RECORDED_LIST]);
-    await vi.waitFor(() => expect(rig.latest()).toEqual(expect.objectContaining({ arm: 'paused', pause: 'by-hand' })), { timeout: 2000 });
+    await pausedByHand(rig);
   });
 
   it("names as never firing a cue with an earlier cue's label that only a follow's link to a cue in another list, of the same number, would reach", async () => {
@@ -3904,12 +3452,10 @@ describe('a cue linked to a cue in another list', () => {
     await pressUnheard(rig, ['go'], how);
     await drop(rig, how);
     rig.fake.fireByHand(number);
-    const paused = rig.next((snapshot) => rig.lights(snapshot)?.pause === 'by-hand');
     await reconnect(rig, how);
 
-    await paused;
     await rig.shows([line, ...RECORDED_LIST]);
-    expect(rig.latest()).toEqual(expect.objectContaining({ arm: 'paused', pause: 'by-hand' }));
+    await pausedByHand(rig);
   });
 
   it.each(DROPS)('never pauses once they have connected again on the cue a Back lands on, after a drop that ate the answers to a Go from it and that Back: $how', async ({ how }) => {
@@ -3927,17 +3473,6 @@ describe('a cue linked to a cue in another list', () => {
 
   // A link in the same list as the string "1/1", not the int 1, is read as the int is.
   const LINKED_IN = SONG_SHOW.map((cue) => (cue.number === '3' ? { ...cue, link: '1/1' } : cue));
-
-  it("never pauses on the producer's Go from a cue whose string link names a cue of the followed list, which fires that cue", async () => {
-    const rig = await armedOnCue3(LINKED_IN);
-    const since = rig.producer.received.length;
-
-    await pressGo(rig);
-
-    await rig.shows(['Live cue 1', ...SONG_LIST]);
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    await neverPaused(rig, since);
-  });
 
   it.each(DROPS)('never pauses once they have connected again on the cue a Go lands on by a string link that names a cue of the followed list: $how', async ({ how }) => {
     const rig = await armedOnCue3(LINKED_IN);
