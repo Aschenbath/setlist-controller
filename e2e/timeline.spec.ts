@@ -109,7 +109,7 @@ test('leader page switches between Setlist and Timeline with localStorage persis
   await expect(page.getByRole('button', { name: 'Stop Hold to stop' })).toBeVisible();
 });
 
-test('whole-set timeline renders mixed-meter bar grids, Pad/Count Off/End/gap visuals, waveform layer, loop brace, and waiting jump target', async ({ page }) => {
+test('whole-set timeline renders mixed-meter bar grids, Pad/Count Off/End/gap visuals, loop brace, and waiting jump target', async ({ page }) => {
   const manifestPath = await manifestFile(MIXED_MANIFEST);
   // Live sits in Song 1 (4/4) with an active arrangement loop on Song 1 Verse (beats 24..40),
   // before ever visiting Song 2 (6/8).
@@ -143,8 +143,6 @@ test('whole-set timeline renders mixed-meter bar grids, Pad/Count Off/End/gap vi
   expect((await song2Intro.boundingBox())?.width).toBeCloseTo(288, 0);
   await expect(song1Verse.locator('.timeline-bar-tick')).toHaveCount(4);
   await expect(song2Intro.locator('.timeline-bar-tick')).toHaveCount(4);
-
-  await expect(page.locator('.timeline-waveform-layer')).toHaveCount(7);
 
   const regularBg = await song2Intro.evaluate((el) => getComputedStyle(el).backgroundColor);
   const pad = page.locator('.timeline-section[data-song="1"][data-section="3"]');

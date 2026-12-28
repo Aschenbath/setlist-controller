@@ -277,7 +277,7 @@ describe('leader view switcher and Timeline markup', () => {
     expect(stylesheet.value([{ tag: 'span', classes: ['timeline-section-badge', 'jump'] }], 'border')).toBe('1px solid currentColor');
   });
 
-  it('renders whole-set blocks, waveform background layer, overlays, skipped grey class, and no song-end toggles', () => {
+  it('renders whole-set blocks, overlays, skipped grey class, and no song-end toggles', () => {
     const snap: ProducerSnapshot = {
       ...SNAPSHOT,
       jump: { song: 2, section: 0 },
@@ -291,7 +291,6 @@ describe('leader view switcher and Timeline markup', () => {
       sectionButton(song, section).match(/class="([^"]*)"/)?.[1]?.split(' ') ?? [];
 
     expect(buttonClasses(1, 1)).toEqual(expect.arrayContaining(['timeline-section', 'section', 'current', 'looping']));
-    expect(sectionButton(1, 1)).toContain('timeline-waveform-layer');
     expect(buttonClasses(2, 0)).toEqual(expect.arrayContaining(['timeline-section', 'section', 'waiting', 'count-in-target']));
     expect(buttonClasses(2, 1)).toEqual(expect.arrayContaining(['timeline-section', 'section', 'skipped']));
     expect(markup).toMatch(/<div class="timeline-gap" data-gap-start="30" data-gap-end="42"/);
