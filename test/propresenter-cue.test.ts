@@ -269,7 +269,7 @@ describe('the cue', () => {
 });
 
 // The lateness of each cue ProPresenter is handed, and of its acting on it: ProPresenter acts on a
-// cue when it answers the cue's group trigger with a success. The log goes in the test's folder.
+// cue when it answers the cue's trigger with a success. The log goes in the test's folder.
 describe('the lateness of a cue', () => {
   // ProPresenter's line in the log for a section of the first song, There Is Freedom unless another is
   // given, that Live played into, with the index of the slide it triggered, if any.

@@ -15,10 +15,6 @@ import { loaded, startRig, type LiveSetup, type Rig } from './harness.ts';
 // all their time is waiting, and one file runs its tests one after the other. Each test file calls closeAfterEach. A
 // test checks only the requests the fake ProPresenter received and what the producer's row shows.
 
-// The ProPresenter target, through the real server against the fake Live and the fake ProPresenter
-// (fake-propresenter.ts), configured through a connections config file the test writes. A test
-// checks only the requests the fake ProPresenter received and what the producer's row shows.
-
 export let rig: Rig | undefined;
 export let pro: FakeProPresenter | undefined;
 // The folder a test's connections config and picks file go in, inside the worktree's dist, never the
@@ -186,7 +182,7 @@ export const trigger = (presentation: string, index: number) => `/v1/presentatio
 // The clear of the slide layer, which Clear slide sends and a cue sends for a section with no group of
 // its name after the song's first section with one.
 export const CLEAR = '/v1/clear/layer/slide';
-// A group trigger, an index trigger, or the clear, as the cue paths ProPresenter received.
+// An index trigger, or a group trigger, which the adapter never sends: a test that got one would show it.
 export const CUE_PATH = /^\/v1\/presentation\/[^/]+\/(group\/[^/]+|-?\d+)\/trigger$/;
 // The second song of listNovember8(), whose groups start at Intro 0, a slide with no words, Verse 1 1
 // and Chorus 1 9, and close on Ending 24.
