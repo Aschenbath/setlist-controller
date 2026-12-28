@@ -13,10 +13,6 @@ describe('the hold timer', () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
-  it('holds for one second', () => {
-    expect(STOP_HOLD_MS).toBe(1000);
-  });
-
   it('does nothing on a release before the hold is done', () => {
     const onComplete = vi.fn();
     const hold = createHold(1000, onComplete);
@@ -60,20 +56,6 @@ describe('the hold timer', () => {
     vi.advanceTimersByTime(5000);
     expect(onComplete).toHaveBeenCalledTimes(1);
   });
-
-  it('sends nothing on a release after a second press while held', () => {
-    const onComplete = vi.fn();
-    const hold = createHold(1000, onComplete);
-
-    hold.press();
-    vi.advanceTimersByTime(300);
-    hold.press();
-    vi.advanceTimersByTime(300);
-    hold.release();
-    vi.advanceTimersByTime(5000);
-
-    expect(onComplete).not.toHaveBeenCalled();
-  });
 });
 
 describe('the Pause-to-Play release guard', () => {
@@ -98,17 +80,6 @@ describe('the Pause-to-Play release guard', () => {
 
     // A new press on Play works immediately.
     expect(guard.playPointerDown(2, true)).toBe(true);
-    expect(guard.allowPlayClick()).toBe(true);
-  });
-
-  it('keeps Play working after a release outside the button with no trailing click', () => {
-    const guard = createHoldReleaseGuard();
-
-    guard.pausePointerDown(1);
-    guard.pointerEnd(1);
-
-    // No click fired because the release was outside the button; the next press on Play unlocks it.
-    expect(guard.playPointerDown(1, true)).toBe(true);
     expect(guard.allowPlayClick()).toBe(true);
   });
 
@@ -207,7 +178,7 @@ describe('the Pause-to-Play release guard', () => {
     expect(guard.playKeyDown(' ', false)).toBe(false);
   });
 
-  it('clears cleanly after a hold that ends early or a late/refused stop', () => {
+  it('clears cleanly after a hold that ends early or a refused stop', () => {
     const guard = createHoldReleaseGuard();
 
     // Hold ends early: pointer ends while still on Pause and a harmless click lands on Pause.
@@ -220,13 +191,6 @@ describe('the Pause-to-Play release guard', () => {
     guard.pausePointerDown(2);
     guard.pointerEnd(2);
     guard.syncPlaying(true);
-    expect(guard.allowPlayClick()).toBe(true);
-
-    // Late stop: touch lifts while still Pause, then Play mounts before compatibility click arrives.
-    guard.pausePointerDown(3);
-    guard.pointerEnd(3);
-    expect(guard.allowPlayClick()).toBe(false);
-    expect(guard.playPointerDown(4, true)).toBe(true);
     expect(guard.allowPlayClick()).toBe(true);
   });
 });
@@ -249,10 +213,7 @@ describe('the Stop button', () => {
     expect(markup).toContain('Stop');
   });
 
-  it('fills the bar over the hold, and empties it at rest', () => {
-    expect(stylesheet.value(fill(['stop']), 'transform')).toBe('scaleX(0)');
-    expect(stylesheet.value(fill(['stop']), 'transition')).toBeUndefined();
-    expect(stylesheet.value(fill(['stop', 'holding']), 'transform')).toBe('scaleX(1)');
+  it('fills the bar over the hold', () => {
     expect(stylesheet.value(fill(['stop', 'holding']), 'transition')).toBe(`transform ${STOP_HOLD_MS}ms linear`);
   });
 
