@@ -96,9 +96,9 @@ export function plannedFlags({
   dropped?: ReadonlySet<number>;
   countOff?: boolean;
 }): { flags: Map<number, PlannedFlags>; warnings: OrderWarning[] } {
-  const { loops, warnings } = plannedLoops({ sections, order, notes, dropped });
-  const loopsOnly = new Map([...loops].map(([index, loop]) => [index, { loop }]));
   const walk = order.length === 0 ? undefined : walkOrder(sections, order);
+  const { loops, warnings } = plannedLoops(walk, sections, notes, dropped);
+  const loopsOnly = new Map([...loops].map(([index, loop]) => [index, { loop }]));
   if (!walk?.ok) return { flags: loopsOnly, warnings };
   const flags = new Map<number, PlannedFlags>(loopsOnly);
   const flag = (index: number, add: PlannedFlags) => flags.set(index, { ...flags.get(index), ...add });
@@ -142,23 +142,14 @@ function firstUnplayed(steps: readonly OrderStep[], path: readonly number[], fla
 // than one place keeps the passes of the first. An empty order, or one with an unmatched name, flags no counted loop:
 // the song plays in file order. A loop note flags its sections open (notedSections), which replaces a count on the same
 // section. A note whose name flags no section, or only sections the built set drops, is a warning.
-function plannedLoops({
-  sections,
-  order,
-  notes,
-  dropped,
-}: {
-  sections: readonly string[];
-  order: readonly string[];
-  notes: readonly string[];
-  dropped: ReadonlySet<number>;
-}): {
-  loops: Map<number, PlannedLoop>;
-  warnings: OrderWarning[];
-} {
+function plannedLoops(
+  walk: OrderWalk | undefined,
+  sections: readonly string[],
+  notes: readonly string[],
+  dropped: ReadonlySet<number>,
+): { loops: Map<number, PlannedLoop>; warnings: OrderWarning[] } {
   const loops = new Map<number, PlannedLoop>();
   const warnings: OrderWarning[] = [];
-  const walk = order.length === 0 ? undefined : walkOrder(sections, order);
   if (walk && !walk.ok) warnings.push(...walk.unmatched.map((entry): OrderWarning => ({ kind: 'unmatched', entry })));
   const steps = walk?.ok ? walk.steps : undefined;
   if (steps) {

@@ -1,7 +1,7 @@
 import { readFlags, withFlags } from '../shared/locator-flags.ts';
 import { itemsNamed } from '../shared/occurrence.ts';
 import { byTime, child, childElements, replaceListItems, setValue, valueOf, type AlsDocument, type Element } from './als.ts';
-import { PAD_TRACK } from './template.ts';
+import { padTrack } from './template.ts';
 import { findEnding, type PlacedSong } from './timeline.ts';
 import { numbered } from './write-set.ts';
 
@@ -236,16 +236,13 @@ function songAtBeat(spans: SongSpan[], beat: number): number | undefined {
   return undefined;
 }
 
-function isPadTrack(track: Element): boolean {
-  return track.name === 'AudioTrack' && optionalValue(track, 'TrackGroupId') === '-1' && optionalValue(track, 'Name', 'EffectiveName') === PAD_TRACK;
-}
-
 function extractClipVolumes(liveSet: Element, locators: Element[]): Map<number, Map<string, string>> {
   const spans = songSpans(locators);
+  const pads = padTrack(liveSet);
   const result = new Map<number, Map<string, string>>();
   const seen = new Map<string, number>();
   for (const track of childElements(child(liveSet, 'Tracks'), 'AudioTrack')) {
-    if (isPadTrack(track)) continue;
+    if (track === pads) continue;
     const events = optionalChild(track, 'DeviceChain', 'MainSequencer', 'Sample', 'ArrangerAutomation', 'Events');
     if (!events) continue;
     for (const clip of childElements(events, 'AudioClip')) {
@@ -268,9 +265,10 @@ function extractClipVolumes(liveSet: Element, locators: Element[]): Map<number, 
 
 function applyClipVolumes(liveSet: Element, locators: Element[], clipVolumes: Map<number, Map<string, string>>, untouched: Map<number, number>): void {
   const spans = songSpans(locators);
+  const pads = padTrack(liveSet);
   const seen = new Map<string, number>();
   for (const track of childElements(child(liveSet, 'Tracks'), 'AudioTrack')) {
-    if (isPadTrack(track)) continue;
+    if (track === pads) continue;
     const events = optionalChild(track, 'DeviceChain', 'MainSequencer', 'Sample', 'ArrangerAutomation', 'Events');
     if (!events) continue;
     for (const clip of childElements(events, 'AudioClip')) {

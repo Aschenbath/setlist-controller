@@ -1,12 +1,11 @@
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, rename, rm } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
-import { parseSet } from '../server/set-parser.ts';
 import type { Song as SetSong } from '../shared/snapshot.ts';
 import { withFlags, withLoopFlag, type SectionFlags } from '../shared/locator-flags.ts';
 import { itemsNamed, occurrenceAt } from '../shared/occurrence.ts';
 import { cueClipName, cueSlots } from '../shared/spoken-cues.ts';
-import { child, childElements, readAls, valueOf, writeAls, type AlsDocument, type Element } from './als.ts';
+import { child, readAls, valueOf, writeAls, type AlsDocument, type Element } from './als.ts';
 import { audioCopies, audioProblems, carryOver, copyAudio, copyCues, copyPads, copyProjectInfo, keepReplacedSet } from './audio.ts';
 import { introProblems, overlapProblems, padProblems, padTrackProblems, stemProblems, templateProblems } from './checks.ts';
 import { placeCues, type CueFile } from './cue-clips.ts';
@@ -23,7 +22,7 @@ import { tempoAt } from './tempo.ts';
 import { readPcm } from './wav.ts';
 import { cuesTrack, sharedTargetNames, templateTargets, type Target } from './template.ts';
 import type { SongDurations } from '../shared/set-manifest.ts';
-import { setDurations } from './set-durations.ts';
+import { setDurations, setSongs } from './set-durations.ts';
 import { writeJsonAtomic } from './set-manifest.ts';
 import { findEnding, isEndMarker, placeSongs, type PlacedSong } from './timeline.ts';
 import { writeSet, writtenLocators } from './write-set.ts';
@@ -294,9 +293,7 @@ function orderSummary(placed: PlacedSong, given: SongOrder | undefined, orderWar
 // Ending, gets none.
 async function renderCues(liveSet: Element, placed: PlacedSong[], options: BuildOptions): Promise<{ ok: true; cues: CueFile[] } | { ok: false; problem: string }> {
   if (!cuesTrack(liveSet)) return { ok: true, cues: [] };
-  const locators = childElements(child(liveSet, 'Locators', 'Locators'), 'Locator');
-  const { songs } = parseSet(locators.map((locator) => ({ name: valueOf(locator, 'Name'), time: Number(valueOf(locator, 'Time')) })));
-  return speakCues(songs, options, (number, start) => {
+  return speakCues(setSongs(liveSet), options, (number, start) => {
     const song = placed.find((candidate) => candidate.number === number);
     if (!song) throw new Error(`The built set has no song ${number}.`);
     const beat = start - song.offset;
@@ -473,7 +470,7 @@ function summary({ song, number, bar, meter, transition }: PlacedSong, pads: Rec
 }
 
 // The song a name matched, as read, or the name's own problem and no song.
-function readMatch(library: string, match: SongMatch): Promise<SongReading> {
+export function readMatch(library: string, match: SongMatch): Promise<SongReading> {
   if (!match.ok) return Promise.resolve({ problems: [match.problem] });
   return readSong(library, match.folder).catch(unreadable(match.folder));
 }

@@ -2,6 +2,7 @@ import { valueOf, type Element } from './als.ts';
 import type { StemMap, Transition } from './build-set.ts';
 import type { Pad } from './pads.ts';
 import { hasStartingValues, mainEvents, type Song, type SongTrack } from './song.ts';
+import { listed } from './song-cues.ts';
 import { padTrack, stemTargets, type SharedName, type Target } from './template.ts';
 import { findEnding, findIntro, onBarLine, padAudio, ringingBeat, silenceAfter } from './timeline.ts';
 
@@ -35,10 +36,7 @@ function repeatedStemProblems(stemMap: StemMap): string[] {
   }
   return [...targetsOf]
     .filter(([, targets]) => targets.size > 1)
-    .map(([stem, targets]) => {
-      const names = [...targets];
-      return `The stem map lists the stem "${stem}" under ${names.slice(0, -1).join(', ')} and ${names.at(-1)}.`;
-    });
+    .map(([stem, targets]) => `The stem map lists the stem "${stem}" under ${listed([...targets], 'and')}.`);
 }
 
 // A template with no PAD track, when the build asks for a pad. A build with no pad needs none.

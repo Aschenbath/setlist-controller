@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { jsonKind, oneLine } from './recipe.ts';
 
 // The lights config at config/lights.json in this repository, beside the stem map: the names the lights step knows its
 // show files and its song cues by. The template show file's show name, and the prefix a weekly show file's name starts
@@ -18,7 +19,6 @@ export const SONG_NUMBER = '{n}';
 // Each failure throws one line that names the file. A "/" in a show name is refused, since it would make a file outside
 // the show folder. A key the lights step does not know is left alone.
 export async function readLightsConfig(path = join(import.meta.dirname, '../..', FILE)): Promise<LightsConfig> {
-  const oneLine = (error: unknown) => (error instanceof Error ? error.message : String(error)).replace(/\s*\n\s*/g, ' ');
   let text: string;
   try {
     text = await readFile(path, 'utf8');
@@ -88,11 +88,4 @@ function nameProblem(value: unknown): string | undefined {
   if (value.trim() === '') return 'is empty';
   if (value.includes('/')) return 'holds a "/"';
   return undefined;
-}
-
-// A parsed JSON value that is not what the config asks for, as a problem line names it.
-function jsonKind(value: unknown): string {
-  if (Array.isArray(value)) return 'a list';
-  if (value === null || typeof value === 'boolean') return String(value);
-  return typeof value === 'object' ? 'an object' : `a ${typeof value}`;
 }

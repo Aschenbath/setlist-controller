@@ -1,6 +1,6 @@
-import { join } from 'node:path';
-import { child, childElements, replaceListItems, setValue, type Element } from './als.ts';
+import { child, childElements, replaceItems, replaceListItems, setValue, type Element } from './als.ts';
 import { cuesTrack } from './template.ts';
+import { fileClip, numbered } from './write-set.ts';
 
 // The spoken cues in the built set: one Session clip per cue on the template's CUES track, in the slot the shared rule
 // gives it (cueSlots in src/shared/spoken-cues.ts), which the controller fires with /live/clip_slot/fire. The
@@ -72,42 +72,16 @@ function clipSlotLists(parent: Element): { parent: Element; list: Element }[] {
   return childElements(parent).flatMap((node) => (node.name === 'ClipSlotList' ? [{ parent, list: node }] : clipSlotLists(node)));
 }
 
-// Replaces the items of `list`, a child of `parent`, with `items`, in Live's layout, as replaceListItems does for the
-// first child of a name.
-function replaceItems(parent: Element, list: Element, items: Element[]): void {
-  const before = parent.children[parent.children.indexOf(list) - 1];
-  const indent = before && 'text' in before ? before.text.slice(before.text.lastIndexOf('\n') + 1) : '';
-  list.children = [...items.flatMap((item) => [{ text: `\n${indent}\t` }, item]), { text: `\n${indent}` }];
-}
-
-// The elements with their Ids set to 0 to n in list order.
-function numbered(elements: Element[]): Element[] {
-  elements.forEach((element, id) => (element.attributes.Id = String(id)));
-  return elements;
-}
-
-// The Session clip that plays one cue: a copy of the song clip `shape`, starting at its start and lasting the cue's bar,
-// unwarped, unlooped, at gain 1, untransposed and enabled, launched at the global quantization (the Sunday set holds it
-// at 1 Bar), named as its cue, and playing the whole of its file, which it refers to the way Live writes a file inside
-// the project with what Live records for a file it has never seen, as a pad clip does. Its fades are Live's defaults,
-// and its warp markers are the cue's own, beat 0 on second 0 and its bar's end on its file's end.
+// The Session clip that plays one cue: the clip of its file (fileClip), lasting the cue's bar, and launched at the global
+// quantization (the Sunday set holds it at 1 Bar). Its warp markers are the cue's own, beat 0 on second 0 and its bar's
+// end on its file's end.
 function cueClip(cue: CueFile, shape: Element, projectFolder: string): Element {
-  const clip = structuredClone(shape);
   const seconds = cue.frames / cue.sampleRate;
-  clip.attributes.Time = '0';
-  setValue(clip, ['CurrentStart'], '0');
-  setValue(clip, ['CurrentEnd'], String(cue.beats));
-  for (const name of ['LoopStart', 'HiddenLoopStart', 'StartRelative']) setValue(clip, ['Loop', name], '0');
-  for (const name of ['LoopEnd', 'OutMarker', 'HiddenLoopEnd']) setValue(clip, ['Loop', name], String(seconds));
-  setValue(clip, ['Loop', 'LoopOn'], 'false');
-  setValue(clip, ['Name'], cue.name);
+  const file = { path: cueProjectFile(cue), size: cue.bytes.length, modified: cue.modified, frames: cue.frames, sampleRate: cue.sampleRate };
+  const clip = fileClip(shape, { name: cue.name, start: 0, end: cue.beats, from: 0, seconds, file }, projectFolder);
   setValue(clip, ['LaunchMode'], '0');
   setValue(clip, ['LaunchQuantisation'], '0');
   setValue(clip, ['IsWarped'], 'false');
-  setValue(clip, ['SampleVolume'], '1');
-  setValue(clip, ['PitchCoarse'], '0');
-  setValue(clip, ['PitchFine'], '0');
-  setValue(clip, ['Disabled'], 'false');
   const signatures = childElements(child(clip, 'TimeSignature', 'TimeSignatures'), 'RemoteableTimeSignature');
   const [signature] = signatures;
   if (signature) {
@@ -122,20 +96,5 @@ function cueClip(cue: CueFile, shape: Element, projectFolder: string): Element {
     const end = { ...structuredClone(marker), attributes: { ...marker.attributes, Id: '1', SecTime: String(seconds), BeatTime: String(cue.beats) } };
     replaceListItems(clip, 'WarpMarkers', [start, end]);
   }
-  for (const side of ['In', 'Out']) {
-    setValue(clip, ['Fades', `Fade${side}Length`], '0');
-    setValue(clip, ['Fades', `IsDefaultFade${side}`], 'true');
-  }
-  const sampleRef = child(clip, 'SampleRef');
-  const fileRef = child(sampleRef, 'FileRef');
-  const relative = cueProjectFile(cue);
-  setValue(fileRef, ['RelativePathType'], '3');
-  setValue(fileRef, ['RelativePath'], relative);
-  setValue(fileRef, ['Path'], join(projectFolder, relative));
-  setValue(fileRef, ['OriginalFileSize'], String(cue.bytes.length));
-  setValue(fileRef, ['OriginalCrc'], '0');
-  setValue(sampleRef, ['LastModDate'], String(cue.modified));
-  setValue(sampleRef, ['DefaultDuration'], String(cue.frames));
-  setValue(sampleRef, ['DefaultSampleRate'], String(cue.sampleRate));
   return clip;
 }

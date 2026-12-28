@@ -148,46 +148,61 @@ function placePads(liveSet: Element, placed: PlacedSong[], pads: Record<number, 
   replaceListItems(arrangerAutomation(track), 'Events', numbered(byTime(clips)));
 }
 
-// The clip that plays the pad file after `song`, before `next`, or after the last song when `next` is undefined. It is
-// a copy of the holder's first song clip, so it takes the shape Live writes for an unwarped clip. The copied clip's own
-// gain, transposition, activation and loop switch would play the pad as they play the song, so they are set as Live
-// sets them for a WAV dropped on a track. CRC 0 is what Live records for a file it has never seen, and it skips the
-// check. The fade-in is left at Live's default: the file's own swell brings it in. A warped song clip, or one with clip
-// envelopes, has already stopped the build (readSong).
+// A file the built set plays that Live has never seen, a pad or a spoken cue: its copy's path from the project folder, its
+// size in bytes, its modification time in Unix seconds, its length in frames and its sample rate.
+type SetFile = { path: string; size: number; modified: number; frames: number; sampleRate: number };
+
+// The clip from `start` to `end` that plays `file` from second `from` for `seconds`. It is a copy of the song clip `shape`,
+// so it takes the shape Live writes for an unwarped clip. The copied clip's own gain, transposition, activation and loop
+// switch would play the file as they play the song, so they are set as Live sets them for a WAV dropped on a track, and
+// its fades are Live's defaults. CRC 0 is what Live records for a file it has never seen, and it skips the check.
+export function fileClip(
+  shape: Element,
+  { name, start, end, from, seconds, file }: { name: string; start: number; end: number; from: number; seconds: number; file: SetFile },
+  projectFolder: string,
+): Element {
+  const clip = structuredClone(shape);
+  clip.attributes.Time = String(start);
+  setValue(clip, ['CurrentStart'], String(start));
+  setValue(clip, ['CurrentEnd'], String(end));
+  for (const part of ['LoopStart', 'HiddenLoopStart']) setValue(clip, ['Loop', part], String(from));
+  setValue(clip, ['Loop', 'StartRelative'], '0');
+  for (const part of ['LoopEnd', 'OutMarker', 'HiddenLoopEnd']) setValue(clip, ['Loop', part], String(from + seconds));
+  setValue(clip, ['Loop', 'LoopOn'], 'false');
+  setValue(clip, ['SampleVolume'], '1');
+  setValue(clip, ['PitchCoarse'], '0');
+  setValue(clip, ['PitchFine'], '0');
+  setValue(clip, ['Disabled'], 'false');
+  setValue(clip, ['Name'], name);
+  const sampleRef = child(clip, 'SampleRef');
+  const fileRef = child(sampleRef, 'FileRef');
+  setValue(fileRef, ['RelativePathType'], '3');
+  setValue(fileRef, ['RelativePath'], file.path);
+  setValue(fileRef, ['Path'], join(projectFolder, file.path));
+  setValue(fileRef, ['OriginalFileSize'], String(file.size));
+  setValue(fileRef, ['OriginalCrc'], '0');
+  setValue(sampleRef, ['LastModDate'], String(file.modified));
+  setValue(sampleRef, ['DefaultDuration'], String(file.frames));
+  setValue(sampleRef, ['DefaultSampleRate'], String(file.sampleRate));
+  for (const side of ['In', 'Out']) {
+    setValue(clip, ['Fades', `Fade${side}Length`], '0');
+    setValue(clip, ['Fades', `IsDefaultFade${side}`], 'true');
+  }
+  return clip;
+}
+
+// The clip that plays the pad file after `song`, before `next`, or after the last song when `next` is undefined (fileClip).
+// Its fade-in stays Live's default: the file's own swell brings it in. A warped song clip, or one with clip envelopes, has
+// already stopped the build (readSong).
 function padClip(song: PlacedSong, next: PlacedSong | undefined, file: PadFile, projectFolder: string): Element {
   const pad = song.pad;
   if (!pad) throw new Error(`Song ${song.number} has no pad after it.`);
   const holder = next ?? song;
   const shape = holder.song.tracks.flatMap((track) => track.clips)[0];
   if (!shape) throw new Error(`${holder.song.folder} has no clip for the pad clip beside it to copy.`);
-  const clip = structuredClone(shape);
-  const start = song.offset + pad.clipStart;
   const { end, fadeOut } = padClipEnd(song, pad, next);
-  clip.attributes.Time = String(start);
-  setValue(clip, ['CurrentStart'], String(start));
-  setValue(clip, ['CurrentEnd'], String(end));
   const { from, seconds } = padAudio(song.song, next?.song);
-  for (const name of ['LoopStart', 'HiddenLoopStart']) setValue(clip, ['Loop', name], String(from));
-  setValue(clip, ['Loop', 'StartRelative'], '0');
-  for (const name of ['LoopEnd', 'OutMarker', 'HiddenLoopEnd']) setValue(clip, ['Loop', name], String(from + seconds));
-  setValue(clip, ['Loop', 'LoopOn'], 'false');
-  setValue(clip, ['SampleVolume'], '1');
-  setValue(clip, ['PitchCoarse'], '0');
-  setValue(clip, ['PitchFine'], '0');
-  setValue(clip, ['Disabled'], 'false');
-  setValue(clip, ['Name'], file.key);
-  const sampleRef = child(clip, 'SampleRef');
-  const fileRef = child(sampleRef, 'FileRef');
-  const relative = padProjectFile(file);
-  setValue(fileRef, ['RelativePathType'], '3');
-  setValue(fileRef, ['RelativePath'], relative);
-  setValue(fileRef, ['Path'], join(projectFolder, relative));
-  setValue(fileRef, ['OriginalFileSize'], String(file.size));
-  setValue(fileRef, ['OriginalCrc'], '0');
-  setValue(sampleRef, ['LastModDate'], String(file.modified));
-  setValue(sampleRef, ['DefaultDuration'], String(file.frames));
-  setValue(sampleRef, ['DefaultSampleRate'], String(file.sampleRate));
-  setDefaultFade(clip, 'In');
+  const clip = fileClip(shape, { name: file.key, start: song.offset + pad.clipStart, end, from, seconds, file: { ...file, path: padProjectFile(file) } }, projectFolder);
   setFade(clip, 'Out', fadeOut);
   return clip;
 }
@@ -265,12 +280,6 @@ function cutOrRing(clip: Element, song: Song, kind: Target['kind'], { ending, ne
 function setFade(clip: Element, side: 'In' | 'Out', length: number): void {
   setValue(clip, ['Fades', `Fade${side}Length`], String(length));
   setValue(clip, ['Fades', `IsDefaultFade${side}`], 'false');
-}
-
-// Gives the clip no fade on one side, as Live writes a side left at its default: length 0, the IsDefault flag true.
-function setDefaultFade(clip: Element, side: 'In' | 'Out'): void {
-  setValue(clip, ['Fades', `Fade${side}Length`], '0');
-  setValue(clip, ['Fades', `IsDefaultFade${side}`], 'true');
 }
 
 // A copy of the song's clip, moved by the song's offset (its Loop values stay), pointing at its WAV's copy in

@@ -13,7 +13,7 @@ import { connectEos, EosNotLive, EosRejected, EosSilent, type Eos, type EosAddre
 import { readLightsConfig, SONG_NUMBER, type LightsConfig } from './lights-config.ts';
 import { decodePng } from './png.ts';
 import { proPresenter, PROPRESENTER_ASKS_AGAIN, PROPRESENTER_PORT, PROPRESENTER_READ_RETRIES, ProPresenterRefused, ProPresenterSilent, type ProPresenter, type ProPresenterAddress } from './propresenter.ts';
-import type { TemplateColours } from './recipe.ts';
+import { oneLine, type TemplateColours } from './recipe.ts';
 import { findSongCues, listed, type SongCue } from './song-cues.ts';
 import { makeWeeklyShow, newestWeeklyShow, noTemplateLine, weeklyShowLines } from './weekly-show.ts';
 
@@ -537,11 +537,6 @@ async function songColours(
     colours.push('hue' in picture ? { hue: picture.hue, colour: colourAt(picture.hue, saturation), backgroundFile } : { why: picture.why, backgroundFile });
   }
   return colours;
-}
-
-// An error's message on one line, for a problem line that keeps its cause.
-function oneLine(error: unknown): string {
-  return (error instanceof Error ? error.message : String(error)).replace(/\s*\n\s*/g, ' ');
 }
 
 // Eos's address, cue list and Mac, and ProPresenter's address, from the connections config file; or why it does not

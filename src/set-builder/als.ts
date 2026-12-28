@@ -136,7 +136,11 @@ export function setValue(parent: Element, path: string[], value: string): void {
 // children) with `items`, in Live's layout: each item on its own line, one tab deeper than the list. An
 // empty list is written `<listName />`, as Live writes it.
 export function replaceListItems(container: Element, listName: string, items: Element[]): void {
-  const list = child(container, listName);
+  replaceItems(container, child(container, listName), items);
+}
+
+// replaceListItems for a list known by its element, since a container can hold more than one of a name.
+export function replaceItems(container: Element, list: Element, items: Element[]): void {
   const before = container.children[container.children.indexOf(list) - 1];
   const indent = before && 'text' in before ? before.text.slice(before.text.lastIndexOf('\n') + 1) : '';
   list.children = items.length === 0 ? [] : [...items.flatMap((item) => [{ text: `\n${indent}\t` }, item]), { text: `\n${indent}` }];

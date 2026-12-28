@@ -1,6 +1,7 @@
 import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { resolve } from 'node:path';
+import { isObject } from '../shared/set-manifest.ts';
 import { sameName } from './name-rule.ts';
 import { planKey } from './pads.ts';
 
@@ -135,26 +136,15 @@ type ApiList = { ok: true; data: ApiRecord[]; included: ApiRecord[] };
 // time written with a Z, so `2026-11-01T10:30:00Z` is on 2026-11-01. A request that fails is one problem line, never a
 // stack trace or a body.
 export async function readPlan({
-  apiBase,
-  authorization,
-  tokenFile,
-  timeoutMs,
   serviceType,
   planId,
   date,
-}: {
-  apiBase: string;
-  authorization: string;
-  tokenFile: string;
-  timeoutMs: number;
-  serviceType: string;
-  planId?: string;
-  date: string;
-}): Promise<PlanReading> {
+  ...connection
+}: Connection & { serviceType: string; planId?: string; date: string }): Promise<PlanReading> {
+  const { apiBase } = connection;
   const fail = (problem: string): Problems => ({ ok: false, problems: [problem] });
   // A URL under the API base as a problem names it: its path below the base, without the query.
   const shown = (url: string) => url.slice(apiBase.length).split('?')[0] ?? '';
-  const connection = { apiBase, authorization, tokenFile, timeoutMs };
 
   // One read, of `url` under the API base, as a JSON:API document.
   const get = async (url: string): Promise<{ ok: true; document: ApiDocument } | Problems> => {
@@ -390,10 +380,6 @@ function heldOf(attributes: Record<string, unknown>): ArrangementHeld {
     chord_chart_key: typeof key === 'string' ? key : null,
     sequence: Array.isArray(sequence) && sequence.every((name) => typeof name === 'string') ? sequence : [],
   };
-}
-
-function isObject(item: unknown): item is Record<string, unknown> {
-  return typeof item === 'object' && item !== null && !Array.isArray(item);
 }
 
 // Whether `value` is a JSON:API document as far as the reader looks into it: a list of records in `data`, and in

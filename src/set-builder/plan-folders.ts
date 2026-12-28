@@ -4,6 +4,7 @@ import { isKey, KEY_GRAMMAR, sameKey, songKey, songNoteKey } from './pads.ts';
 import type { PlanSong } from './plan-reader.ts';
 import type { Skipped } from './plan-transitions.ts';
 import { songTitle } from './song.ts';
+import { listed as joined } from './song-cues.ts';
 
 // Each plan song's library folder, in plan order, less the songs --skip leaves out: the one folder of its title, under
 // the name rule, in the plan's key (sameKey). A folder is never picked without a key, even when the title has one
@@ -64,13 +65,7 @@ function keysOf(folders: string[]): string {
     ),
   ];
   const keyless = folders.filter((folder) => songKey(folder) === undefined);
-  const named = keyless.length === 0 ? undefined : `${joined(keyless)}, whose ${keyless.length === 1 ? 'name writes' : 'names write'} no key`;
-  if (named === undefined) return joined(keys);
-  return keys.length === 0 ? named : `${joined(keys)}, and in ${named}`;
-}
-
-// `items` joined as a problem lists them: `C`, `C and D`, `C, D and E`.
-function joined(items: string[]): string {
-  const last = items.at(-1) ?? '';
-  return items.length <= 1 ? last : `${items.slice(0, -1).join(', ')} and ${last}`;
+  const named = keyless.length === 0 ? undefined : `${joined(keyless, 'and')}, whose ${keyless.length === 1 ? 'name writes' : 'names write'} no key`;
+  if (named === undefined) return joined(keys, 'and');
+  return keys.length === 0 ? named : `${joined(keys, 'and')}, and in ${named}`;
 }

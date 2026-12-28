@@ -8,7 +8,7 @@ import { LIGHTS_PICKS_FILE } from '../server/lights-picks.ts';
 import { SET_MANIFEST_FILE } from '../shared/set-manifest.ts';
 import { DEV_CONNECTIONS_FILE, PRODUCTION_CONNECTIONS_FILE } from '../shared/setup.ts';
 import { valueOf } from './als.ts';
-import { buildSet, checkSet, setFolder, setName, type OrderSummary, type SongOrders, type SongSummary, type SummaryTransition, type Transition } from './build-set.ts';
+import { buildSet, checkSet, readMatch, setFolder, setName, type OrderSummary, type SongOrders, type SongSummary, type SummaryTransition, type Transition } from './build-set.ts';
 import { editSet, EDIT_USAGE, LIGHTS_UNRECORDED, type EditAction, type ShiftDirection } from './edit-set.ts';
 import { matchSongs, TEMPLATE_FOLDER } from './library.ts';
 import { EOS_LIMITS, type EosLimits } from './eos.ts';
@@ -20,13 +20,12 @@ import { pickFolders, planFolders, type FolderPick } from './plan-folders.ts';
 import { existingSetLine, listingHasProblems, planListing } from './plan-list.ts';
 import { connect, readPlan, type Plan, type PlanSong } from './plan-reader.ts';
 import { orderLines, orderWarnings } from './order-lines.ts';
-import { chartWarnings, headingWarnings, locatorNames, planWarnings, startingMeter } from './plan-warnings.ts';
+import { chartWarnings, headingWarnings, planWarnings, songFacts } from './plan-warnings.ts';
 import { keptPositions, lastKept, NO_SKIPS, transitionsWithFlags, type FlagTransition, type Skipped, type TransitionSource } from './plan-transitions.ts';
-import { DEFAULT_STEM_MAP_PATH, readRecipe, readStemMapFile, updateRecipe } from './recipe.ts';
+import { DEFAULT_STEM_MAP_PATH, oneLine, readRecipe, readStemMapFile, updateRecipe } from './recipe.ts';
 import { defaultSetDate, isDate } from './set-date.ts';
 import { buildManifest, writeJsonAtomic } from './set-manifest.ts';
 import { leftOutNote, skeletonLines, songSkeleton } from './skeleton.ts';
-import { readSong } from './song.ts';
 import { listSongs, songLine } from './song-list.ts';
 import { makeWeeklyShow, noTemplateLine, weeklyShowLines } from './weekly-show.ts';
 
@@ -355,24 +354,13 @@ async function edit(args: string[]): Promise<void> {
       lightsConfigPath,
     });
   } catch (error) {
-    err(error instanceof Error ? error.message : String(error));
-    code = 1;
-    return;
+    return fail([error instanceof Error ? error.message : String(error)]);
   }
-  if (!result.ok) {
-    fail(result.problems);
-    return;
-  }
+  if (!result.ok) return fail(result.problems);
   out(summary(result.date, result.songs, result.warnings, result.setPath));
   for (const line of result.lightsLines) out(line);
-  if (result.manifestProblem !== undefined) {
-    err(result.manifestProblem);
-    code = 1;
-  }
-  if (result.lightsProblem !== undefined) {
-    err(result.lightsProblem);
-    code = 1;
-  }
+  if (result.manifestProblem !== undefined) fail([result.manifestProblem]);
+  if (result.lightsProblem !== undefined) fail([result.lightsProblem]);
 }
 
 async function parseEditArgs(args: string[]): Promise<{ folder: string; action: EditAction }> {
@@ -516,10 +504,7 @@ async function lights(): Promise<void> {
         labelled: run.labelled,
         templateColours: run.templateColours,
       },
-    })).catch((error: unknown) => {
-      err(`${LIGHTS_UNRECORDED} ${oneLine(error)}`);
-      code = 1;
-    });
+    })).catch((error: unknown) => fail([`${LIGHTS_UNRECORDED} ${oneLine(error)}`]));
   }
 }
 
@@ -538,8 +523,7 @@ async function list(): Promise<void> {
     const found = existingSet(date, replace);
     if (found !== undefined) out(existingSetLine(found));
   } else {
-    err(listing.problem);
-    code = 1;
+    fail([listing.problem]);
   }
 }
 
@@ -562,8 +546,7 @@ async function planList(): Promise<void> {
   if (!picked.ok) return fail([picked.problem]);
   const { picks } = picked;
   const folders = picks.map((pick) => (pick?.ok === true ? pick.folder : undefined));
-  const meters = await Promise.all(folders.map((folder) => (folder === undefined ? undefined : startingMeter(library, folder))));
-  const locators = await Promise.all(folders.map((folder) => (folder === undefined ? undefined : locatorNames(library, folder))));
+  const read = await Promise.all(folders.map((folder) => (folder === undefined ? undefined : songFacts(library, folder))));
   // The songs the set would hold, and their plan numbers. The checks run before the listing prints, since the lines of
   // each song's order come from them, and their problems print after it.
   const numbers = keptPositions(plan.songs.length, skipped);
@@ -571,10 +554,10 @@ async function planList(): Promise<void> {
   const listed = !listingHasProblems({ picks, problems });
   const checked = listed ? await planChecks(folders.filter((folder) => folder !== undefined), setTransitions(transitions, numbers), numbers, songOrders(kept)) : { problems: [], orders: [] };
   const warnings = [
-    ...planWarnings(plan.songs, folders, meters),
+    ...planWarnings(plan.songs, folders, read.map((song) => song?.meter)),
     ...orderWarnings(kept, checked.orders, numbers),
     ...chartWarnings(plan.songs, skipped),
-    ...headingWarnings(plan.songs, locators, skipped),
+    ...headingWarnings(plan.songs, read.map((song) => song?.locators), skipped),
   ];
   const orders = new Map(checked.orders.map((order, index) => [numbers[index] ?? index + 1, order]));
   for (const line of planListing({ date, plan, picks, skipped, transitions, problems, sources, orders, warnings, existingSet: existingSet(date, replace) })) out(line);
@@ -618,19 +601,11 @@ async function skeleton(): Promise<void> {
   for (const [index, pick] of picks.entries()) {
     // A song --skip leaves out has no skeleton and no problem, and the songs after it keep their plan numbers.
     if (pick === undefined) continue;
-    if (!pick.ok) {
-      problems.push(pick.problem);
-      continue;
-    }
-    const reading = await readSong(library, pick.folder).catch((error: unknown) => ({
-      song: undefined,
-      problems: [`${pick.folder}: the song could not be read: ${error instanceof Error ? error.message : String(error)}`],
-    }));
     // The skeleton reads the locators alone, so the content problems a build stops on (frozen stems, devices, a missing
     // WAV) do not stop it; a song that gives no song gives its one problem.
-    const { song } = reading;
+    const { song, problems: unread } = await readMatch(library, pick);
     if (song === undefined) {
-      problems.push(...reading.problems);
+      problems.push(...unread);
       continue;
     }
     if (song.locators.length === 0) {
@@ -705,16 +680,8 @@ async function build(): Promise<void> {
         stemMapPath,
         setManifest: manifest,
         showFolder: showFolder(),
-        ...(values.plan === true
-          ? { plan: { serviceType: values['service-type'] ?? 'Service', ...(values['plan-id'] === undefined ? {} : { planId: values['plan-id'] }) } }
-          : {}),
-        ...(planSongs === undefined
-          ? {}
-          : {
-              charts: planSongs.map((song) =>
-                song.chartText === undefined ? undefined : { ...(song.chartKey === undefined ? {} : { chartKey: song.chartKey }), chartText: song.chartText },
-              ),
-            }),
+        plan: values.plan === true ? { serviceType: values['service-type'] ?? 'Service', planId: values['plan-id'] } : undefined,
+        charts: planSongs,
       },
       orders,
     });
@@ -733,17 +700,12 @@ async function build(): Promise<void> {
       const written = await writeJsonAtomic(manifest, buildManifest(result.songs, planSongs, result.durations)).then(() => undefined, oneLine);
       out(summary(date, result.songs, warnings, result.setPath, plan?.numbers));
       await weeklyShow(date, lights);
-      if (written !== undefined) {
-        err(`The set is built, but the set manifest ${manifest} cannot be written: ${written}. The chart view still shows the last manifest's charts.`);
-        code = 1;
-      }
+      if (written !== undefined) fail([`The set is built, but the set manifest ${manifest} cannot be written: ${written}. The chart view still shows the last manifest's charts.`]);
     } else {
-      for (const problem of result.problems) err(problem);
-      code = 1;
+      fail(result.problems);
     }
   } catch (error) {
-    err(error instanceof Error ? error.message : String(error));
-    code = 1;
+    fail([error instanceof Error ? error.message : String(error)]);
   }
 }
 
@@ -758,14 +720,8 @@ async function weeklyShow(date: string, config: LightsConfig): Promise<void> {
     const path = await makeWeeklyShow({ showFolder: folder, config, date });
     for (const line of path === undefined ? [noTemplateLine(folder, config.templateShowName)] : weeklyShowLines(path)) out(line);
   } catch (error) {
-    err(`The set is built, but the weekly show file cannot be made in ${folder}: ${oneLine(error)}. The lights step is not done.`);
-    code = 1;
+    fail([`The set is built, but the weekly show file cannot be made in ${folder}: ${oneLine(error)}. The lights step is not done.`]);
   }
-}
-
-// An error's message on one line, for a problem line that keeps its cause.
-function oneLine(error: unknown): string {
-  return (error instanceof Error ? error.message : String(error)).replace(/\s*\n\s*/g, ' ');
 }
 
 // A --plan-id that names no plan, `--plan-id=` or spaces alone, is a usage problem, before the token is read or any
