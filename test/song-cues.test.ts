@@ -3,7 +3,8 @@ import type { EosCue } from '../src/set-builder/eos.ts';
 import { findSongCues } from '../src/set-builder/song-cues.ts';
 
 // Which cues of the cue list a set with fewer songs than the list has song cues owns: each song cue past the set's last
-// song is an unused song's cue, and no song of the set takes it over, colours it or counts it into its chain.
+// song is an unused song's cue, and no song of the set takes it over, colours it or counts it into its chain. And the
+// number a copy of the last song cue gets in a set with more songs than song cues.
 
 const cue = (number: string, label: string, runsOn: Partial<EosCue> = {}): EosCue => ({ number, label, link: null, follow: false, hang: false, ...runsOn });
 const songs = (...titles: string[]) => titles.map((title, index) => ({ position: index + 1, title }));
@@ -75,5 +76,25 @@ describe('a chain in a set with fewer songs than song cues', () => {
     const list = [cue('1', 'Song 1'), cue('11', 'Song 2', { follow: true }), cue('12', 'Song 2 build 3'), cue('35', 'Closing')];
 
     expect(findSongCues(list, songs('Grace', 'Amen'), OPTIONS)).toMatchObject({ songCues: [{ chain: [] }, { chain: ['12'] }] });
+  });
+});
+
+describe('the number of a copy, for a song past the last song cue', () => {
+  const COPY = songs('Grace', 'Amen', 'Jesus', 'Hope');
+  const list = (source: string, ...after: EosCue[]) => [cue('1', 'Song 1'), cue('11', 'Song 2'), cue(source, 'Song 3'), ...after];
+
+  it.each([
+    { name: 'has two decimal places when one holds no number: between 22.9 and 23 it is 22.95', source: '22.9', after: [cue('23', 'Prayer')], copy: '22.95' },
+    { name: 'has three decimal places when two hold no number: between 22.99 and 23 it is 22.995', source: '22.99', after: [cue('23', 'Prayer')], copy: '22.995' },
+    { name: 'is the next whole number after a decimal cue: after 22.5 and before 35 it is 23', source: '22.5', after: [cue('35', 'Closing')], copy: '23' },
+    { name: 'is the next whole number after the last cue of the list: after 38 it is 39, and no cue comes after it', source: '38', after: [], copy: '39' },
+  ])('$name', ({ source, after, copy }) => {
+    expect(findSongCues(list(source, ...after), COPY, OPTIONS)).toMatchObject({ songCues: [{}, {}, { cue: source }, { cue: copy, copyOf: { cue: source } }], restore: after.map(({ number }) => number) });
+  });
+
+  it('is a problem that names the song and the two cues when the cue after the song cue is a thousandth after it', () => {
+    expect(findSongCues(list('22', cue('22.001', 'Offering')), COPY, OPTIONS)).toEqual({
+      problem: 'cue list 1 has no cue number free between cue 1/22 and cue 1/22.001 for the copy song 4, Hope, needs.',
+    });
   });
 });

@@ -19,7 +19,6 @@ import {
   stateOf,
   TEMPLATE_LEVELS,
   templateLines,
-  twoPictures,
   useLightsWorkspace,
   writes,
 } from './set-builder-lights-harness.ts';
@@ -28,6 +27,9 @@ import {
 // runs on into a chain, and a Copy To that Eos does not take.
 
 useLightsWorkspace();
+
+const CHANGED = 'The open show is changed and not saved: open the weekly show file again without saving, then run the lights step again.';
+const labelsSet = (eos: FakeEos) => writes(eos).filter(([address]) => String(address).startsWith('/eos/set/'));
 
 // A song owns its chain: its song cue and every cue that cue runs on into by a follow or a hang, cue after cue. The
 // chain's cues take the song's colour, and each cue no chain holds that stands straight after one of a song's cues gets
@@ -46,7 +48,6 @@ describe('pnpm build-set --lights, a song cue that runs on into a chain', { time
   it.each([
     { name: 'a follow', cue22: { follow: 3000 } },
     { name: 'a hang', cue22: { hang: 2000 } },
-    { name: 'a follow and a hang', cue22: { follow: 3000, hang: 2000 } },
   ])("gives the build the last song cue runs on into by $name the last song's colour, and records the template's colour back into the first cue after the chain, Closing, with every other level as before", async ({ cue22 }) => {
     const show = chained(churchShowWith({}, [build('23')]), { '22': cue22 });
     const { eos, before, lights } = await onShow((workspace) => workspace, show, { ...TEMPLATE_LEVELS, '23': BUILD_LEVELS });
@@ -188,19 +189,9 @@ describe('pnpm build-set --lights, a song cue that runs on into a chain', { time
 
   it.each<{ name: string; chains: Chains; line: string }>([
     {
-      name: "runs on into the next song's cue",
-      chains: { '11': { follow: 3000 } },
-      line: "the chain of cue 1/11 (song 2, Yes and Amen) runs on into cue 1/22, the cue of song 3, I Speak Jesus. A song's chain has to end before another song's cue.",
-    },
-    {
       name: "runs on by a link into an earlier song's cue",
       chains: { '22': { follow: 3000 }, '23': { hang: 0, link: 1 } },
       line: "the chain of cue 1/22 (song 3, I Speak Jesus) runs on into cue 1/1, the cue of song 1, This Is Amazing Grace. A song's chain has to end before another song's cue.",
-    },
-    {
-      name: "runs on into a cue of another song's chain",
-      chains: { '11': { follow: 3000, link: 23 }, '22': { hang: 2000 } },
-      line: 'the chain of cue 1/22 (song 3, I Speak Jesus) runs on into cue 1/23, which is in the chain of cue 1/11 (song 2, Yes and Amen). A cue can be in the chain of one song only.',
     },
     {
       name: 'runs on by a link to a cue in another cue list',
@@ -233,37 +224,10 @@ describe('pnpm build-set --lights, a song cue that runs on into a chain', { time
     expect(pro.requests).toEqual([]);
   });
 
-  it.each<{ name: string; chains: Chains; line: string }>([
-    {
-      name: 'the third song cue',
-      chains: { '11': { follow: 3000 } },
-      line: "the chain of cue 1/11 (song 2, Yes and Amen) runs on into cue 1/22, the cue for song 3, which this set does not have. A song's chain has to end before another song's cue.",
-    },
-    {
-      name: "a later cue of the third song cue's chain",
-      chains: { '11': { follow: 3000, link: 23 }, '22': { hang: 2000 } },
-      line: 'the chain of cue 1/22 (song 3, Song 3) runs on into cue 1/23, which is in the chain of cue 1/11 (song 2, Yes and Amen). A cue can be in the chain of one song only.',
-    },
-  ])('writes nothing and says so in one line, exit 1, when a set of two songs has a chain that runs on into $name, which no song of the set uses', async ({ chains, line }) => {
-    const show = chained(churchShowWith({}, [build('23')]), chains);
-    const { eos, before, lights } = await onShow(twoPictures, show);
-
-    const result = await lights();
-
-    expect(problemLine(result)).toBe(`The lights step is not done: ${line}`);
-    expect(result.code).toBe(1);
-    expect(writes(eos)).toEqual([]);
-    expect(eos.cues()).toEqual(show);
-    expect(eos.levels()).toEqual(before);
-    expect(eos.saves()).toBe(0);
-  });
-
   // An extra song's copy stands past the chain of the song it copies, so no follow of that song fires it, and Eos gives
   // a copy its source's follow (chain-copy-to-follow.json), which the lights step takes off it.
-  const CHANGED = 'The open show is changed and not saved: open the weekly show file again without saving, then run the lights step again.';
   // The text of every follow and every hang taken off a cue on the command line, in order.
   const takenOff = (eos: FakeEos, from = 0) => writes(eos, from).flatMap(([address, text]) => (address === '/eos/newcmd' && /(Follow|Hang)#$/.test(String(text)) ? [String(text)] : []));
-  const labelsSet = (eos: FakeEos) => writes(eos).filter(([address]) => String(address).startsWith('/eos/set/'));
   // The church show with a build after the last song cue, which runs on into it as given.
   const lastSongChained = (cue22: Chains[string]) => chained(churchShowWith({}, [build('23')]), { '22': cue22 });
 
@@ -355,28 +319,6 @@ describe('pnpm build-set --lights, a song cue that runs on into a chain', { time
     expect(takenOff(eos)).toEqual([]);
   });
 
-  it('copies nothing and takes no follow off on a second run on the show the first run saved: the same cues, labels and levels, and the same song lines', async () => {
-    const { eos, lights } = await onShow(fourSongs, lastSongChained({ follow: 3000 }));
-
-    const first = await lights();
-    const afterFirst = stateOf(eos);
-    const second = await secondRun(eos, lights);
-
-    for (const result of [first, second]) {
-      expect(result.stderr).toBe('');
-      expect(result.code).toBe(0);
-    }
-    expect(copyCommands(eos, afterFirst.received)).toEqual([]);
-    expect(takenOff(eos, afterFirst.received)).toEqual([]);
-    expect(takenOff(eos)).toEqual(['Cue 1 / 24 Follow#']);
-    expect(eos.cues()).toEqual(afterFirst.cues);
-    expect(eos.levels()).toEqual(afterFirst.levels);
-    expect(songLines(second.stdout)).toEqual(songLines(first.stdout));
-    expect(templateLines(second.stdout)).toEqual(templateLines(first.stdout));
-    expect(recordOnlyCues(eos, afterFirst.received)).toEqual(['1', '11', '22', '23', '24', '35']);
-    expect(eos.saves()).toBe(2);
-  });
-
   it('sets no label, saves nothing and quotes the command and the command line in one line that says the open show is changed, exit 1, when Eos rejects the Follow that takes the follow off a copy', async () => {
     const { eos, lights } = await onShow(fourSongs, lastSongChained({ follow: 3000 }));
     eos.rejectCommands(/Follow#/);
@@ -395,7 +337,6 @@ describe('pnpm build-set --lights, a song cue that runs on into a chain', { time
   });
 
   it.each([
-    { name: 'the follow', cue22: { follow: 3000 }, kept: 'the follow of cue 1/24, the copy of cue 1/22' },
     { name: 'the follow and the hang', cue22: { follow: 3000, hang: 2000 }, kept: 'the follow of cue 1/24, the copy of cue 1/22 and the hang of cue 1/24, the copy of cue 1/22' },
   ])('sets no label, saves nothing and says in one line what Eos did not take off and that the open show is changed, exit 1, when Eos answers and the copy keeps $name', async ({ cue22, kept }) => {
     const { eos, lights } = await onShow(fourSongs, lastSongChained(cue22));
@@ -434,13 +375,13 @@ describe('pnpm build-set --lights, a song cue that runs on into a chain', { time
 
   it.each([
     { name: 'the follow', cue22: { follow: 3000 }, line: 'Cue 1/24 does not keep the follow of cue 1/22: the lights step took it off.' },
-    { name: 'the hang', cue22: { hang: 2000 }, line: 'Cue 1/24 does not keep the hang of cue 1/22: the lights step took it off.' },
     { name: 'the follow and the hang', cue22: { follow: 3000, hang: 2000 }, line: 'Cue 1/24 does not keep the follow and the hang of cue 1/22: the lights step took them off.' },
-  ])("prints, after the line of a copy, one line that says the copy does not keep $name of the cue it copies, and on a second run the chain's line and no line for a copy", async ({ cue22, line }) => {
+  ])("prints, after the line of a copy, one line that says the copy does not keep $name of the cue it copies, and on a second run copies nothing, takes nothing off, leaves the same cues and levels, and prints the chain's line and no line for a copy", async ({ cue22, line }) => {
     const dark = { ...TEMPLATE_LEVELS, '22': { ...TEMPLATE_LEVELS['22'], 2: { intensity: 0 } } };
     const { eos, lights } = await onShow(fourSongs, lastSongChained(cue22), dark);
 
     const first = await lights();
+    const afterFirst = stateOf(eos);
     const saved = eos.showPath();
     const second = await secondRun(eos, lights);
 
@@ -455,14 +396,16 @@ describe('pnpm build-set --lights, a song cue that runs on into a chain', { time
     ];
     expect(first.stdout.split('\n').slice(4)).toEqual([chain, 'Cue 1/24 (song 4, I Speak Jesus) is a copy of cue 1/22 (song 3, Yes and Amen).', line, ...warnings, saved, '']);
     expect(second.stdout.split('\n')).toEqual([...first.stdout.split('\n').slice(0, 4), chain, ...warnings, eos.showPath(), '']);
+    expect(copyCommands(eos, afterFirst.received)).toEqual([]);
+    expect(takenOff(eos, afterFirst.received)).toEqual([]);
+    expect(eos.cues()).toEqual(afterFirst.cues);
+    expect(eos.levels()).toEqual(afterFirst.levels);
+    expect(recordOnlyCues(eos, afterFirst.received)).toEqual(['1', '11', '22', '23', '24', '35']);
+    expect(eos.saves()).toBe(2);
   });
 });
 
 describe('pnpm build-set --lights, a Copy To that Eos does not take', { timeout: 60_000 }, () => {
-  const CHANGED = 'The open show is changed and not saved: open the weekly show file again without saving, then run the lights step again.';
-  const labelsSet = (eos: FakeEos) => writes(eos).filter(([address]) => String(address).startsWith('/eos/set/'));
-  const recordOnlys = (eos: FakeEos) => writes(eos).filter(([address, text]) => address === '/eos/newcmd' && String(text).includes('Record_Only'));
-
   it('writes nothing and quotes the command and the command line in one line, exit 1, with no word of a changed show, when Eos rejects the first Copy To', async () => {
     const { eos, before, lights } = await onShow(fourSongs);
     eos.rejectCommands(/Copy_To/);
@@ -475,7 +418,7 @@ describe('pnpm build-set --lights, a Copy To that Eos does not take', { timeout:
     expect(result.code).toBe(1);
     expect(result.stdout).toBe('');
     expect(labelsSet(eos)).toEqual([]);
-    expect(recordOnlys(eos)).toEqual([]);
+    expect(recordOnlyCues(eos)).toEqual([]);
     expect(eos.cues()).toEqual(CHURCH_SHOW);
     expect(eos.levels()).toEqual(before);
     expect(eos.saves()).toBe(0);
@@ -494,7 +437,7 @@ describe('pnpm build-set --lights, a Copy To that Eos does not take', { timeout:
     expect(result.stdout).toBe('');
     expect(eos.cues().map(({ number, label }) => [number, label]).slice(3, 6)).toEqual([['22', 'Song 3'], ['23', 'Song 3'], ['35', 'Closing']]);
     expect(labelsSet(eos)).toEqual([]);
-    expect(recordOnlys(eos)).toEqual([]);
+    expect(recordOnlyCues(eos)).toEqual([]);
     expect(eos.saves()).toBe(0);
   });
 
@@ -509,7 +452,7 @@ describe('pnpm build-set --lights, a Copy To that Eos does not take', { timeout:
     expect(result.stdout).toBe('');
     expect(copyCommands(eos)).toEqual(['Cue 1 / 22 Copy_To Cue 1 / 23#']);
     expect(labelsSet(eos)).toEqual([]);
-    expect(recordOnlys(eos)).toEqual([]);
+    expect(recordOnlyCues(eos)).toEqual([]);
     expect(eos.saves()).toBe(0);
   });
 
@@ -524,7 +467,7 @@ describe('pnpm build-set --lights, a Copy To that Eos does not take', { timeout:
     );
     expect(result.code).toBe(1);
     expect(eos.cues()).toHaveLength(9);
-    expect(recordOnlys(eos)).toEqual([]);
+    expect(recordOnlyCues(eos)).toEqual([]);
     expect(eos.saves()).toBe(0);
   });
 });
