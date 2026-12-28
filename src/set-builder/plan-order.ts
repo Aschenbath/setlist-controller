@@ -139,12 +139,9 @@ function firstUnplayed(steps: readonly OrderStep[], path: readonly number[], fla
 
 // The planned loop of each section the song's order and notes flag, by section index, and the warnings. A section the
 // walk plays again right after itself is a counted loop of 1 + the repeats in that run, and a section looped at more
-// than one place keeps the passes of the first. An empty order, or one with an unmatched name, flags no counted loop: the
-// song plays in file order. Each loop note flags open every section the song plays under its name: the sections the
-// walk takes for an entry of that name, or, with no entry of that name, each section the walk plays whose own name is
-// the note's by the order name rule, so "loop Chorus" flags the "Chorus 1" and "Chorus 2" of an order that numbers
-// them. Playing in file order, it is every section of that name by the order name rule. Open replaces a count on the
-// same section. A note whose name flags no section, or only sections the built set drops, is a warning.
+// than one place keeps the passes of the first. An empty order, or one with an unmatched name, flags no counted loop:
+// the song plays in file order. A loop note flags its sections open (notedSections), which replaces a count on the same
+// section. A note whose name flags no section, or only sections the built set drops, is a warning.
 function plannedLoops({
   sections,
   order,

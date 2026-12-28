@@ -30,11 +30,8 @@ import { readSong } from './song.ts';
 import { listSongs, songLine } from './song-list.ts';
 import { makeWeeklyShow, noTemplateLine, weeklyShowLines } from './weekly-show.ts';
 
-// `pnpm build-set`: builds the Sunday set from the song library, the songs end to end in the order named. A
-// thin wrapper over buildSet, which holds every rule; the command works out the default date and prints the
-// summary or the problems. After a set is built, it makes that Sunday's weekly show file for the lights, by the rules
-// of weekly-show.ts. Its lights mode, --lights, builds nothing: it runs the lights step of lights.ts for a set already
-// built, and prints its lines or its one problem.
+// `pnpm build-set`: every mode of the command, a build, --list, --plan --list, --skeleton, --lights and `edit`. It
+// reads the flags, works out the default date and paths, and prints what the modules it calls give, with the exit code.
 
 const USAGE = `Usage:
   pnpm build-set <song> [<song> ...] [--overlap <n> ...] [--gap <n> ...] [--pad <n>[=<key>] ...] [--pads <folder>] [--date YYYY-MM-DD] [--replace <set folder>] [--library <folder>] [--template <set.als>] [--output-root <folder>] [--set-manifest <path>] [--show-folder <folder>]
@@ -237,12 +234,8 @@ exit 1. A song that has no folder, cannot be read or has no locators prints its 
 exit 1. A plan song --skip leaves out has no skeleton and no problem. --skeleton takes no flag but --library and
 --pads, and --plan --skeleton adds --date, --service-type, --plan-id and --skip.`;
 
-// The command's flags. --list takes only those of LIST_OPTIONS beside it, and --plan --list only those of
-// PLAN_LIST_OPTIONS; every other one is a build's alone. Both take --date, --output-root and --replace, so they look for
-// the set folder the build would write and say whether --replace, which names that set folder, replaces it.
-// --show-folder is a build's and the lights mode's, and comes after every flag before it, as --lights,
-// --connections-config, --playlist and --dev come last, so each mode's "takes only" line still names the same flag for every
-// command it stopped before (the first in this order). --lights takes only those of LIGHTS_OPTIONS beside it.
+// The order matters: a mode's "takes only" line names the first flag here that the mode does not take. A new flag goes
+// last, so a command that was stopped before is still stopped on the same flag.
 const OPTIONS = {
   overlap: { type: 'string', multiple: true },
   pad: { type: 'string', multiple: true },
@@ -266,18 +259,11 @@ const OPTIONS = {
   playlist: { type: 'string' },
   dev: { type: 'boolean' },
 } satisfies ParseArgsOptionsConfig;
+// A listing and a skeleton write nothing, so none of them takes --set-manifest or --show-folder.
 const LIST_OPTIONS: string[] = ['list', 'library', 'pads', 'date', 'replace', 'output-root'];
-// The flags --plan --list takes: --list's, the plan's own, the transition flags, whose plan it lists, --template,
-// which it checks the songs against as the build does, and --output-root and --replace, so it looks for the set folder
-// the build would write and says whether --replace replaces it.
 const PLAN_LIST_OPTIONS: string[] = ['list', 'plan', 'library', 'pads', 'template', 'date', 'service-type', 'plan-id', 'skip', 'overlap', 'pad', 'gap', 'replace', 'output-root'];
-// The flags --skeleton takes, and --plan --skeleton: it reads the songs' locators only and writes nothing, so it takes
-// the flags that find the songs, and none of a build's.
 const SKELETON_OPTIONS: string[] = ['skeleton', 'library', 'pads'];
 const PLAN_SKELETON_OPTIONS: string[] = ['skeleton', 'plan', 'library', 'pads', 'date', 'service-type', 'plan-id', 'skip'];
-// The flags --lights takes: it reads the set built for the date under the output root and builds none, so it takes the
-// two that find that set, the show folder, the connections config that names Eos and ProPresenter or --dev for the Dev
-// one, and the playlist to take the songs' colours from when the date does not name one.
 const LIGHTS_OPTIONS: string[] = ['lights', 'date', 'output-root', 'show-folder', 'connections-config', 'dev', 'playlist'];
 
 class UsageExit extends Error {}
@@ -537,10 +523,7 @@ async function lights(): Promise<void> {
   }
 }
 
-// Each song folder's line, or the library's problem alone with exit 1. After the song lines, when the set folder for the
-// date already exists under the build's output root (outputRoot), a last line says so and whether --replace replaces
-// it; that line never sets exit 1. A song name, or a flag only a build takes (the first in parseArgs option order), then
-// a date that is not one, then a --replace that names another set folder (replaces), is a usage problem.
+// The line on a set folder that already exists is no problem, so it never sets exit 1.
 async function list(): Promise<void> {
   const [name] = positionals;
   if (name !== undefined) usage(`--list lists the library's songs and takes no song name, not "${name}".`);
@@ -560,17 +543,9 @@ async function list(): Promise<void> {
   }
 }
 
-// What the plan resolves to, listed (planListing) with its warnings, the BPM and meter ones, the order ones, then the
-// chart ones, and nothing written, exit 1 when a song has a folder problem or a song change a transition problem. With
-// neither, the build's own checks (checkSet) run on the songs' folders with the template, stem map, transitions and pads
-// folder the build would use, and each problem they find, or the one line a stem map or template that cannot be read
-// gives, is printed on stderr after the listing, exit 1; with none, the listing holds each song's order lines and the
-// order warnings, as the build would print them. The listing looks for
-// the set folder for the date under the build's output root (outputRoot), and when it exists, its last line says so and
-// whether --replace replaces it. That line never sets exit 1, and it prints with a listing that has problems too. A song
-// name, a flag --plan --list does not take (the first in parseArgs option order), an empty --plan-id, then a date that is
-// not one, then a --replace that names another set folder (replaces), is a usage problem before any request. A token, plan or library problem, which leaves nothing to list, is
-// printed alone, exit 1, with no line about the set folder.
+// Writes nothing. A token, plan or library problem leaves nothing to list, so it is printed alone. The build's own
+// checks run only when no song and no song change has a problem of its own, and their problems print on stderr after
+// the listing. The line on a set folder that already exists never sets exit 1.
 async function planList(): Promise<void> {
   const [named] = positionals;
   if (named !== undefined) usage(`--plan takes the songs from the plan, not "${named}".`);
@@ -617,13 +592,8 @@ async function planChecks(songs: string[], transitions: Partial<Record<number, T
   }
 }
 
-// The chart skeleton of each song named, or of each plan song with --plan, in that order, on stdout, and nothing written.
-// A song with a problem (a name that matches no folder or two, a plan song with no folder, a song not saved by Live 12 or
-// one that cannot be read, a song with no locators) keeps its number and prints no skeleton; after every skeleton, each
-// song's note on the locators its skeleton leaves out goes on stderr, then each problem, exit 1. A note never sets exit
-// 1. A token, plan or library problem, which leaves no song to read, is printed alone, exit 1. --list, a song name beside
-// --plan, no song named without it, a flag the mode does not take (the first in parseArgs option order), an empty
-// --plan-id and a date that is not one are usage problems, before any request.
+// Writes nothing. A song with a problem keeps its number and prints no skeleton. A note on the locators a skeleton
+// leaves out never sets exit 1.
 async function skeleton(): Promise<void> {
   if (values.list === true) usage('--skeleton prints the chart skeleton and takes no --list.');
   const [named] = positionals;
@@ -693,10 +663,6 @@ async function planSkeletonFolders(date: string): Promise<(FolderPick | undefine
   return picked.ok ? picked.picks : fail([picked.problem]);
 }
 
-// The set built from the songs named, the set manifest written for it (setManifestPath), its summary, and after the
-// summary the lights step (weeklyShow); or the problems with exit 1, no manifest written and no weekly show file made.
-// A --replace that names another set folder than the one the build writes (replaces) is a usage problem before the
-// token is read or anything is written.
 async function build(): Promise<void> {
   const [named] = positionals;
   for (const flag of ['service-type', 'plan-id', 'skip'] as const) {
@@ -860,13 +826,9 @@ function songOrders(planSongs: PlanSong[]): SongOrders {
   return Object.fromEntries(planSongs.map(({ order, notes }, index) => [index + 1, { order, notes }]));
 }
 
-// The set the plan for `date` gives: its songs, as the library's folder names, so the build matches each by its whole
-// name as a typed command would, and the transitions its items and notes give, each transition flag replacing the plan's
-// for its position, problem and all, by the set's song positions; with the plan's songs and the plan number of each song
-// of the set, for the summary, its warnings, the build's problems and the set manifest's charts. Or undefined, with the
-// problems printed and exit 1. The token is read before any request. The plan's own problems stop the build first, then
-// a transition flag that names no song of the plan, as a usage problem; then every song's folder problem and every
-// transition problem left, all at once.
+// The set the plan for `date` gives, by the set's song positions. The songs are whole folder names, so the build
+// matches each by its whole name. The plan's own problems stop the build first, then a transition flag that names no
+// song of the plan, as a usage problem; then every folder and transition problem left is printed at once.
 async function planSet(
   date: string,
 ): Promise<{ songs: string[]; transitions: Partial<Record<number, Transition>>; plan: { songs: PlanSong[]; numbers: number[] } } | undefined> {
@@ -984,33 +946,25 @@ function outputRoot(): string {
   return resolve(from, values['output-root'] ?? join(home, 'Music/Ableton/Sets'));
 }
 
-// The show folder a build looks in for the template show file and makes the weekly show file in, and the lights mode
-// looks in for the weekly show file: --show-folder,
-// resolved against the folder the command runs from as --output-root is, or Eos's own show folder, ~/Documents/ETC.
+// Eos's own show folder by default.
 function showFolder(): string {
   return resolve(from, values['show-folder'] ?? join(home, 'Documents/ETC'));
 }
 
-// The connections config the lights mode reads Eos's address and cue list from: --connections-config, resolved against
-// the folder the command runs from as --output-root is, or in the app's support folder the Production one, which names
-// the stage's Eos and ProPresenter, or the Dev one under --dev.
+// The Production file, the stage's own, unless a flag names another.
 function connectionsConfigPath(): string {
   return resolve(from, values['connections-config'] ?? join(appSupport, values.dev === true ? DEV_CONNECTIONS_FILE : PRODUCTION_CONNECTIONS_FILE));
 }
 
-// The set manifest a build writes: --set-manifest, resolved against the folder the command runs from as --output-root
-// is, or the server's own default, set-manifest.json in the app's support folder.
+// The default is the path the server reads the set manifest from.
 function setManifestPath(): string {
   return resolve(from, values['set-manifest'] ?? join(appSupport, SET_MANIFEST_FILE));
 }
 
-// Whether the command replaces the set folder for the date: true when --replace names it, false with no --replace. A
-// --replace names the set folder it replaces, <output root>/<date> <weekday>, as the last line of --list and --plan
-// --list prints it, and resolves against the folder the command runs from, as --output-root does. A value that is not
-// the set folder for the date under the output root, or a second --replace, is a usage problem, before the token is read,
-// any request goes out or anything is written, so no command replaces a set folder it does not name
-// (setlist-controller#230). Its fix is the listing without --replace, and the problem names no set folder to copy onto
-// --replace: a copied one would replace that folder before anyone was asked about it (#230 review 1 finding 1).
+// Whether --replace names the set folder for the date. One that names another folder, or a second --replace, is a usage
+// problem before the token is read, any request goes out or anything is written, so no command replaces a set folder it
+// does not name (setlist-controller#230). The problem names no set folder to copy onto --replace: a copied one would
+// replace that folder before anyone was asked about it (#230 review 1 finding 1).
 function replaces(date: string): boolean {
   const named = values.replace ?? [];
   const [value] = named;

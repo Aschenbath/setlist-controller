@@ -72,15 +72,10 @@ export function songNoteKey(folder: string): { ok: true; key: string } | { ok: f
 
 type PadTransition = Extract<Transition, { type: 'pad' }>;
 
-// The pad file for each pad `transitions` asks for, in its key: its own key when it has one, and otherwise the key of
-// the song after it, or of the last song itself for a pad after it. The file is the first of the key's pad file names
-// (padFileNames) that `folder` has, in any letter case, under the name it has there. `service` holds the song at each
-// position, or undefined where the position's name matched no song or its song could not be read: its own problem
-// already names it, and a pad that takes its key from it is not read. The problems come in service order: a song whose
-// folder name has no key, or a key that is not a note name, a pads folder that cannot be listed (once), a key with no
-// file, which lists the names looked for and the keys the folder has, and a file that cannot be read as a WAV. A file
-// two pads play, by one spelling of its key or another, is read once. A problem calls the song at a position by its
-// number (numberOf).
+// The pad file for each pad `transitions` asks for (padKey): the first of its key's pad file names (padFileNames) that
+// `folder` has, in any letter case, under the name it has there. `service` holds undefined where a position's name
+// matched no song or its song could not be read: its own problem already names it, and a pad that takes its key from it
+// is not read. A file two pads play is read once.
 export async function readPads(
   folder: string,
   service: (Song | undefined)[],

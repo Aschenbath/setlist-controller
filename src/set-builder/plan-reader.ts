@@ -130,14 +130,10 @@ type Problems = { ok: false; problems: string[] };
 // Every record of a list, across its pages: the pages' `data`, and their `included`, each concatenated in page order.
 type ApiList = { ok: true; data: ApiRecord[]; included: ApiRecord[] };
 
-// The plan of `serviceType` on `date`, YYYY-MM-DD, or the problems that stop the build. The type is the one whose id is
-// `serviceType`, else the one named it under the name rule. The plans on the date are read from the type's future plans
-// and its past plans, each list in date order and read page by page until it is past the date, so a rebuild after the
-// service still finds its plan. One plan on the date is the plan; with several, `planId` names one of them. Then the
-// plan's items, once with their songs, keys and arrangements, each arrangement with its chord chart, and once with their
-// notes, every page of each, joined by item id; a plan with no song items is a problem. A plan's sort date is its
-// service's wall time written with a Z, so `2026-11-01T10:30:00Z` is on 2026-11-01.
-// Each request waits `timeoutMs` for its answer; a request that fails is one problem line, never a stack trace or a body.
+// The plan of `serviceType`, an id or a name, on `date`, YYYY-MM-DD, or the problems that stop the build. The past
+// plans are read too, so a rebuild after the service still finds its plan. A plan's sort date is its service's wall
+// time written with a Z, so `2026-11-01T10:30:00Z` is on 2026-11-01. A request that fails is one problem line, never a
+// stack trace or a body.
 export async function readPlan({
   apiBase,
   authorization,
