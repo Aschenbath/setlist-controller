@@ -112,7 +112,10 @@ export function buildRecipe({
   const normalizedTransitions: Partial<Record<number, Transition>> = {};
   for (const [key, transition] of Object.entries(transitions)) {
     if (transition === undefined || transition.type === 'gap') continue;
-    normalizedTransitions[Number(key)] = transition.type === 'pad' && transition.key !== undefined ? { type: 'pad', key: transition.key } : { type: transition.type };
+    normalizedTransitions[Number(key)] =
+      transition.type === 'pad'
+        ? { type: 'pad', ...(transition.key === undefined ? {} : { key: transition.key }) }
+        : { type: 'overlap', ...(transition.from === undefined ? {} : { from: transition.from }) };
   }
   const recipeSongs: RecipeSong[] = songs.map(({ folder, title, start, shift, order }, index) => {
     const chart = extras?.charts?.[index];
@@ -251,8 +254,13 @@ export function parseRecipe(text: string, path: string): { ok: true; recipe: Set
       return { ok: false, problem: `${path} has an invalid transition at position "${key}".` };
     }
     const position = Number(key);
-    if (value.type === 'gap' || value.type === 'overlap') {
-      transitions[position] = { type: value.type };
+    if (value.type === 'gap') {
+      transitions[position] = { type: 'gap' };
+    } else if (value.type === 'overlap') {
+      if (value.from !== undefined && (typeof value.from !== 'string' || value.from.trim() === '')) {
+        return { ok: false, problem: `${path} has an invalid overlap section "${String(value.from)}" at position ${key}.` };
+      }
+      transitions[position] = value.from === undefined ? { type: 'overlap' } : { type: 'overlap', from: value.from };
     } else if (value.type === 'pad') {
       if (value.key !== undefined && (typeof value.key !== 'string' || !isKey(value.key))) {
         return { ok: false, problem: `${path} has an invalid pad key "${String(value.key)}" at position ${key}.` };

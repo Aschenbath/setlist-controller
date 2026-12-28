@@ -215,8 +215,8 @@ function padClipEnd(song: PlacedSong, pad: PadSection, next: PlacedSong | undefi
   return { end: next.offset + silence, fadeOut: silence - intro };
 }
 
-// What an overlap after a song needs to cut and ring its clips: the song's Ending, in its own beats, and the tempo, in
-// BPM, the next song starts on, which the set holds from the Ending on; and, in the song's own beats, the next song's
+// What an overlap after a song needs to cut and ring its clips: the song's Ending, or the section the overlap names in its
+// place, in its own beats, and the tempo, in BPM, the next song starts on, which the set holds from there on; and, in the song's own beats, the next song's
 // Intro, where its ringing clips start to fade, and its silence point, where the fade ends and the ring is cut
 // (introAndSilence).
 type Overlap = { ending: number; nextTempo: number; intro: number; silence: number };
@@ -390,7 +390,7 @@ function locatorsFor(placed: PlacedSong): Element[] {
 }
 
 // The song's own locators the built set holds: every one, but before an overlap only its end marker and those before
-// its Ending, which the next song's Count Off starts on.
+// the overlap's start, its Ending or the section the overlap names, which the next song's Count Off starts on.
 export function writtenLocators({ song, end, transition }: PlacedSong): Element[] {
   if (transition?.type !== 'overlap') return song.locators;
   const marker = song.locators.find(isEndMarker);

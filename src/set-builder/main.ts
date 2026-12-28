@@ -8,7 +8,7 @@ import { LIGHTS_PICKS_FILE } from '../server/lights-picks.ts';
 import { SET_MANIFEST_FILE } from '../shared/set-manifest.ts';
 import { DEV_CONNECTIONS_FILE, PRODUCTION_CONNECTIONS_FILE } from '../shared/setup.ts';
 import { valueOf } from './als.ts';
-import { buildSet, checkSet, readMatch, setFolder, setName, type OrderSummary, type SongOrders, type SongSummary, type SummaryTransition, type Transition } from './build-set.ts';
+import { buildSet, checkSet, overlapName, readMatch, setFolder, setName, type OrderSummary, type SongOrders, type SongSummary, type SummaryTransition, type Transition } from './build-set.ts';
 import { editSet, EDIT_USAGE, LIGHTS_UNRECORDED, type EditAction, type ShiftDirection } from './edit-set.ts';
 import { matchSongs, TEMPLATE_FOLDER } from './library.ts';
 import { EOS_LIMITS, type EosLimits } from './eos.ts';
@@ -33,10 +33,10 @@ import { makeWeeklyShow, noTemplateLine, weeklyShowLines } from './weekly-show.t
 // reads the flags, works out the default date and paths, and prints what the modules it calls give, with the exit code.
 
 const USAGE = `Usage:
-  pnpm build-set <song> [<song> ...] [--overlap <n> ...] [--gap <n> ...] [--pad <n>[=<key>] ...] [--pads <folder>] [--date YYYY-MM-DD] [--replace <set folder>] [--library <folder>] [--template <set.als>] [--output-root <folder>] [--set-manifest <path>] [--show-folder <folder>]
-  pnpm build-set --plan [--service-type <name or id>] [--plan-id <id>] [--skip <n> ...] [--overlap <n> ...] [--gap <n> ...] [--pad <n>[=<key>] ...] [--pads <folder>] [--date YYYY-MM-DD] [--replace <set folder>] [--library <folder>] [--template <set.als>] [--output-root <folder>] [--set-manifest <path>] [--show-folder <folder>]
+  pnpm build-set <song> [<song> ...] [--overlap <n>[=<section>] ...] [--gap <n> ...] [--pad <n>[=<key>] ...] [--pads <folder>] [--date YYYY-MM-DD] [--replace <set folder>] [--library <folder>] [--template <set.als>] [--output-root <folder>] [--set-manifest <path>] [--show-folder <folder>]
+  pnpm build-set --plan [--service-type <name or id>] [--plan-id <id>] [--skip <n> ...] [--overlap <n>[=<section>] ...] [--gap <n> ...] [--pad <n>[=<key>] ...] [--pads <folder>] [--date YYYY-MM-DD] [--replace <set folder>] [--library <folder>] [--template <set.als>] [--output-root <folder>] [--set-manifest <path>] [--show-folder <folder>]
   pnpm build-set --list [--library <folder>] [--pads <folder>] [--date YYYY-MM-DD] [--replace <set folder>] [--output-root <folder>]
-  pnpm build-set --plan --list [--service-type <name or id>] [--plan-id <id>] [--skip <n> ...] [--overlap <n> ...] [--gap <n> ...] [--pad <n>[=<key>] ...] [--pads <folder>] [--date YYYY-MM-DD] [--replace <set folder>] [--library <folder>] [--template <set.als>] [--output-root <folder>]
+  pnpm build-set --plan --list [--service-type <name or id>] [--plan-id <id>] [--skip <n> ...] [--overlap <n>[=<section>] ...] [--gap <n> ...] [--pad <n>[=<key>] ...] [--pads <folder>] [--date YYYY-MM-DD] [--replace <set folder>] [--library <folder>] [--template <set.als>] [--output-root <folder>]
   pnpm build-set --skeleton <song> [<song> ...] [--library <folder>] [--pads <folder>]
   pnpm build-set --plan --skeleton [--service-type <name or id>] [--plan-id <id>] [--skip <n> ...] [--date YYYY-MM-DD] [--library <folder>] [--pads <folder>]
   pnpm build-set --lights [--date YYYY-MM-DD] [--output-root <folder>] [--show-folder <folder>] [--connections-config <path> | --dev] [--playlist <name>]
@@ -96,6 +96,10 @@ its folder name writes, or the plan's meter from the meter the song starts in. A
 click and guide stop. Its other stems ring on and fade out over the first 2 bars of the next song's Intro, the first
 section after its Count Off, and a stem that ends before then keeps its own end. n counts the songs from 1. Give it
 once for each song to overlap.
+--overlap n=<section> starts the overlap on that section of song n in place of its Ending: --overlap 1=Vamp. A section is
+named as its locator is, in any letter case, and with @ and a number when the song has more than one of that name:
+--overlap 1=Vamp@2 starts on the second Vamp. The set drops that section's locator and every later one of song n, and the
+song's audio from there on rings on under the next song's Count Off as it does from an Ending.
 --pad n puts a pad after song n: the pad file in the next song's key plays on the template's PAD track from song n's
 Ending, under its last bars, through a 60-second Pad section after its audio ends, with the click at the next song's
 tempo, in whole bars, and the next song's Count Off starts at its end. The pad comes in with the file's own swell,
@@ -742,10 +746,16 @@ function flagTransitions(songs: number, skipped: Skipped): Map<number, FlagTrans
   };
   const last = lastKept(songs, skipped);
   const overlaps = (values.overlap ?? []).map((value) => {
-    const position = kept('overlap', value, songPosition('overlap', value, value, songs));
+    const overlap = overlapValue(value, songs);
+    const position = kept('overlap', value, overlap.position);
     if (position === last) usage(`--overlap ${position} names the last song, which has no song after it to overlap into.`);
-    return { value, position };
+    return { ...overlap, value, position };
   });
+  // The transitions keep one overlap for each song, so two from different sections would drop one without a word.
+  for (const { value, position, from } of overlaps) {
+    const other = overlaps.find((each) => each.position === position && each.from !== from);
+    if (other !== undefined) usage(`Song ${position} has --overlap twice, "${value}" and "${other.value}". Give each song change one transition.`);
+  }
   const pads = (values.pad ?? []).map((value) => {
     const pad = padValue(value, songs);
     return { value, ...pad, position: kept('pad', value, pad.position) };
@@ -768,7 +778,10 @@ function flagTransitions(songs: number, skipped: Skipped): Map<number, FlagTrans
   both('gap', 'overlap', positionsOf(gaps), positionsOf(overlaps));
   both('gap', 'pad', positionsOf(gaps), positionsOf(pads));
   return new Map<number, FlagTransition>([
-    ...overlaps.map(({ value, position }): [number, FlagTransition] => [position, { transition: { type: 'overlap' }, flag: `--overlap ${value}` }]),
+    ...overlaps.map(({ value, position, from }): [number, FlagTransition] => [
+      position,
+      { transition: from === undefined ? { type: 'overlap' } : { type: 'overlap', from }, flag: `--overlap ${value}` },
+    ]),
     ...pads.map(({ value, position, key }): [number, FlagTransition] => [
       position,
       { transition: key === undefined ? { type: 'pad' } : { type: 'pad', key }, flag: `--pad ${value}` },
@@ -959,9 +972,21 @@ function summary(date: string, songs: SongSummary[], warnings: string[], setPath
   return [setName(date), ...lines, ...warnings, setPath].join('\n');
 }
 
-// The transition as the summary names it: `gap`, `overlap`, or `pad in <key>`.
+// The transition as the summary names it: `gap`, `overlap`, `overlap from <section>`, or `pad in <key>`.
 function transitionName(transition: SummaryTransition): string {
+  if (transition.type === 'overlap') return overlapName(transition);
   return transition.type === 'pad' ? `pad in ${transition.key}` : transition.type;
+}
+
+// An --overlap value, `<n>` or `<n>=<section>`, split at its first `=`: the song position the overlap follows, and the
+// section of that song it starts on when it is given one, which the build checks against the song's locators.
+function overlapValue(value: string, songs: number): { position: number; from?: string } {
+  const split = value.indexOf('=');
+  const position = songPosition('overlap', split === -1 ? value : value.slice(0, split), value, songs);
+  if (split === -1) return { position };
+  const from = value.slice(split + 1).trim();
+  if (from === '') usage(`--overlap ${value} names no section after "=". Name a section of song ${position}, such as --overlap ${position}=Vamp.`);
+  return { position, from };
 }
 
 // A --pad value, `<n>` or `<n>=<key>`, split at its first `=`: the song position the pad follows, and the pad's own key

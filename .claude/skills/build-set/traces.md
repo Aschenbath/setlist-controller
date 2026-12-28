@@ -4924,6 +4924,15 @@ Reason: fix advice for a build problem no trace runs into: what Nick changes in 
 Sentence: An overlap's locators are fixed in the song's own set in the library, as the Ending line of the pad file rule is:
 Reason: introduces the fix lines after it, for build problems no trace runs into
 
+Sentence: `<folder>: the song has no section "<section>", where the overlap starts the next song's Count Off. Its sections are <sections>.`, `<folder>: the song has <n> sections named "<section>". Name the one the overlap starts on: <sections>.` or `<folder>: "<section>" is the song's first section, so an overlap from it would play none of the song.`: the section on `--overlap <n>=<section>` is not one the overlap can start on.
+Reason: No trace starts an overlap on a named section; test/set-builder-overlap.test.ts covers the lines the build prints.
+
+Sentence: Nick picks one of the sections the line lists, a change to the command (back to step 4).
+Reason: No trace starts an overlap on a named section; test/set-builder-overlap.test.ts covers the lines the build prints.
+
+Sentence: `<folder>: the song's section "<section>", on beat <beat>, is not on a bar line, where the overlap starts the next song's Count Off.`: Nick moves that section's locator onto a bar line in that song's set, or picks another section, a change to the command (back to step 4).
+Reason: No trace starts an overlap on a named section; test/set-builder-overlap.test.ts covers the lines the build prints.
+
 Sentence: `<folder>: the song has no locator named Ending, where an overlap starts the next song's Count Off.`: Nick adds a locator named `Ending` to that song's set in the library, where the song hands off to the next, or makes that song change a gap (back to step 4).
 Reason: a fix line for a build problem, which no trace runs into; test/build-set-skill-quotes.test.ts checks the line it quotes
 

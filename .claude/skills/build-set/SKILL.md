@@ -57,6 +57,9 @@ The flag grammar's source of truth is the `USAGE` text in `src/set-builder/main.
      - `<folder>: the song's Ending, on beat <beat>, is not on a bar line, where an overlap starts the next song's Count Off.`: the next song's Count Off starts on the Ending, so it sits on a bar line of the song's own meter. Nick moves the `Ending` locator onto a bar line in that song's set.
      - `<folder>: the song has no section after a locator named Count Off, where an overlap or a pad into it fades out what plays before it.`: the song an overlap or a pad goes into needs a locator named `Count Off` and a locator after it, its Intro, whatever that one is named. Nick adds the missing locator to that song's set in the library, or makes the song change into it a gap (back to step 4).
 
+     - `<folder>: the song has no section "<section>", where the overlap starts the next song's Count Off. Its sections are <sections>.`, `<folder>: the song has <n> sections named "<section>". Name the one the overlap starts on: <sections>.` or `<folder>: "<section>" is the song's first section, so an overlap from it would play none of the song.`: the section on `--overlap <n>=<section>` is not one the overlap can start on. Nick picks one of the sections the line lists, a change to the command (back to step 4).
+     - `<folder>: the song's section "<section>", on beat <beat>, is not on a bar line, where the overlap starts the next song's Count Off.`: Nick moves that section's locator onto a bar line in that song's set, or picks another section, a change to the command (back to step 4).
+
      A song's own set is checked before anything is built. Its problems are fixed in that song's set in the library, saved in Live 12, and then Nick builds again:
      - `<folder>: the song could not be read: ...`: the song's set, `MultiTrack.als` in that song's folder in the library, is missing, or is not a Live set the build can read, such as a file that is not gzipped. The reason after the colon says which: "ENOENT" for a missing file, "incorrect header check" for one that is not gzipped. Nick saves the song's set from Live 12 into that folder as `MultiTrack.als`, then builds again.
      - `<folder>: saved by <Live version>, not Live 12. Open the song in Live 12 and save it, then build again.`: the line names its fix.
@@ -177,6 +180,7 @@ The lights step gives the lights their show file for the Sunday: the build makes
 | Nick says | Flag |
 | --- | --- |
 | "overlap A into B", with B right after A | `--overlap <A>` |
+| "overlap A into B from the Vamp", "bring B in under the last Vamp" | `--overlap <A>=<section>`, the section named as A's locator is, with `@<n>` when A has more than one of that name (`--overlap 1=Vamp@2`): the listing and the build name the song's sections when the name fits none or more than one |
 | "a pad between A and B", "a pad after A", "a pad before B" | `--pad <A>`, A being the song before the song change |
 | "a pad after the last song", "a pad for ministry time" after it | `--pad <last>` |
 | "a pad in E", any key he names | `--pad <n>=E` |
