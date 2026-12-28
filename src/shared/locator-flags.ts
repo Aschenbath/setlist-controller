@@ -21,6 +21,12 @@ const OCCURRENCE = /^(.*?)@([1-9]\d*)$/;
 // A trailing ` +SKIP`, ` +LOOP` or ` +LOOP:<n>`, letter case ignored. `+LOOPFULL` is not a flag and stays in the name.
 const PLUS_FLAG = /^(.*?)\s+\+(skip|loop(?::(\d+))?)$/i;
 
+// The section `text` names, `Chorus@2` for the song's second Chorus, or `Chorus` with no number.
+export function readTarget(text: string): JumpTarget {
+  const occurrence = OCCURRENCE.exec(text.trim());
+  return occurrence?.[1] ? { name: occurrence[1].trim(), occurrence: Number(occurrence[2]) } : { name: text.trim(), occurrence: null };
+}
+
 // The section name with its flags, as the set builder writes it into a Sunday locator: the skip, the loop, then the
 // jump.
 export function withFlags(section: string, flags: SectionFlags): string {
@@ -42,8 +48,7 @@ export function readFlags(locatorName: string): { name: string } & SectionFlags 
   const jumpMatch = JUMP_FLAG.exec(name);
   if (jumpMatch?.[1] && jumpMatch[2]) {
     name = jumpMatch[1];
-    const occurrence = OCCURRENCE.exec(jumpMatch[2]);
-    jump = occurrence?.[1] ? { name: occurrence[1].trim(), occurrence: Number(occurrence[2]) } : { name: jumpMatch[2], occurrence: null };
+    jump = readTarget(jumpMatch[2]);
   }
   for (let plus = PLUS_FLAG.exec(name); plus?.[1] && plus[2]; plus = PLUS_FLAG.exec(name)) {
     name = plus[1];

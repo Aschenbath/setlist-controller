@@ -100,7 +100,7 @@ The flags, with their defaults:
 - `--dev`: reads the Dev connections config instead, `connections-dev.json` in the same folder, for `--lights` away from the stage. `--dev` with `--connections-config` is a usage error, since both name the connections config.
 - `--playlist <name>`: the ProPresenter playlist the lights step takes the songs' colours from, for `--lights`, by its whole name, trimmed, with each run of spaces as one, in any letter case. Without it, the playlist is the one whose name holds the date of the set. Give it when the lights step says that no playlist carries the date, or that more than one does.
 - `--pads <folder>`: the pad files, one WAV per key named by its key, such as `A.wav`. It defaults to `<library>/_pads`.
-- `--overlap <n>`: overlaps song `n` into the next one, so the next song's Count Off starts on song `n`'s Ending, where its click and guide stop, and its other stems ring on and fade out. `n` counts the songs from 1. Give it once for each song to overlap.
+- `--overlap <n>`: overlaps song `n` into the next one, so the next song's Count Off starts on song `n`'s Ending, where its click and guide stop, and its other stems ring on and fade out. `n` counts the songs from 1. Give it once for each song to overlap. `--overlap <n>=<section>` starts it on another section of song `n`, such as `--overlap 1=Vamp`, or `--overlap 1=Vamp@2` for the second section of that name.
 - `--pad <n>`: puts a pad after song `n`, in the next song's key, on the template's PAD track, and the next song's Count Off starts at its end. `--pad <n>=<key>` gives the pad its own key instead, such as `--pad 2=G`. A pad may follow the last song. Give it once for each pad.
 - `--gap <n>`: makes the song change after song `n` a gap, to take back a pad or an overlap the plan gives it. Without `--plan` it changes nothing.
 - `--service-type <name or id>`: the plan's service type, by its name or its id, for `--plan`. It defaults to `Service`.
@@ -117,7 +117,7 @@ The set is written to `<output root>/<date> <weekday>/<date> <weekday>.als`, suc
 <path to the set>
 ```
 
-A song's line ends with the transition after it, `gap`, `overlap` or `pad in <key>`, when one follows it.
+A song's line ends with the transition after it, `gap`, `overlap`, `overlap from <section>` or `pad in <key>`, when one follows it.
 
 Every build also writes the set manifest, replacing the last one, so the chart view on the band's phones shows this week's charts: each song's title, the key of its stems from its folder name, its starting meter, which the chart view uses to count bars before and after a section plays, starting at the preceding song's Pad if there is one, and, with `--plan`, the chart key and chart text of its arrangement in Planning Center. A build by song names writes no chart key and no chart text, so last week's charts never show on this week's set. A build with a problem writes no manifest. When the set is built but the manifest cannot be written, the command prints the summary, then one line on stderr naming the manifest, and exits 1; the chart view keeps the last manifest's charts until a build writes a new one. Neither chart warning of `--plan --list` stops the build or sets exit 1.
 

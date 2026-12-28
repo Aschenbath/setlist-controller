@@ -160,6 +160,28 @@ describe('pnpm build-set', { timeout: 30_000 }, () => {
     expect(counts.map((locator) => value(locator, 'Time'))).toEqual(['248']);
   });
 
+  it('starts the overlap on the section --overlap <n>=<section> names, and prints it', async () => {
+    const workspace = await createWorkspace();
+
+    const result = await run(['grace', 'great are', '--overlap', '1=Outro', '--date', DATE, ...paths(workspace)]);
+
+    expect(result.stderr).toBe('');
+    expect(result.stdout.split('\n').slice(1, 3)).toEqual(['1. This Is Amazing Grace  bar 1  98 BPM  4/4  overlap from Outro', '2. Great Are You Lord  bar 59  72 BPM  6/8']);
+  });
+
+  it.each([
+    { flags: ['--overlap', '1='], problem: '--overlap 1= names no section after "=".' },
+    { flags: ['--overlap', '1', '--overlap', '1=Outro'], problem: 'Song 1 has --overlap twice, "1" and "1=Outro".' },
+  ])('stops with a usage message on $flags', async ({ flags, problem }) => {
+    const workspace = await createWorkspace();
+
+    const result = await run(['grace', 'great are', ...flags, '--date', DATE, ...paths(workspace)]);
+
+    expect(result.code).toBe(2);
+    expect(result.stderr.startsWith(problem), result.stderr).toBe(true);
+    expect(existsSync(workspace.outputRoot)).toBe(false);
+  });
+
   it('takes --overlap more than once', async () => {
     const workspace = await createWorkspace();
 
@@ -387,7 +409,7 @@ describe('pnpm build-set', { timeout: 30_000 }, () => {
     const result = await run(['--date', DATE, ...paths(workspace)]);
 
     expect(result.code).toBe(2);
-    expect(result.stderr).toMatch(/\[--overlap <n> \.\.\.\]/);
+    expect(result.stderr).toMatch(/\[--overlap <n>\[=<section>\] \.\.\.\]/);
     expect(result.stderr).toMatch(/^--overlap n overlaps song n into the next one/m);
     expect(result.stderr).toMatch(/n counts the songs from 1/);
   });

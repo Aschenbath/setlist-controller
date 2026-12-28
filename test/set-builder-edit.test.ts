@@ -513,6 +513,23 @@ describe('the song before the edited position', { timeout: 30_000 }, () => {
     expect(parseSet(locatorList(root)).warnings).toEqual([]);
   }, 20_000);
 
+  it('an overlap from a named section stays through an edit, brings its cut sections back when it goes, and moves to the Ending on another song', async () => {
+    const workspace = await createWorkspace();
+    const names = async () => locatorList(await readSet(setPath(workspace))).map(({ name }) => name);
+    expect((await run(['grace', 'great are', '--overlap', '1=Outro', '--date', DATE, ...buildPaths(workspace)])).code).toBe(0);
+
+    expect((await run(['edit', projectFolder(workspace), '--swap', '2', 'goodness'])).stdout).toContain('overlap from Outro');
+    expect(await names()).not.toContain('1 - Outro');
+
+    expect((await run(['edit', projectFolder(workspace), '--drop', '2'])).code).toBe(0);
+    expect(await names()).toEqual(expect.arrayContaining(['1 - Outro', '1 - Ending']));
+
+    expect((await run(['grace', 'great are', '--overlap', '1=Outro', '--replace', projectFolder(workspace), '--date', DATE, ...buildPaths(workspace)])).code).toBe(0);
+    const swapped = await run(['edit', projectFolder(workspace), '--swap', '1', 'goodness']);
+    expect(swapped.code).toBe(0);
+    expect(swapped.stdout).toContain('The overlap after song 1 started on Outro of This Is Amazing Grace, and now starts on the Ending of Goodness of God.');
+  }, 20_000);
+
   it('a locator moved or deleted in Live brings no second loop or jump back into a song next to an edited one', async () => {
     const workspace = await createWorkspace();
     await addPadTrack(workspace);

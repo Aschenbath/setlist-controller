@@ -2,7 +2,7 @@ import { readFlags, withFlags } from '../shared/locator-flags.ts';
 import { itemsNamed } from '../shared/occurrence.ts';
 import { byTime, child, childElements, replaceListItems, setValue, valueOf, type AlsDocument, type Element } from './als.ts';
 import { padTrack } from './template.ts';
-import { findEnding, type PlacedSong } from './timeline.ts';
+import { findOverlapStart, type PlacedSong } from './timeline.ts';
 import { numbered } from './write-set.ts';
 
 // Keeps the rehearsal work saved in an existing Live set (.als) when `build-set edit` re-materializes the set:
@@ -31,9 +31,9 @@ export type LocatorCarry = {
   // The NEW song numbers whose End region the new build decides: a song before the edited position whose placed
   // transition (timeline.ts) is a pad or changed by the edit.
   boundary: Set<number>;
-  // The untouched songs' NEW numbers whose overlap the edit takes away: the sections from the song's Ending on, which the
-  // old set never held, come back.
-  uncut: Set<number>;
+  // The untouched songs' NEW numbers whose overlap the edit takes away, each with that overlap: the sections from where it
+  // started, the song's Ending or the section it names, which the old set never held, come back.
+  uncut: Map<number, { from?: string }>;
   // Each OLD song number's start beat in the old set.
   oldStarts: Map<number, number>;
   placed: PlacedSong[];
@@ -102,8 +102,8 @@ export function applyLiveEdits(document: AlsDocument, edits: LiveEdits, carry: L
 // The new set's locators: the new build's for a touched song and for an untouched song the old set holds none of; the
 // old set's, moved and renumbered, for every other untouched song. A boundary song takes its End and Pad Out from the new
 // build and every other locator before that End from the old set, so a section dragged or deleted in Live never comes
-// back where the library has it. Only the sections the old set never held, an uncut song's from its Ending on, come from
-// the new build too, each unless Live saved a locator at its place.
+// back where the library has it. Only the sections the old set never held, an uncut song's from its overlap's start on,
+// come from the new build too, each unless Live saved a locator at its place.
 function carriedLocators(built: Element[], old: Map<number, Element[]>, { untouched, boundary, uncut, oldStarts, placed }: LocatorCarry): Element[] {
   const fresh = new Map<number, Element[]>();
   const unnumbered: Element[] = [];
@@ -131,7 +131,8 @@ function carriedLocators(built: Element[], old: Map<number, Element[]>, { untouc
     const newEnd = own.find((locator) => section(locator) === END);
     const endAt = newEnd === undefined ? Infinity : localTime(newEnd, offset);
     const saved = kept.filter((locator) => !isEndRegion(locator) && localTime(locator, oldStart) < endAt - EPS);
-    const cutFrom = (uncut.has(number) ? findEnding(song) : undefined) ?? Infinity;
+    const cut = uncut.get(number);
+    const cutFrom = (cut && findOverlapStart(song, cut.from)) ?? Infinity;
     const comesBack = (locator: Element) => {
       const at = localTime(locator, offset);
       return !isEndRegion(locator) && at >= cutFrom - EPS && !saved.some((candidate) => Math.abs(localTime(candidate, oldStart) - at) < EPS);

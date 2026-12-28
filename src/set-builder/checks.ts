@@ -1,10 +1,12 @@
 import { valueOf, type Element } from './als.ts';
+import { readTarget } from '../shared/locator-flags.ts';
+import { itemsNamed, occurrenceAt } from '../shared/occurrence.ts';
 import type { StemMap, Transition } from './build-set.ts';
 import type { Pad } from './pads.ts';
 import { hasStartingValues, mainEvents, type Song, type SongTrack } from './song.ts';
 import { listed } from './song-cues.ts';
 import { padTrack, stemTargets, type SharedName, type Target } from './template.ts';
-import { findEnding, findIntro, onBarLine, padAudio, ringingBeat, silenceAfter } from './timeline.ts';
+import { findEnding, findIntro, findOverlapStart, onBarLine, overlapSections, padAudio, ringingBeat, silenceAfter } from './timeline.ts';
 
 // The checks of the template and each song against the stem map. Each problem is one line the operator can act on.
 
@@ -63,8 +65,8 @@ export function stemProblems(song: Song, targets: Map<string, Target>, stemMap: 
   return [...unmapped, ...tooMany];
 }
 
-// Each overlap's problems, in service order of the overlaps: an overlap from a song with no locator named Ending; else
-// from a song whose Ending is not on a bar line of its own meter (onBarLine), left unchecked for a song with no
+// Each overlap's problems, in service order of the overlaps: an overlap from a song with no locator named Ending, or
+// without the one section the overlap names (sectionProblem); else from a song whose Ending, or that section, is not on a bar line of its own meter (onBarLine), left unchecked for a song with no
 // starting tempo or meter, whose bars cannot be walked; then each group, in map order, that has too few tracks for the
 // song the overlap starts (slotProblems), counting every earlier song whose ring still holds a track there, from the
 // Ending as stored. A problem two overlaps give is named once. `service` holds the song at each position, or undefined
@@ -77,17 +79,45 @@ export function overlapProblems(
   stemMap: StemMap,
 ): string[] {
   const problems = service.flatMap((song, index) => {
-    if (!song || transitions[index + 1]?.type !== 'overlap') return [];
-    const ending = findEnding(song);
+    const transition = transitions[index + 1];
+    if (!song || transition?.type !== 'overlap') return [];
+    const { from } = transition;
+    const noSection = from === undefined ? undefined : sectionProblem(song, from);
+    if (noSection !== undefined) return [noSection];
+    const ending = findOverlapStart(song, from);
     if (ending === undefined) return [`${song.folder}: the song has no locator named Ending, where an overlap starts the next song's Count Off.`];
     const offBar =
       hasStartingValues(song) && !onBarLine(song, ending)
-        ? [`${song.folder}: the song's Ending, on beat ${ending}, is not on a bar line, where an overlap starts the next song's Count Off.`]
+        ? [
+            from === undefined
+              ? `${song.folder}: the song's Ending, on beat ${ending}, is not on a bar line, where an overlap starts the next song's Count Off.`
+              : `${song.folder}: the song's section "${from}", on beat ${ending}, is not on a bar line, where the overlap starts the next song's Count Off.`,
+          ]
         : [];
     const next = service[index + 1];
     return [...offBar, ...(next ? slotProblems(next, ringingSongs(service, transitions, index + 1), targets, stemMap) : [])];
   });
   return [...new Set(problems)];
+}
+
+// The problem of an overlap that names the section of `song` it starts on: no such section, several with no number to say
+// which, or the first one, which would leave none of the song to play.
+function sectionProblem(song: Song, from: string): string | undefined {
+  const sections = overlapSections(song);
+  const { name, occurrence } = readTarget(from);
+  const named = itemsNamed(sections, name);
+  const label = (index: number) => {
+    const each = sections[index]!.name;
+    return itemsNamed(sections, each).length > 1 ? `${each}@${occurrenceAt(sections, index, each)}` : each;
+  };
+  const labels = sections.map((_, index) => label(index));
+  if (occurrence === null && named.length > 1) {
+    return `${song.folder}: the song has ${named.length} sections named "${name}". Name the one the overlap starts on: ${listed(labels.filter((_, index) => named.includes(sections[index]!)), 'or')}.`;
+  }
+  const section = named[(occurrence ?? 1) - 1];
+  if (section === undefined) return `${song.folder}: the song has no section "${from}", where the overlap starts the next song's Count Off. Its sections are ${listed(labels, 'and')}.`;
+  if (section === sections[0]) return `${song.folder}: "${from}" is the song's first section, so an overlap from it would play none of the song.`;
+  return undefined;
 }
 
 // Each song an overlap or a pad goes into with no section after its Count Off, in service order, named once.
@@ -139,17 +169,20 @@ type RingingSong = { song: Song; holds: (stem: SongTrack) => boolean };
 
 // The songs whose ring can hold a track where the song at `index`, which an overlap starts, starts: the song right
 // before it, then back through the songs before that while an overlap goes into the song after each, in service order.
-// A position with no song, a song with no locator named Ending, whose own problem names it, or a gap or a pad into the
-// song after it ends the run. An overlap puts the next song's beat 0 on the song's Ending, so the song at `index` starts,
-// in each earlier song's own beats, on the sum of the Endings from that song on.
+// A position with no song, a song without the section its overlap starts on, whose own problem names it, or a gap or a pad
+// into the song after it ends the run. An overlap puts the next song's beat 0 on that section, the Ending unless the
+// overlap names another, so the song at `index` starts, in each earlier song's own beats, on the sum of those starts from
+// that song on.
 function ringingSongs(service: (Song | undefined)[], transitions: Partial<Record<number, Transition>>, index: number): RingingSong[] {
   const songs: RingingSong[] = [];
   let start = 0;
   for (let position = index - 1; position >= 0; position--) {
     const song = service[position];
     const next = service[position + 1];
-    const ending = song && findEnding(song);
-    if (!song || !next || ending === undefined || transitions[position + 1]?.type !== 'overlap') break;
+    const transition = transitions[position + 1];
+    if (!song || !next || transition?.type !== 'overlap') break;
+    const ending = findOverlapStart(song, transition.from);
+    if (ending === undefined) break;
     start += ending;
     songs.unshift({ song, holds: holdsAt(song, ending, next, start, position === index - 1) });
   }

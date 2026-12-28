@@ -24,7 +24,7 @@ import { cuesTrack, sharedTargetNames, templateTargets, type Target } from './te
 import type { SongDurations } from '../shared/set-manifest.ts';
 import { setDurations, setSongs } from './set-durations.ts';
 import { writeJsonAtomic } from './set-manifest.ts';
-import { findEnding, isEndMarker, placeSongs, type PlacedSong } from './timeline.ts';
+import { findOverlapStart, isEndMarker, placeSongs, type PlacedSong } from './timeline.ts';
 import { writeSet, writtenLocators } from './write-set.ts';
 
 // The set builder's entry points: buildSet, and its checks alone, checkSet, which --plan --list runs.
@@ -39,7 +39,8 @@ export type StemMap = Record<string, string[]>;
 // a note name (isKey), its own when it is given one, and otherwise the next song's key. A pad may also follow the last
 // song: its Pad section holds the song's own starting tempo and meter, its key is the song's own by default, and the set
 // ends after a fade at its end.
-export type Transition = { type: 'gap' } | { type: 'overlap' } | { type: 'pad'; key?: string };
+// An overlap's `from` names the section of the song it starts on in place of the Ending, such as `Vamp@2`.
+export type Transition = { type: 'gap' } | { type: 'overlap'; from?: string } | { type: 'pad'; key?: string };
 
 // A song moved to another key by a pitch shift of its pitched stems: the key it now plays in, a note name (isKey) of
 // the same kind, major or minor, as its folder's, and the semitones from its folder's key, from -11 to 11 and never 0.
@@ -259,14 +260,20 @@ function withPlannedFlags(placed: PlacedSong[], orders: SongOrders): { placed: P
   return { placed: flagged, orderWarnings };
 }
 
-// An edit's untouched song, whose locators Live saved: of its planned flags, only those of the sections from its Ending on,
-// when the edit takes away the overlap that had cut them (LocatorCarry's uncut), and otherwise none. The set takes every
+// The transition as the summary and the listing name an overlap: `overlap`, or `overlap from Vamp@2`.
+export function overlapName({ from }: { from?: string }): string {
+  return from === undefined ? 'overlap' : `overlap from ${from}`;
+}
+
+// An edit's untouched song, whose locators Live saved: of its planned flags, only those of the sections the overlap had
+// cut, when the edit takes it away (LocatorCarry's uncut), and otherwise none. The set takes every
 // other section of the song as Live saved it, whatever its order says.
-function withUncutFlags(placed: PlacedSong, uncut: ReadonlySet<number>): PlacedSong {
+function withUncutFlags(placed: PlacedSong, uncut: LocatorCarry['uncut']): PlacedSong {
   const { flags, ...rest } = placed;
-  const ending = findEnding(placed.song);
-  if (flags === undefined || ending === undefined || !uncut.has(placed.number)) return rest;
-  return { ...rest, flags: new Map([...flags].filter(([locator]) => Number(valueOf(locator, 'Time')) >= ending)) };
+  const old = uncut.get(placed.number);
+  const cutFrom = old && findOverlapStart(placed.song, old.from);
+  if (flags === undefined || cutFrom === undefined) return rest;
+  return { ...rest, flags: new Map([...flags].filter(([locator]) => Number(valueOf(locator, 'Time')) >= cutFrom)) };
 }
 
 function orderSummary(placed: PlacedSong, given: SongOrder | undefined, orderWarnings: OrderWarning[]): OrderSummary {
