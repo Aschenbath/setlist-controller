@@ -73,6 +73,13 @@ describe('the chart module numbers the chords from the shown key', () => {
       expected: ['1', '4'],
     },
     {
+      what: 'no stems key, numbered from the chart key',
+      chartKey: 'D',
+      stemsKey: null,
+      typed: ['D', 'G', 'A'],
+      expected: ['1', '4', '5'],
+    },
+    {
       what: 'no chart key, numbered from the stems key',
       chartKey: undefined,
       stemsKey: 'A',
