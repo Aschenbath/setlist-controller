@@ -213,17 +213,14 @@ function localTime(locator: Element, start: number): number {
 
 type SongSpan = { songNumber: number; start: number; end: number };
 
+// `locators` come in time order (sortedLocators), so a song's first one is its start.
 function songSpans(locators: Element[]): SongSpan[] {
   const starts = new Map<number, number>();
   for (const locator of locators) {
-    const parsed = LOCATOR.exec(valueOf(locator, 'Name'));
-    if (!parsed?.[1]) continue;
-    const songNumber = Number(parsed[1]);
-    const time = Number(valueOf(locator, 'Time'));
-    const existing = starts.get(songNumber);
-    if (existing === undefined || time < existing) starts.set(songNumber, time);
+    const number = songNumber(locator);
+    if (number !== undefined && !starts.has(number)) starts.set(number, Number(valueOf(locator, 'Time')));
   }
-  const ordered = [...starts.entries()].sort(([, a], [, b]) => a - b);
+  const ordered = [...starts];
   return ordered.map(([songNumber, start], index) => ({
     songNumber,
     start,

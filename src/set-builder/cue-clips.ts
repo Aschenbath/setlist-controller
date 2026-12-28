@@ -1,7 +1,6 @@
 import { join } from 'node:path';
 import { child, childElements, replaceListItems, setValue, type Element } from './als.ts';
 import { cuesTrack } from './template.ts';
-import type { SetPlace } from './write-set.ts';
 
 // The spoken cues in the built set: one Session clip per cue on the template's CUES track, in the slot the shared rule
 // gives it (cueSlots in src/shared/spoken-cues.ts), which the controller fires with /live/clip_slot/fire. The
@@ -35,7 +34,7 @@ export function cueProjectFile(cue: Pick<CueFile, 'name'>): string {
 // sequencer's. When the clips need more slots than the template has scenes, scenes are added (addScenes) first. `shape`
 // is a song clip, which each cue clip copies so it takes the shape Live writes for an unwarped clip, as a pad clip does.
 // buildSet writes cues only for a template with a CUES track, so the throw is a guard.
-export function placeCues(liveSet: Element, cues: CueFile[], shape: Element, place: SetPlace): void {
+export function placeCues(liveSet: Element, cues: CueFile[], shape: Element, projectFolder: string): void {
   if (cues.length === 0) return;
   const track = cuesTrack(liveSet);
   if (!track) throw new Error('The template has no CUES track for the spoken cues.');
@@ -44,7 +43,7 @@ export function placeCues(liveSet: Element, cues: CueFile[], shape: Element, pla
   for (const cue of cues) {
     const slot = slots[cue.slot];
     if (!slot) throw new Error(`The CUES track has no slot ${cue.slot}.`);
-    replaceListItems(child(slot, 'ClipSlot'), 'Value', [cueClip(cue, shape, place)]);
+    replaceListItems(child(slot, 'ClipSlot'), 'Value', [cueClip(cue, shape, projectFolder)]);
   }
 }
 
@@ -92,7 +91,7 @@ function numbered(elements: Element[]): Element[] {
 // at 1 Bar), named as its cue, and playing the whole of its file, which it refers to the way Live writes a file inside
 // the project with what Live records for a file it has never seen, as a pad clip does. Its fades are Live's defaults,
 // and its warp markers are the cue's own, beat 0 on second 0 and its bar's end on its file's end.
-function cueClip(cue: CueFile, shape: Element, place: SetPlace): Element {
+function cueClip(cue: CueFile, shape: Element, projectFolder: string): Element {
   const clip = structuredClone(shape);
   const seconds = cue.frames / cue.sampleRate;
   clip.attributes.Time = '0';
@@ -132,7 +131,7 @@ function cueClip(cue: CueFile, shape: Element, place: SetPlace): Element {
   const relative = cueProjectFile(cue);
   setValue(fileRef, ['RelativePathType'], '3');
   setValue(fileRef, ['RelativePath'], relative);
-  setValue(fileRef, ['Path'], join(place.projectFolder, relative));
+  setValue(fileRef, ['Path'], join(projectFolder, relative));
   setValue(fileRef, ['OriginalFileSize'], String(cue.bytes.length));
   setValue(fileRef, ['OriginalCrc'], '0');
   setValue(sampleRef, ['LastModDate'], String(cue.modified));

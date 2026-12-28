@@ -141,18 +141,13 @@ function padKey(position: number, transition: PadTransition, service: (Song | un
 
 // The five pairs of note names that are one key, each name mapped to its twin: for the pad files that play a key
 // (padFileNames), and for whether a plan's key is a folder's key (sameKey).
-const ENHARMONIC_TWINS = new Map(
-  [
-    ['C#', 'Db'],
-    ['D#', 'Eb'],
-    ['F#', 'Gb'],
-    ['G#', 'Ab'],
-    ['A#', 'Bb'],
-  ].flatMap(([sharp = '', flat = '']) => [
-    [sharp, flat],
-    [flat, sharp],
-  ]),
-);
+const ENHARMONIC_TWINS = new Map([
+  ['C#', 'Db'], ['Db', 'C#'],
+  ['D#', 'Eb'], ['Eb', 'D#'],
+  ['F#', 'Gb'], ['Gb', 'F#'],
+  ['G#', 'Ab'], ['Ab', 'G#'],
+  ['A#', 'Bb'], ['Bb', 'A#'],
+]);
 
 // A plan's key as the folder match reads it: the text before its first hyphen, trimmed, with its first letter in upper
 // case, when that is a note name (isKey), so `e` is E, `f#m` is F#m and the key change `G-A` is G, the key the song

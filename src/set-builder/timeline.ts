@@ -1,7 +1,7 @@
 import type { SectionFlags } from '../shared/locator-flags.ts';
 import { valueOf, type Element } from './als.ts';
 import type { Transition } from './build-set.ts';
-import { barAfter, barLength, barLineAtOrAfter, roundUpToBar, type Meter } from './meter.ts';
+import { barAfter, barLength, barLineAtOrAfter, type Meter } from './meter.ts';
 import { mainEvents, type Song } from './song.ts';
 import { secondsBetween } from './tempo.ts';
 
@@ -175,7 +175,7 @@ export function findEnding(song: Song): number | undefined {
 // Count Off starts on it, and the next song's start bar counts the song's bars up to it. The song must have a starting
 // meter (hasStartingValues).
 export function onBarLine(song: Song, beat: number): boolean {
-  return roundUpToBar(beat, meterOf(song)) === beat;
+  return barLineAtOrAfter(beat, meterOf(song)).bar === beat;
 }
 
 // The Time of the song's Intro, in its own beats, where an overlap's ringing clips and a pad clip start to fade

@@ -145,10 +145,6 @@ export function buildRecipe({
   };
 }
 
-export async function writeRecipe(path: string, recipe: SetRecipe): Promise<void> {
-  await writeJsonAtomic(path, recipe);
-}
-
 export async function readRecipe(folder: string): Promise<{ ok: true; recipe: SetRecipe } | { ok: false; problem: string }> {
   const path = recipePath(folder);
   if (!existsSync(path)) {
@@ -170,7 +166,7 @@ export async function updateRecipe(folder: string, update: (recipe: SetRecipe) =
   if (!existsSync(path)) return false;
   const reading = await readRecipe(folder);
   if (!reading.ok) throw new Error(reading.problem);
-  await writeRecipe(path, update(reading.recipe));
+  await writeJsonAtomic(path, update(reading.recipe));
   return true;
 }
 

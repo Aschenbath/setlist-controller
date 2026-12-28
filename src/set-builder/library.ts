@@ -44,15 +44,10 @@ export async function songFolders({ library, pads }: LibraryFolders): Promise<st
 // is; and otherwise those it is a part of, letter case ignored. Two folders whose whole name it is, which only a disk that
 // minds letter case can hold, are both parts it names, so a build still stops and lists them.
 export function foldersNamed(folders: string[], name: string): string[] {
-  const key = nameKey(name);
-  const whole = folders.filter((folder) => nameKey(folder) === key);
+  const key = name.toLowerCase();
+  const whole = folders.filter((folder) => folder.toLowerCase() === key);
   if (whole.length === 1) return whole;
-  return folders.filter((folder) => nameKey(folder).includes(key));
-}
-
-// A name as the matching compares it, letter case ignored: one rule for a whole name and a part alike.
-function nameKey(name: string): string {
-  return name.toLowerCase();
+  return folders.filter((folder) => folder.toLowerCase().includes(key));
 }
 
 // The problem a library that cannot be listed gives, once, in its songs' place.

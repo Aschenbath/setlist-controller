@@ -11,28 +11,23 @@ import { introOf, isEndMarker, padAudio, ringingBeat, silenceAfter, type PadSect
 
 // Writes the placed songs into the template, which becomes the built set.
 
-export type SetPlace = {
-  // The project folder that holds the built .als and the copied audio; clip file references are relative
-  // to it.
-  projectFolder: string;
-};
-
 // `targets` are the set's own, from templateTargets; buildSet has checked them, and every stem, against the map. `pads`
 // holds the pad file each pad plays, by the song position it follows; buildSet has checked that the template has a PAD
-// track when there is one. `unpitched` names the stem map's groups and single stems a song's pitch shift never touches.
+// track when there is one. `projectFolder` holds the built .als and the copied audio, and clip file references are relative
+// to it. `unpitched` names the stem map's groups and single stems a song's pitch shift never touches.
 export function writeSet(
   set: AlsDocument,
   targets: Map<string, Target>,
   placed: PlacedSong[],
   stemMap: StemMap,
-  place: SetPlace,
+  projectFolder: string,
   pads: Record<number, PadFile>,
   unpitched: readonly string[],
 ): void {
   const liveSet = child(set.root, 'LiveSet');
   const tempo = stitch(placed, 'Tempo');
-  placeClips(targets, placed, stemMap, place, { tempo: tempoPoints(tempo), unpitched });
-  placePads(liveSet, placed, pads, place);
+  placeClips(targets, placed, stemMap, projectFolder, { tempo: tempoPoints(tempo), unpitched });
+  placePads(liveSet, placed, pads, projectFolder);
   const mainTrack = child(liveSet, 'MainTrack');
   replaceEnvelope(mainTrack, 'Tempo', tempo);
   replaceEnvelope(mainTrack, 'TimeSignature', stitch(placed, 'TimeSignature'));
@@ -51,7 +46,7 @@ function placeClips(
   targets: Map<string, Target>,
   placed: PlacedSong[],
   stemMap: StemMap,
-  place: SetPlace,
+  projectFolder: string,
   { tempo, unpitched }: { tempo: TempoPoint[]; unpitched: readonly string[] },
 ): void {
   const targetOf = stemTargets(stemMap);
@@ -77,7 +72,7 @@ function placeClips(
       const clips = stem.clips.flatMap((clip) => {
         const played = overlap ? cutOrRing(clip, song, destination.kind, overlap) : clip;
         if (!played) return [];
-        const copy = copyClip(played, song, offset, place);
+        const copy = copyClip(played, song, offset, projectFolder);
         return [shift === 0 ? copy : warpForPitch(copy, tempo, shift)];
       });
       clipsFor.set(track, [...(clipsFor.get(track) ?? []), ...clips]);
@@ -140,12 +135,12 @@ function warpBeats(tempo: readonly TempoPoint[], start: number, end: number): nu
 
 // The pad clips on the template's PAD track, written once, after every song: one for each pad. A set with no pad leaves
 // the PAD track, and a template with none, as they are.
-function placePads(liveSet: Element, placed: PlacedSong[], pads: Record<number, PadFile>, place: SetPlace): void {
+function placePads(liveSet: Element, placed: PlacedSong[], pads: Record<number, PadFile>, projectFolder: string): void {
   const clips = placed.flatMap((song, index) => {
     if (!song.pad) return [];
     const file = pads[song.number];
     if (!file) throw new Error(`The pad after song ${song.number} has no pad file.`);
-    return [padClip(song, placed[index + 1], file, place)];
+    return [padClip(song, placed[index + 1], file, projectFolder)];
   });
   if (clips.length === 0) return;
   const track = padTrack(liveSet);
@@ -159,7 +154,7 @@ function placePads(liveSet: Element, placed: PlacedSong[], pads: Record<number, 
 // sets them for a WAV dropped on a track. CRC 0 is what Live records for a file it has never seen, and it skips the
 // check. The fade-in is left at Live's default: the file's own swell brings it in. A warped song clip, or one with clip
 // envelopes, has already stopped the build (readSong).
-function padClip(song: PlacedSong, next: PlacedSong | undefined, file: PadFile, place: SetPlace): Element {
+function padClip(song: PlacedSong, next: PlacedSong | undefined, file: PadFile, projectFolder: string): Element {
   const pad = song.pad;
   if (!pad) throw new Error(`Song ${song.number} has no pad after it.`);
   const holder = next ?? song;
@@ -186,7 +181,7 @@ function padClip(song: PlacedSong, next: PlacedSong | undefined, file: PadFile, 
   const relative = padProjectFile(file);
   setValue(fileRef, ['RelativePathType'], '3');
   setValue(fileRef, ['RelativePath'], relative);
-  setValue(fileRef, ['Path'], join(place.projectFolder, relative));
+  setValue(fileRef, ['Path'], join(projectFolder, relative));
   setValue(fileRef, ['OriginalFileSize'], String(file.size));
   setValue(fileRef, ['OriginalCrc'], '0');
   setValue(sampleRef, ['LastModDate'], String(file.modified));
@@ -282,7 +277,7 @@ function setDefaultFade(clip: Element, side: 'In' | 'Out'): void {
 // the project the way Live writes a file inside the project: relative path type 3, the path from the project
 // folder, and the absolute path. OriginalFileSize, OriginalCrc and LastModDate stay as Live wrote them, since
 // the copy is the same file.
-function copyClip(clip: Element, song: Song, offset: number, place: SetPlace): Element {
+function copyClip(clip: Element, song: Song, offset: number, projectFolder: string): Element {
   const copy = structuredClone(clip);
   const time = copy.attributes.Time;
   if (time === undefined) throw new Error(`A clip in ${song.folder} has no Time.`);
@@ -291,7 +286,7 @@ function copyClip(clip: Element, song: Song, offset: number, place: SetPlace): E
   const file = projectFile(song, clip);
   const fileRef = child(copy, 'SampleRef', 'FileRef');
   setValue(fileRef, ['RelativePath'], file);
-  setValue(fileRef, ['Path'], join(place.projectFolder, file));
+  setValue(fileRef, ['Path'], join(projectFolder, file));
   return copy;
 }
 

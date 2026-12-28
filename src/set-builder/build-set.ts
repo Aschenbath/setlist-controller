@@ -16,7 +16,7 @@ import { barLength, meterCodeAt, timeSignature } from './meter.ts';
 import { applyLiveEdits, type LiveEdits, type LocatorCarry } from './live-edits.ts';
 import { isKey, readPads, type Pad, type PadsReading } from './pads.ts';
 import { plannedFlags, type OrderWarning } from './plan-order.ts';
-import { buildRecipe, SET_RECIPE_FILE, writeRecipe, type RecipeExtras } from './recipe.ts';
+import { buildRecipe, SET_RECIPE_FILE, type RecipeExtras } from './recipe.ts';
 import { mainEvents, readSong, type Song, type SongReading } from './song.ts';
 import { isDate } from './set-date.ts';
 import { tempoAt } from './tempo.ts';
@@ -24,6 +24,7 @@ import { readPcm } from './wav.ts';
 import { cuesTrack, sharedTargetNames, templateTargets, type Target } from './template.ts';
 import type { SongDurations } from '../shared/set-manifest.ts';
 import { setDurations } from './set-durations.ts';
+import { writeJsonAtomic } from './set-manifest.ts';
 import { findEnding, isEndMarker, placeSongs, type PlacedSong } from './timeline.ts';
 import { writeSet, writtenLocators } from './write-set.ts';
 
@@ -164,7 +165,7 @@ export async function buildSet(options: BuildOptions): Promise<BuildResult> {
   const { placed: flagged, orderWarnings } = withPlannedFlags(placeSongs(songs, transitions), options.orders ?? {});
   const { liveEdits } = options;
   const placed = liveEdits === undefined ? flagged : flagged.map((song) => (liveEdits.untouched.has(song.number) ? withUncutFlags(song, liveEdits.uncut) : song));
-  writeSet(set, targets, placed, options.stemMap, { projectFolder: folder }, padFiles, options.unpitched ?? []);
+  writeSet(set, targets, placed, options.stemMap, folder, padFiles, options.unpitched ?? []);
   if (liveEdits !== undefined) {
     const { edits, ...carry } = liveEdits;
     applyLiveEdits(set, edits, { ...carry, placed });
@@ -172,7 +173,7 @@ export async function buildSet(options: BuildOptions): Promise<BuildResult> {
   const liveSet = child(set.root, 'LiveSet');
   const spoken = await renderCues(liveSet, placed, options);
   if (!spoken.ok) return { ok: false, problems: [spoken.problem] };
-  placeCues(liveSet, spoken.cues, clipShape(placed), { projectFolder: folder });
+  placeCues(liveSet, spoken.cues, clipShape(placed), folder);
   const copies = audioCopies(songs);
   const recipe = buildRecipe({
     date: options.date,
@@ -198,7 +199,7 @@ export async function buildSet(options: BuildOptions): Promise<BuildResult> {
     await copyPads(into, Object.values(padFiles));
     await copyCues(into, spoken.cues);
     await writeAls(join(into, `${name}.als`), set);
-    await writeRecipe(join(into, SET_RECIPE_FILE), recipe);
+    await writeJsonAtomic(join(into, SET_RECIPE_FILE), recipe);
     if (options.carryOver === true && existsSync(folder)) {
       await carryOver(folder, into);
       await keepReplacedSet(setPath, into, name);

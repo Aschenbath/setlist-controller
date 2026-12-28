@@ -14,7 +14,7 @@ import { isKey, KEY_GRAMMAR, sameKey, songFolderParts, songNoteKey } from './pad
 import { readRecipe, readStemMapParts, updateRecipe, type RecipeSong, type RecipeSongChart, type SetRecipe, type StemMapParts } from './recipe.ts';
 import { remakeCues } from './remake-cues.ts';
 import { readKey } from '../shared/transpose.ts';
-import { buildManifest, writeSetManifest } from './set-manifest.ts';
+import { buildManifest, writeJsonAtomic } from './set-manifest.ts';
 import { songTitle } from './song.ts';
 import { padAfterLast } from './timeline.ts';
 
@@ -229,7 +229,7 @@ export async function editSet(options: EditOptions): Promise<EditResult> {
 // The set manifest the recipe names, written; the problem when it cannot be.
 async function writeManifest(recipe: SetRecipe, manifest: SetManifest): Promise<string | undefined> {
   if (recipe.setManifest === undefined) return undefined;
-  const err = await writeSetManifest(recipe.setManifest, manifest).then(() => undefined, oneLine);
+  const err = await writeJsonAtomic(recipe.setManifest, manifest).then(() => undefined, oneLine);
   if (err === undefined) return undefined;
   return `The set is updated, but the set manifest ${recipe.setManifest} cannot be written: ${err}. The chart view still shows the last manifest's charts.`;
 }

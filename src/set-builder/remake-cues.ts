@@ -59,7 +59,7 @@ export async function remakeCues(
   // Each cue in the next slot that holds no clip of another kind, so slot by slot as the build fills them.
   const slots = childElements(slotList(track), 'ClipSlot').length;
   const cues = spoken.cues.map((cue, index) => ({ ...cue, slot: free[index] ?? slots + index - free.length }));
-  placeCues(liveSet, cues, shape, { projectFolder: folder });
+  placeCues(liveSet, cues, shape, folder);
 
   await replaceFolder(folder, async (into) => {
     await writeAls(join(into, `${name}.als`), set);

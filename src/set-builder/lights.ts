@@ -553,7 +553,7 @@ function oneLine(error: unknown): string {
 async function connectionSections(path: string, picksPath: string): Promise<{ eos: EosSection; proPresenter: ProPresenterAddress; pickUnread: boolean } | { problem: string }> {
   const lights = eosKind();
   const slides = proPresenterKind({ statePath: '' });
-  let lightsSection: { read: EosSettings } | undefined;
+  let lightsSection: EosSettings | undefined;
   let proPresenter: ProPresenterAddress | undefined;
   const config = await loadConnectionsConfig(path, {
     eos: {
@@ -561,7 +561,7 @@ async function connectionSections(path: string, picksPath: string): Promise<{ eo
       create(section, flags, place) {
         const made = lights.create(section, flags, place);
         const read = readEosSection(section);
-        if ('target' in made && 'macs' in read) lightsSection = { read };
+        if ('target' in made && 'macs' in read) lightsSection = read;
         return made;
       },
     },
@@ -582,9 +582,7 @@ async function connectionSections(path: string, picksPath: string): Promise<{ eo
   };
   if (lightsSection === undefined) return { problem: `names no Eos to connect to: ${why('eos')}` };
   if (proPresenter === undefined) return { problem: `names no ProPresenter to connect to: ${why('propresenter')}` };
-  const {
-    read: { macs, cueList },
-  } = lightsSection;
+  const { macs, cueList } = lightsSection;
   let mac = macs[0];
   let pickUnread = false;
   if (macs.length > 1) {

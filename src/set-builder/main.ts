@@ -8,7 +8,7 @@ import { LIGHTS_PICKS_FILE } from '../server/lights-picks.ts';
 import { SET_MANIFEST_FILE } from '../shared/set-manifest.ts';
 import { DEV_CONNECTIONS_FILE, PRODUCTION_CONNECTIONS_FILE } from '../shared/setup.ts';
 import { valueOf } from './als.ts';
-import { buildSet, checkSet, setFolder, setName, type OrderSummary, type SongOrders, type SongSummary, type StemMap, type SummaryTransition, type Transition } from './build-set.ts';
+import { buildSet, checkSet, setFolder, setName, type OrderSummary, type SongOrders, type SongSummary, type SummaryTransition, type Transition } from './build-set.ts';
 import { editSet, EDIT_USAGE, LIGHTS_UNRECORDED, type EditAction, type ShiftDirection } from './edit-set.ts';
 import { matchSongs, TEMPLATE_FOLDER } from './library.ts';
 import { EOS_LIMITS, type EosLimits } from './eos.ts';
@@ -24,7 +24,7 @@ import { chartWarnings, headingWarnings, locatorNames, planWarnings, startingMet
 import { keptPositions, lastKept, NO_SKIPS, transitionsWithFlags, type FlagTransition, type Skipped, type TransitionSource } from './plan-transitions.ts';
 import { DEFAULT_STEM_MAP_PATH, readRecipe, readStemMapFile, updateRecipe } from './recipe.ts';
 import { defaultSetDate, isDate } from './set-date.ts';
-import { buildManifest, writeSetManifest } from './set-manifest.ts';
+import { buildManifest, writeJsonAtomic } from './set-manifest.ts';
 import { leftOutNote, skeletonLines, songSkeleton } from './skeleton.ts';
 import { readSong } from './song.ts';
 import { listSongs, songLine } from './song-list.ts';
@@ -586,7 +586,7 @@ async function planList(): Promise<void> {
 // gives, as a problem.
 async function planChecks(songs: string[], transitions: Partial<Record<number, Transition>>, numbers: number[], orders: SongOrders): Promise<{ problems: string[]; orders: OrderSummary[] }> {
   try {
-    return await checkSet({ library, template: templatePath(), stemMap: await stemMapFile(), songs, transitions, pads: padsPath, numbers, orders });
+    return await checkSet({ library, template: templatePath(), stemMap: await readStemMapFile(stemMapPath), songs, transitions, pads: padsPath, numbers, orders });
   } catch (error) {
     return { problems: [error instanceof Error ? error.message : String(error)], orders: [] };
   }
@@ -686,7 +686,7 @@ async function build(): Promise<void> {
   // Each song's arrangement order and item notes, by its position in the set, which give the planned loops the build writes.
   const orders = planSongs && songOrders(planSongs);
   try {
-    const stemMap = await stemMapFile();
+    const stemMap = await readStemMapFile(stemMapPath);
     // Read before anything is written, so a lights config that is missing or broken is the build's one problem line.
     const lights = await readLightsConfig(lightsConfigPath);
     const manifest = setManifestPath();
@@ -702,7 +702,7 @@ async function build(): Promise<void> {
       pads: padsPath,
       ...(plan === undefined ? {} : { numbers: plan.numbers }),
       recipe: {
-        stemMapPath: stemMapPath,
+        stemMapPath,
         setManifest: manifest,
         showFolder: showFolder(),
         ...(values.plan === true
@@ -730,7 +730,7 @@ async function build(): Promise<void> {
             ];
       // The set is built either way, so its summary prints; a manifest left unwritten would keep last week's charts on
       // this week's set, so it is one line on stderr and exit 1.
-      const written = await writeSetManifest(manifest, buildManifest(result.songs, planSongs, result.durations)).then(() => undefined, oneLine);
+      const written = await writeJsonAtomic(manifest, buildManifest(result.songs, planSongs, result.durations)).then(() => undefined, oneLine);
       out(summary(date, result.songs, warnings, result.setPath, plan?.numbers));
       await weeklyShow(date, lights);
       if (written !== undefined) {
@@ -982,13 +982,6 @@ function replaces(date: string): boolean {
 function existingSet(date: string, replace: boolean): { folder: string; replace: boolean } | undefined {
   const folder = setFolder(outputRoot(), date);
   return existsSync(folder) ? { folder, replace } : undefined;
-}
-
-// The stem map at config/stem-map.json in this repository. A file it cannot read, or one that is not valid JSON, throws
-// one line that names the file and keeps the cause's own message, such as the line and column of a stray comma. A map
-// of the wrong shape throws one line that names the file too, before the build walks the map (stemMapShape).
-function stemMapFile(): Promise<StemMap> {
-  return readStemMapFile(stemMapPath);
 }
 
 // The set's name, each song with the bar it starts on, the tempo and meter it starts in and the transition after it,
