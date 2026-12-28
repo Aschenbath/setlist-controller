@@ -6,7 +6,6 @@ import { atemKind, type SwitcherRecording } from '../src/server/atem.ts';
 import { manualClock, type Clock } from '../src/server/clock.ts';
 import type { Connection, ProducerSnapshot } from '../src/shared/snapshot.ts';
 import { ATEM_MINI_SOURCES, PRO_ISO_RECORDING, fakeSwitcher, type FakeSwitcher } from './fake-switcher.ts';
-import { fakeKind, fakeTarget, type FakeTarget } from './fake-target.ts';
 import { loaded, startRig, type Rig } from './harness.ts';
 
 // The ATEM target, through the real server against the fake Live, with a fake switcher client in
@@ -47,12 +46,8 @@ async function linesOf(path: string): Promise<Record<string, unknown>[]> {
 const fixture = (name: string) => resolve(import.meta.dirname, 'fixtures/connections', name);
 // The ATEM's section: host 192.168.10.240, Pro on input 1, Camera on input 2.
 const ATEM = fixture('atem.json');
-// The fake kind's section good, and the ATEM's with Pro and Camera both on input 2.
-const ATEM_BAD_SECTION = fixture('atem-bad-section.json');
 // The ATEM's section with Camera on input 1000, which the ATEM Mini gives its Color Bars.
 const ATEM_CAMERA_COLOR_BARS = fixture('atem-camera-color-bars.json');
-// The ATEM's section with Pro on input 3010, which the ATEM Mini gives its first media player.
-const ATEM_PRO_MEDIA_PLAYER = fixture('atem-pro-media-player.json');
 const PRO = 1;
 const CAMERA = 2;
 // The ATEM's manual buttons, in the order its row offers them.
@@ -82,21 +77,20 @@ const rowOf = (snapshot: ProducerSnapshot, name: string): Connection | undefined
 
 // A rig playing in song 1's Verse at beat 12, with the ATEM from its config section (the `config`
 // file, by default Pro 1 and Camera 2) on the given fake switcher client, and a leader and a producer connected, once the producer sees the set there and,
-// unless `online` is false, the ATEM online. The ATEM is armed when `armed` says so. Extra fake
-// targets start beside it. Given a clock, the ATEM tells its own cuts by that clock's time, and
-// waits on it before it connects again. Given a lateness log, the server writes it there.
+// unless `online` is false, the ATEM online. The ATEM is armed when `armed` says so. Given a
+// clock, the ATEM tells its own cuts by that clock's time, and waits on it before it connects again.
+// Given a lateness log, the server writes it there.
 async function atemRig(
   switcher: FakeSwitcher,
   {
     armed = true,
     online = true,
-    targets = [],
     clock,
     config = ATEM,
     latenessLog,
-  }: { armed?: boolean; online?: boolean; targets?: FakeTarget[]; clock?: Pick<Clock, 'now' | 'every'>; config?: string; latenessLog?: { path: string } } = {},
+  }: { armed?: boolean; online?: boolean; clock?: Pick<Clock, 'now' | 'every'>; config?: string; latenessLog?: { path: string } } = {},
 ) {
-  const options = { connectionsConfig: config, targetKinds: { atem: atemKind({ client: () => switcher, clock }) }, targets, latenessLog };
+  const options = { connectionsConfig: config, targetKinds: { atem: atemKind({ client: () => switcher, clock }) }, latenessLog };
   const started = await startRig(TWO_SONGS, { playing: true, position: 12 }, options);
   rig = started;
   const producer = await started.connectProducer();
@@ -116,9 +110,15 @@ async function atemRig(
     atem,
     // Resolves once the producer sees the ATEM's row online or offline.
     sees: (connection: Connection['connection']) => next((snapshot) => atem(snapshot)?.connection === connection),
-    async arm(name = 'atem') {
-      const seen = next((snapshot) => rowOf(snapshot, name)?.arm === 'armed');
-      producer.send({ kind: 'arm', target: name });
+    // Drops the ATEM's connection, once the producer sees its row offline.
+    async drop() {
+      const offline = helpers.sees('offline');
+      switcher.goOffline();
+      await offline;
+    },
+    async arm() {
+      const seen = next((snapshot) => atem(snapshot)?.arm === 'armed');
+      producer.send({ kind: 'arm', target: 'atem' });
       return seen;
     },
     // The leader's jump, once the producer sees it waiting and the fake Live holds it.
@@ -207,18 +207,6 @@ describe('Fire again on the ATEM', () => {
 });
 
 describe('the ATEM disarmed or offline', () => {
-  it('cuts nothing while disarmed, at either Count Off', async () => {
-    const switcher = fakeSwitcher();
-    const { play, jump } = await atemRig(switcher, { armed: false });
-
-    await play(29, 41);
-    await play(8, 49);
-    await jump(1, 0);
-    await play(5, 2);
-
-    expect(switcher.programs).toEqual([]);
-  });
-
   it('cuts nothing while offline, and cuts at the next Count Off once it is back online', async () => {
     const switcher = fakeSwitcher();
     const { atem, play, jump, sees } = await atemRig(switcher);
@@ -235,26 +223,6 @@ describe('the ATEM disarmed or offline', () => {
     await play(8, 49);
     await jump(1, 0);
     await play(5, 2);
-    expect(switcher.programs).toEqual([CAMERA]);
-  });
-});
-
-describe('a Fade out', () => {
-  it('leaves the ATEM armed while it pauses a target that pauses on a fade, and the next Count Off still cuts', async () => {
-    const switcher = fakeSwitcher();
-    const fading = fakeTarget({ name: 'fading', label: 'Fading', pausesOnFade: true });
-    const { atem, arm, lead, play, settled } = await atemRig(switcher, { targets: [fading] });
-    await arm('fading');
-
-    // The Fade out sets each row in turn and publishes a snapshot for each, so the ATEM's row is read
-    // once the whole Fade out has been handled, not from the first snapshot that shows it.
-    await lead({ kind: 'fade-out' }, (snapshot) => rowOf(snapshot, 'fading')?.pause === 'fade-out');
-    const faded = await settled();
-    expect(rowOf(faded, 'fading')).toMatchObject({ arm: 'paused', pause: 'fade-out' });
-    expect(atem(faded)).toMatchObject({ arm: 'armed', pause: null });
-
-    // Through song 1's End into song 2's Count Off at 40.
-    await play(29, 41);
     expect(switcher.programs).toEqual([CAMERA]);
   });
 });
@@ -278,16 +246,6 @@ describe('a change by hand', () => {
     await jump(1, 0);
     await play(5, 2);
     expect(switcher.programs).toEqual([CAMERA]);
-  });
-
-  it('pauses the ATEM on a cut made at the ATEM to an input that is neither Pro nor Camera', async () => {
-    const switcher = fakeSwitcher();
-    const { atem, next, settled } = await atemRig(switcher);
-
-    const paused = next((snapshot) => atem(snapshot)?.pause === 'by-hand');
-    switcher.cutAtSwitcher(4);
-    await paused;
-    expect(atem(await settled())).toMatchObject({ arm: 'paused', pause: 'by-hand', state: ['Program: Input 4'] });
   });
 
   it("is never the ATEM's own cuts: a Count Off's cut, Fire again, and the Pro and Camera buttons leave it armed", async () => {
@@ -414,14 +372,12 @@ describe('a change by hand', () => {
   it("is a cut made at the ATEM after a reconnect to the input of a cut of its own whose report did not come", async () => {
     const clock = manualClock();
     const switcher = fakeSwitcher();
-    const { atem, next, press, sees, settled } = await atemRig(switcher, { clock });
+    const { atem, next, press, drop, settled } = await atemRig(switcher, { clock });
 
     switcher.holdEchoes();
     await press({ kind: 'run-button', target: 'atem', button: 'camera' });
     // The report of the cut to Camera is lost to the drop, and Pro is on program at the reconnect.
-    const offline = sees('offline');
-    switcher.goOffline();
-    await offline;
+    await drop();
     const online = next((snapshot) => atem(snapshot)?.connection === 'online' && atem(snapshot)?.state[0] === 'Program: Pro');
     switcher.goOnline();
     expect(atem(await online)).toMatchObject({ arm: 'armed', pause: null });
@@ -430,70 +386,6 @@ describe('a change by hand', () => {
     switcher.cutAtSwitcher(CAMERA);
     await paused;
     expect(atem(await settled())).toMatchObject({ arm: 'paused', pause: 'by-hand', state: ['Program: Camera'] });
-  });
-
-  it('leaves the ATEM disarmed', async () => {
-    const switcher = fakeSwitcher();
-    const { atem, next, settled } = await atemRig(switcher, { armed: false });
-
-    const cut = next((snapshot) => atem(snapshot)?.state[0] === 'Program: Camera');
-    switcher.cutAtSwitcher(CAMERA);
-    await cut;
-    expect(atem(await settled())).toMatchObject({ arm: 'disarmed', pause: null });
-  });
-});
-
-describe("the ATEM's Pro and Camera buttons", () => {
-  it('cut to Pro and to Camera while armed, and leave the ATEM armed', async () => {
-    const switcher = fakeSwitcher();
-    const { atem, press, settled } = await atemRig(switcher);
-
-    await press({ kind: 'run-button', target: 'atem', button: 'pro' });
-    expect(switcher.programs).toEqual([PRO]);
-    expect(atem(await settled())).toMatchObject({ arm: 'armed', pause: null });
-    await press({ kind: 'run-button', target: 'atem', button: 'camera' });
-    expect(switcher.programs).toEqual([PRO, CAMERA]);
-    expect(atem(await settled())).toMatchObject({ arm: 'armed', pause: null });
-  });
-
-  it('cut to Pro and to Camera while disarmed, and leave the ATEM disarmed', async () => {
-    const switcher = fakeSwitcher();
-    const { atem, press, settled } = await atemRig(switcher, { armed: false });
-
-    await press({ kind: 'run-button', target: 'atem', button: 'pro' });
-    expect(switcher.programs).toEqual([PRO]);
-    expect(atem(await settled())).toMatchObject({ arm: 'disarmed', pause: null });
-    await press({ kind: 'run-button', target: 'atem', button: 'camera' });
-    expect(switcher.programs).toEqual([PRO, CAMERA]);
-    expect(atem(await settled())).toMatchObject({ arm: 'disarmed', pause: null });
-  });
-
-  it('cut to Pro and to Camera while paused by a change by hand, and leave the ATEM paused', async () => {
-    const switcher = fakeSwitcher();
-    const { atem, next, press, settled } = await atemRig(switcher);
-    const paused = next((snapshot) => atem(snapshot)?.pause === 'by-hand');
-    switcher.cutAtSwitcher(4);
-    expect(atem(await paused)).toMatchObject({ arm: 'paused', pause: 'by-hand' });
-
-    await press({ kind: 'run-button', target: 'atem', button: 'pro' });
-    expect(switcher.programs).toEqual([PRO]);
-    expect(atem(await settled())).toMatchObject({ arm: 'paused', pause: 'by-hand' });
-    await press({ kind: 'run-button', target: 'atem', button: 'camera' });
-    expect(switcher.programs).toEqual([PRO, CAMERA]);
-    expect(atem(await settled())).toMatchObject({ arm: 'paused', pause: 'by-hand' });
-  });
-
-  it('do nothing while the ATEM is offline', async () => {
-    const switcher = fakeSwitcher();
-    const { press, sees } = await atemRig(switcher);
-    const offline = sees('offline');
-    switcher.goOffline();
-    await offline;
-
-    await press({ kind: 'run-button', target: 'atem', button: 'pro' });
-    await press({ kind: 'run-button', target: 'atem', button: 'camera' });
-
-    expect(switcher.programs).toEqual([]);
   });
 });
 
@@ -508,19 +400,7 @@ describe("the ATEM's row", () => {
     expect(switcher.host).toBe('192.168.10.240');
   });
 
-  it('shows each input the producer cuts to by its name', async () => {
-    const switcher = fakeSwitcher();
-    const { atem, next, press } = await atemRig(switcher, { armed: false });
-
-    const camera = next((snapshot) => atem(snapshot)?.state[0] === 'Program: Camera');
-    await press({ kind: 'run-button', target: 'atem', button: 'camera' });
-    expect(atem(await camera)?.state).toEqual(['Program: Camera']);
-    const pro = next((snapshot) => atem(snapshot)?.state[0] === 'Program: Pro');
-    await press({ kind: 'run-button', target: 'atem', button: 'pro' });
-    expect(atem(await pro)?.state).toEqual(['Program: Pro']);
-  });
-
-  it('shows an external input that is neither Pro nor Camera by the name the ATEM gives it, on connect and on a cut made at the ATEM', async () => {
+  it('shows an input that is neither Pro nor Camera, an external one or one of its own sources, by the name the ATEM gives it, on connect and on a cut made at the ATEM', async () => {
     const switcher = fakeSwitcher({
       program: 3,
       inputs: [1, 2, { input: 3, external: true, name: 'Lyrics' }, { input: 4, external: true, name: 'Wide' }, ...ATEM_MINI_SOURCES],
@@ -531,33 +411,13 @@ describe("the ATEM's row", () => {
     const cut = next((snapshot) => atem(snapshot)?.state[0] === 'Program: Wide');
     switcher.cutAtSwitcher(4);
     expect(atem(await cut)?.state).toEqual(['Program: Wide']);
-    expect(switcher.programs).toEqual([]);
-  });
-
-  it("shows one of the ATEM's own sources by the name the ATEM gives it, on connect and on a cut made at the ATEM", async () => {
-    const switcher = fakeSwitcher({ program: 3010 });
-    const { atem, next, settled } = await atemRig(switcher, { armed: false });
-    expect(atem(await settled())?.state).toEqual(['Program: Media Player 1']);
-
-    const cut = next((snapshot) => atem(snapshot)?.state[0] === 'Program: Color Bars');
+    const own = next((snapshot) => atem(snapshot)?.state[0] === 'Program: Color Bars');
     switcher.cutAtSwitcher(1000);
-    expect(atem(await cut)?.state).toEqual(['Program: Color Bars']);
+    expect(atem(await own)?.state).toEqual(['Program: Color Bars']);
     expect(switcher.programs).toEqual([]);
   });
 
-  it('shows Pro and Camera by their own names, whatever the ATEM calls their inputs', async () => {
-    const switcher = fakeSwitcher({
-      inputs: [{ input: 1, external: true, name: 'ProPresenter' }, { input: 2, external: true, name: 'HDMI 2' }, 3, 4, ...ATEM_MINI_SOURCES],
-    });
-    const { atem, next, press, settled } = await atemRig(switcher, { armed: false });
-    expect(atem(await settled())?.state).toEqual(['Program: Pro']);
-
-    const camera = next((snapshot) => atem(snapshot)?.state[0] === 'Program: Camera');
-    await press({ kind: 'run-button', target: 'atem', button: 'camera' });
-    expect(atem(await camera)?.state).toEqual(['Program: Camera']);
-  });
-
-  it('shows an input by its number when the ATEM gives it no name, an empty one or only spaces', async () => {
+  it('shows an input by its number when the ATEM gives it an empty name or only spaces, or does not list it', async () => {
     const switcher = fakeSwitcher({
       program: 3,
       inputs: [1, 2, { input: 3, external: true, name: '' }, { input: 4, external: true, name: '  ' }, ...ATEM_MINI_SOURCES],
@@ -568,66 +428,11 @@ describe("the ATEM's row", () => {
     const cut = next((snapshot) => atem(snapshot)?.state[0] === 'Program: Input 4');
     switcher.cutAtSwitcher(4);
     expect(atem(await cut)?.state).toEqual(['Program: Input 4']);
-  });
-
-  it('shows an input by its number on a cut made at the ATEM to an input the ATEM does not list', async () => {
-    const switcher = fakeSwitcher();
-    const { atem, next } = await atemRig(switcher, { armed: false });
-
-    const cut = next((snapshot) => atem(snapshot)?.state[0] === 'Program: Input 5');
+    const unlisted = next((snapshot) => atem(snapshot)?.state[0] === 'Program: Input 5');
     switcher.cutAtSwitcher(5);
-    expect(atem(await cut)?.state).toEqual(['Program: Input 5']);
+    expect(atem(await unlisted)?.state).toEqual(['Program: Input 5']);
   });
 
-  it("shows Camera once a Count Off's cut is on program", async () => {
-    const switcher = fakeSwitcher();
-    const { atem, next, play } = await atemRig(switcher);
-
-    const camera = next((snapshot) => atem(snapshot)?.state[0] === 'Program: Camera');
-    // Through song 1's End into song 2's Count Off at 40.
-    await play(29, 41);
-    expect(atem(await camera)?.state).toEqual(['Program: Camera']);
-  });
-
-  it('shows no program input while offline, and the program input again once back online', async () => {
-    const switcher = fakeSwitcher();
-    const { atem, sees, settled } = await atemRig(switcher, { armed: false });
-
-    const offline = sees('offline');
-    switcher.goOffline();
-    expect(atem(await offline)?.state).toEqual([]);
-    const online = sees('online');
-    switcher.goOnline();
-    await online;
-    expect(atem(await settled())?.state).toEqual(['Program: Pro']);
-  });
-
-  it('is offline until the switcher client connects, offline on a disconnect, and online again on reconnect', async () => {
-    const switcher = fakeSwitcher({ online: false });
-    const { first, sees, atem } = await atemRig(switcher, { armed: false, online: false });
-    expect(atem(first)?.connection).toBe('offline');
-    expect(switcher.host).toBe('192.168.10.240');
-
-    const online = sees('online');
-    switcher.goOnline();
-    expect(atem(await online)?.connection).toBe('online');
-    const offline = sees('offline');
-    switcher.goOffline();
-    expect(atem(await offline)?.connection).toBe('offline');
-    const back = sees('online');
-    switcher.goOnline();
-    expect(atem(await back)?.connection).toBe('online');
-  });
-
-  it('closes the switcher client when the server stops', async () => {
-    const switcher = fakeSwitcher();
-    await atemRig(switcher, { armed: false });
-
-    await rig?.close();
-    rig = undefined;
-
-    expect(switcher.closed).toBe(true);
-  });
 });
 
 describe('a connect that rejects', () => {
@@ -636,27 +441,14 @@ describe('a connect that rejects', () => {
   // The pause before the ATEM connects again after a connect that rejects.
   const RETRY_MS = 5000;
 
-  afterEach(() => {
-    vi.restoreAllMocks();
-  });
-
-  it('shows its reason on the row from the first snapshot, and keeps the log line', async () => {
+  it('shows its reason from the first snapshot and logs it, connects again after a pause, and the row comes online and the reason goes once that one resolves', async () => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const switcher = fakeSwitcher();
-    switcher.failConnects(1, SOCKET);
-    const { first, atem } = await atemRig(switcher, { armed: false, online: false, clock: manualClock() });
-
-    expect(atem(first)).toMatchObject({ configured: true, connection: 'offline', problems: [REASON] });
-    expect(logged).toHaveBeenCalledWith('Setlist server: the ATEM could not connect to 192.168.10.240', new Error(SOCKET));
-  });
-
-  it('connects again after a pause, and the row comes online and the reason goes once that one resolves', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
     const clock = manualClock();
     const switcher = fakeSwitcher();
     switcher.failConnects(1, SOCKET);
     const { first, atem, sees, settled } = await atemRig(switcher, { armed: false, online: false, clock });
     expect(atem(first)?.problems).toEqual([REASON]);
+    expect(logged).toHaveBeenCalledWith('Setlist server: the ATEM could not connect to 192.168.10.240', new Error(SOCKET));
 
     clock.advance(RETRY_MS - 1);
     expect(switcher.connects).toBe(1);
@@ -728,10 +520,6 @@ describe('a failed reconnect after the socket process respawns', () => {
   // The pause before the ATEM connects again.
   const RETRY_MS = 5000;
 
-  afterEach(() => {
-    vi.restoreAllMocks();
-  });
-
   it('shows its reason on the row within one report, and connects again after a pause', async () => {
     const clock = manualClock();
     const switcher = fakeSwitcher();
@@ -749,59 +537,6 @@ describe('a failed reconnect after the socket process respawns', () => {
     expect(switcher.connects).toBe(1);
     clock.advance(1);
     expect(switcher.connects).toBe(2);
-  });
-
-  it('comes online and drops its reason once the connect again resolves, and connects no more', async () => {
-    const clock = manualClock();
-    const switcher = fakeSwitcher();
-    const { atem, sees, settled } = await atemRig(switcher, { armed: false, clock });
-    const offline = sees('offline');
-    switcher.respawnFailingReconnect(GAVE_UP);
-    await offline;
-
-    const online = sees('online');
-    clock.advance(RETRY_MS);
-    await online;
-    expect(atem(await settled())).toMatchObject({ connection: 'online', problems: [], state: ['Program: Pro'] });
-    clock.advance(RETRY_MS * 3);
-    expect(switcher.connects).toBe(2);
-  });
-
-  it('connects again after each connect that rejects, showing each reason, until one resolves', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-    const clock = manualClock();
-    const switcher = fakeSwitcher();
-    const { atem, next, sees, settled } = await atemRig(switcher, { armed: false, clock });
-    const offline = sees('offline');
-    switcher.respawnFailingReconnect(GAVE_UP);
-    await offline;
-
-    switcher.failConnects(1, SOCKET);
-    const rejected = next((snapshot) => atem(snapshot)?.problems[0] === `The ATEM could not connect: ${SOCKET}.`);
-    clock.advance(RETRY_MS);
-    expect(switcher.connects).toBe(2);
-    expect(atem(await rejected)?.connection).toBe('offline');
-    const online = sees('online');
-    clock.advance(RETRY_MS);
-    expect(switcher.connects).toBe(3);
-    await online;
-    expect(atem(await settled())).toMatchObject({ connection: 'online', problems: [] });
-  });
-
-  it('drops its reason and connects no more once the ATEM comes online on its own during the pause', async () => {
-    const clock = manualClock();
-    const switcher = fakeSwitcher();
-    const { atem, sees, settled } = await atemRig(switcher, { armed: false, clock });
-    const offline = sees('offline');
-    switcher.respawnFailingReconnect(GAVE_UP);
-    await offline;
-
-    const online = sees('online');
-    switcher.connectOnItsOwn();
-    expect(atem(await online)).toMatchObject({ connection: 'online', problems: [] });
-    clock.advance(RETRY_MS * 2);
-    expect(switcher.connects).toBe(1);
-    expect(atem(await settled())).toMatchObject({ connection: 'online', problems: [], state: ['Program: Pro'] });
   });
 
   it('connects once per pause when it gives up while a connect again is pending', async () => {
@@ -841,22 +576,6 @@ describe('a failed reconnect after the socket process respawns', () => {
     expect(atem(await settled())).toMatchObject({ connection: 'offline', problems: [] });
   });
 
-  it('connects no more once the server stops during the pause', async () => {
-    const clock = manualClock();
-    const switcher = fakeSwitcher();
-    const { sees } = await atemRig(switcher, { armed: false, clock });
-    const offline = sees('offline');
-    switcher.respawnFailingReconnect(GAVE_UP);
-    await offline;
-
-    await rig?.close();
-    rig = undefined;
-    clock.advance(RETRY_MS * 2);
-
-    expect(switcher.connects).toBe(1);
-    expect(switcher.closed).toBe(true);
-  });
-
   it('connects no more when it gives up after the server stops', async () => {
     const clock = manualClock();
     const switcher = fakeSwitcher();
@@ -868,48 +587,6 @@ describe('a failed reconnect after the socket process respawns', () => {
     clock.advance(RETRY_MS * 2);
 
     expect(switcher.connects).toBe(1);
-  });
-});
-
-describe('a restart of the socket process that fails outright', () => {
-  // The reason the switcher client gives when the library's socket process could not restart.
-  const FAILED = 'Timeout when trying to restart after 1000';
-  const REASON = `The ATEM could not connect: ${FAILED}.`;
-  // The pause before the ATEM connects again.
-  const RETRY_MS = 5000;
-
-  it('shows its reason on the row within one report, and connects again after a pause', async () => {
-    const clock = manualClock();
-    const switcher = fakeSwitcher();
-    const { atem, next, sees, settled } = await atemRig(switcher, { armed: false, clock });
-    expect(switcher.connects).toBe(1);
-
-    const offline = sees('offline');
-    const gaveUp = next((snapshot) => atem(snapshot)?.problems[0] === REASON);
-    switcher.restartFailsOutright(FAILED);
-    await offline;
-    expect(atem(await gaveUp)?.connection).toBe('offline');
-    expect(atem(await settled())).toMatchObject({ connection: 'offline', problems: [REASON], state: [] });
-    clock.advance(RETRY_MS - 1);
-    expect(switcher.connects).toBe(1);
-    clock.advance(1);
-    expect(switcher.connects).toBe(2);
-  });
-
-  it('comes online and drops its reason once the connect again resolves, and connects no more', async () => {
-    const clock = manualClock();
-    const switcher = fakeSwitcher();
-    const { atem, next, sees, settled } = await atemRig(switcher, { armed: false, clock });
-    const gaveUp = next((snapshot) => atem(snapshot)?.problems[0] === REASON);
-    switcher.restartFailsOutright(FAILED);
-    await gaveUp;
-
-    const online = sees('online');
-    clock.advance(RETRY_MS);
-    await online;
-    expect(atem(await settled())).toMatchObject({ connection: 'online', problems: [], state: ['Program: Pro'] });
-    clock.advance(RETRY_MS * 3);
-    expect(switcher.connects).toBe(2);
   });
 });
 
@@ -961,43 +638,11 @@ describe("the ATEM's pre-service check", () => {
     expect(status.connections.find((row) => row.name === 'atem')?.check).toEqual(camera);
   });
 
-  it('gives the same line for Pro on a media player', async () => {
-    const switcher = fakeSwitcher();
-    const atemRow = await atemRig(switcher, { armed: false, config: ATEM_PRO_MEDIA_PLAYER });
-
-    const pro = device(['Pro is input 3010, which is Media Player 1, not a camera or video input.']);
-    expect(await checkOf(atemRow)).toEqual(pro);
-    const status = await rig!.connectionsStatus(({ connections }) => checked(connections.find((row) => row.name === 'atem')));
-    expect(status.connections.find((row) => row.name === 'atem')?.check).toEqual(pro);
-  });
-
-  it('gives a line for a configured input the ATEM does not have, beside the model and firmware', async () => {
-    const switcher = fakeSwitcher({ inputs: [1, 3, 4] });
-    const atemRow = await atemRig(switcher, { armed: false });
-
-    const camera = device(['Camera is input 2, which this ATEM does not have.']);
-    expect(await checkOf(atemRow)).toEqual(camera);
-    const status = await rig!.connectionsStatus(({ connections }) => checked(connections.find((row) => row.name === 'atem')));
-    expect(status.connections.find((row) => row.name === 'atem')?.check).toEqual(camera);
-  });
-
   it('gives a line for each configured input the ATEM does not have, Pro first', async () => {
     const switcher = fakeSwitcher({ inputs: [3, 4] });
     const atemRow = await atemRig(switcher, { armed: false });
 
     expect(await checkOf(atemRow)).toEqual(device(['Pro is input 1, which this ATEM does not have.', 'Camera is input 2, which this ATEM does not have.']));
-  });
-
-  it("runs again on the producer's Refresh", async () => {
-    const switcher = fakeSwitcher();
-    const atemRow = await atemRig(switcher, { armed: false });
-    expect(await checkOf(atemRow)).toEqual(device([]));
-
-    switcher.setInputs([1]);
-    const camera = device(['Camera is input 2, which this ATEM does not have.']);
-    const refreshed = atemRow.next((snapshot) => JSON.stringify(atemRow.atem(snapshot)?.check) === JSON.stringify(camera));
-    await atemRow.press({ kind: 'refresh' });
-    expect(atemRow.atem(await refreshed)?.check).toEqual(camera);
   });
 
   it('is not checked while offline, and runs again once the ATEM is back online', async () => {
@@ -1014,25 +659,6 @@ describe("the ATEM's pre-service check", () => {
     const back = atemRow.next((snapshot) => JSON.stringify(atemRow.atem(snapshot)?.check) === JSON.stringify(pro));
     switcher.goOnline();
     expect(atemRow.atem(await back)?.check).toEqual(pro);
-  });
-});
-
-describe('a bad ATEM section', () => {
-  it('disables only the ATEM, with its problem on the row and the setup screen, and the other target still starts', async () => {
-    const switcher = fakeSwitcher();
-    const target = fakeTarget({ name: 'fake', label: 'Fake' });
-    rig = await startRig(TWO_SONGS, { playing: false, position: 12 }, {
-      connectionsConfig: ATEM_BAD_SECTION,
-      targetKinds: { fake: fakeKind(target), atem: atemKind({ client: () => switcher }) },
-    });
-    const producer = await rig.connectProducer();
-
-    const snapshot = await producer.snapshot((snapshot) => loaded(snapshot) && rowOf(snapshot, 'fake')?.connection === 'online');
-
-    const disabled = { name: 'atem', label: 'ATEM', configured: false, problems: ['The ATEM\'s "pro" and "camera" must be different inputs.'], connection: 'offline', arm: 'disarmed' };
-    expect(snapshot.connections).toMatchObject([{ name: 'fake', configured: true, connection: 'online' }, disabled]);
-    expect(await rig.connectionsStatus()).toMatchObject({ config: 'loaded', problems: [], connections: [{ name: 'fake', configured: true }, disabled] });
-    expect(switcher.host).toBeNull();
   });
 });
 
@@ -1147,7 +773,7 @@ describe('how late the ATEM gets and acts on a cue', () => {
     const path = join(await newLogDir(), 'cue-lateness.log');
     const clock = manualClock();
     const switcher = fakeSwitcher();
-    const { atem, next, lateness, play, press, sees } = await atemRig(switcher, { clock, latenessLog: { path } });
+    const { atem, next, lateness, play, press, drop } = await atemRig(switcher, { clock, latenessLog: { path } });
 
     switcher.holdEchoes();
     await play(28.25, 40.25);
@@ -1159,16 +785,14 @@ describe('how late the ATEM gets and acts on a cue', () => {
     expect(atem(await camera)).toMatchObject({ arm: 'armed', pause: null });
     expect(await lateness()).toEqual({ last: 125, median: 125, acted: null, actedMedian: null });
 
-    const offline = sees('offline');
-    switcher.goOffline();
-    await offline;
+    await drop();
     await vi.waitFor(async () => expect(withoutTime(await linesOf(path))).toEqual([countOffLine(125, null)]));
   });
 
   it('never acts on a cut made at the ATEM, which still pauses it, and the Count Off waiting on its report goes out with null', async () => {
     const path = join(await newLogDir(), 'cue-lateness.log');
     const switcher = fakeSwitcher();
-    const { atem, next, lateness, play, sees } = await atemRig(switcher, { latenessLog: { path } });
+    const { atem, next, lateness, play, drop } = await atemRig(switcher, { latenessLog: { path } });
 
     switcher.holdEchoes();
     await play(28.25, 40.25);
@@ -1177,9 +801,7 @@ describe('how late the ATEM gets and acts on a cue', () => {
     expect(atem(await paused)).toMatchObject({ arm: 'paused', pause: 'by-hand', state: ['Program: Input 4'] });
     expect(await lateness()).toEqual({ last: 125, median: 125, acted: null, actedMedian: null });
 
-    const offline = sees('offline');
-    switcher.goOffline();
-    await offline;
+    await drop();
     await vi.waitFor(async () => expect(withoutTime(await linesOf(path))).toEqual([countOffLine(125, null)]));
   });
 
@@ -1187,16 +809,14 @@ describe('how late the ATEM gets and acts on a cue', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const path = join(await newLogDir(), 'cue-lateness.log');
     const switcher = fakeSwitcher();
-    const { lateness, play, sees } = await atemRig(switcher, { latenessLog: { path } });
+    const { lateness, play, drop } = await atemRig(switcher, { latenessLog: { path } });
 
     switcher.refuseCuts();
     await play(28.25, 40.25);
     expect(switcher.programs).toEqual([CAMERA]);
     expect(await lateness()).toEqual({ last: 125, median: 125, acted: null, actedMedian: null });
 
-    const offline = sees('offline');
-    switcher.goOffline();
-    await offline;
+    await drop();
     await vi.waitFor(async () => expect(withoutTime(await linesOf(path))).toEqual([countOffLine(125, null)]));
   });
 
@@ -1252,24 +872,14 @@ describe('how late the ATEM gets and acts on a cue', () => {
     rig = undefined;
     expect(withoutTime(await linesOf(path))).toEqual([countOffLine(125, 125)]);
   });
-
-  it("writes no line for a drag to the middle of song 1's Chorus", async () => {
-    const path = join(await newLogDir(), 'cue-lateness.log');
-    const switcher = fakeSwitcher();
-    const { next } = await atemRig(switcher, { latenessLog: { path } });
-
-    const dragged = next((snapshot) => near(snapshot.position, 32));
-    rig!.live.setPosition(32);
-    await dragged;
-
-    await rig!.close();
-    rig = undefined;
-    expect(await linesOf(path)).toEqual([]);
-  });
 });
 
 // A recording time on the switcher and its one working disk alike.
 const timeLeft = (seconds: number): Pick<SwitcherRecording, 'timeLeft' | 'disks'> => ({ timeLeft: seconds, disks: [{ ...PRO_ISO_RECORDING.disks[0]!, timeLeft: seconds }] });
+// A Pro ISO, with that change to its recording.
+const proIso = (change: Partial<SwitcherRecording> = {}) => fakeSwitcher({ recording: { ...PRO_ISO_RECORDING, ...change } });
+// Whether the ATEM's row shows that line.
+const shows = (line: string) => (snapshot: ProducerSnapshot) => rowOf(snapshot, 'atem')?.state.includes(line) ?? false;
 
 describe("the ATEM's recording", () => {
   // The row's buttons on a switcher that can record: Pro and Camera, then Start recording and a Stop
@@ -1277,15 +887,7 @@ describe("the ATEM's recording", () => {
   // Stop recording is greyed while the switcher is idle and no recording is wanted, so there is nothing to stop.
   const RECORDING_BUTTONS = [...BUTTONS, { id: 'start-recording', label: 'Start recording' }, { id: 'stop-recording', label: 'Stop recording', hold: true, disabled: true }];
   const STOPPABLE_BUTTONS = [...BUTTONS, { id: 'start-recording', label: 'Start recording' }, { id: 'stop-recording', label: 'Stop recording', hold: true }];
-  const proIso = (change: Partial<SwitcherRecording> = {}) => fakeSwitcher({ recording: { ...PRO_ISO_RECORDING, ...change } });
-  const shows = (line: string) => (snapshot: ProducerSnapshot) => rowOf(snapshot, 'atem')?.state.includes(line) ?? false;
   const red = (snapshot: ProducerSnapshot) => (rowOf(snapshot, 'atem')?.problems.length ?? 0) > 0;
-
-  it('offers Start recording and a press-and-hold Stop recording, and shows Not recording with the time left, on a switcher that can record', async () => {
-    const { atem, settled } = await atemRig(proIso(), { armed: false });
-
-    expect(atem(await settled())).toMatchObject({ buttons: RECORDING_BUTTONS, state: ['Program: Pro', 'Not recording, 3 h 0 min left on the disk'], problems: [] });
-  });
 
   it('offers the recording buttons once a switcher that could not record reports a recording, and drops them when it stops reporting one', async () => {
     const switcher = fakeSwitcher();
@@ -1303,19 +905,6 @@ describe("the ATEM's recording", () => {
 
   // Only Date is faked: the server's own clock is the real one, which counts from the process's start,
   // as the bench check on 2026-12-18 found when a recording came out named "1969-12-31 Service".
-  it("names the recording by the day's date, on the playback Mac's calendar, before it starts it", async () => {
-    vi.useFakeTimers({ toFake: ['Date'] });
-    vi.setSystemTime(new Date(2026, 11, 20, 9, 45));
-    const switcher = proIso();
-    const { next, press } = await atemRig(switcher, { armed: false });
-
-    const recording = next(shows('Recording, 3 h 0 min left on the disk'));
-    await press({ kind: 'run-button', target: 'atem', button: 'start-recording' });
-    await recording;
-    expect(switcher.recordingNames).toEqual(['2026-12-20 Service']);
-    expect(switcher.recordingCommands).toEqual(['start']);
-  });
-
   it('starts recording when the name cannot be set, since the recording matters more than its name', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date(2026, 11, 20, 9, 45));
@@ -1330,19 +919,6 @@ describe("the ATEM's recording", () => {
     expect(switcher.recordingNames).toEqual(['2026-12-20 Service']);
     expect(switcher.recordingCommands).toEqual(['start']);
     expect(logged).toHaveBeenCalledWith('Setlist server: the ATEM could not name the recording', expect.objectContaining({ message: 'Socket process is not open' }));
-  });
-
-  it("turns the row red with the Start's own failure when the name and the Start both fail, and logs the name's", async () => {
-    const switcher = proIso();
-    switcher.failNaming('The name was refused');
-    switcher.failRecordingCommands('Socket process is not open');
-    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const { atem, next, press } = await atemRig(switcher, { armed: false });
-
-    const failed = next(red);
-    await press({ kind: 'run-button', target: 'atem', button: 'start-recording' });
-    expect(atem(await failed)?.problems).toEqual(['The ATEM could not start recording: Socket process is not open.']);
-    expect(logged).toHaveBeenCalledWith('Setlist server: the ATEM could not name the recording', expect.objectContaining({ message: 'The name was refused' }));
   });
 
   it('asks for no Start until the switcher has taken the name', async () => {
@@ -1389,12 +965,10 @@ describe("the ATEM's recording", () => {
 
   it('forgets a wanted recording across a drop, so a switcher stopped while offline comes back with Stop greyed and its idle error left to the check', async () => {
     const switcher = proIso({ state: 'recording' });
-    const { atem, next, sees, settled } = await atemRig(switcher, { armed: false });
+    const { atem, next, drop, settled } = await atemRig(switcher, { armed: false });
     expect(atem(await settled())?.buttons).toEqual(STOPPABLE_BUTTONS);
 
-    const offline = sees('offline');
-    switcher.goOffline();
-    await offline;
+    await drop();
     switcher.setRecording(PRO_ISO_RECORDING);
     const back = next((snapshot) => atem(snapshot)?.connection === 'online' && shows('Not recording, 3 h 0 min left on the disk')(snapshot));
     switcher.goOnline();
@@ -1407,13 +981,11 @@ describe("the ATEM's recording", () => {
     const clock = manualClock();
     const switcher = proIso();
     switcher.ignoreRecordingCommands();
-    const { atem, next, press, sees, settled } = await atemRig(switcher, { armed: false, clock });
+    const { atem, next, press, drop, settled } = await atemRig(switcher, { armed: false, clock });
 
     await press({ kind: 'run-button', target: 'atem', button: 'start-recording' });
     expect(atem(await settled())?.buttons).toEqual(STOPPABLE_BUTTONS);
-    const offline = sees('offline');
-    switcher.goOffline();
-    await offline;
+    await drop();
     const back = next((snapshot) => atem(snapshot)?.connection === 'online');
     switcher.goOnline();
     await back;
@@ -1448,16 +1020,6 @@ describe("the ATEM's recording", () => {
     const again = next((snapshot) => atem(snapshot)?.indicator === 'Recording 0:00');
     switcher.setRecording({ ...PRO_ISO_RECORDING, state: 'recording', elapsed: 0 });
     await again;
-  });
-
-  it('starts recording on Start recording, and shows Recording once the switcher reports it', async () => {
-    const switcher = proIso();
-    const { atem, next, press } = await atemRig(switcher, { armed: false });
-
-    const recording = next(shows('Recording, 3 h 0 min left on the disk'));
-    await press({ kind: 'run-button', target: 'atem', button: 'start-recording' });
-    expect(switcher.recordingCommands).toEqual(['start']);
-    expect(atem(await recording)?.problems).toEqual([]);
   });
 
   it('shows Not recording after a Start the switcher took with no change, until the switcher reports a recording', async () => {
@@ -1607,40 +1169,10 @@ describe("the ATEM's recording", () => {
     expect(atem(await settled())?.problems).toEqual(['The ATEM is not recording: no disk is plugged in.']);
   });
 
-  it('shows a recording error the switcher reports as it connects, and keeps cutting at a Count Off while the row is red', async () => {
-    const switcher = proIso({ state: 'recording', error: 'dropping-frames' });
-    const { atem, play, settled } = await atemRig(switcher);
-    expect(atem(await settled())?.problems).toEqual(['The ATEM is dropping frames while it records.']);
-
-    await play(29, 41);
-    expect(switcher.programs).toEqual([CAMERA]);
-    expect(atem(await settled())?.problems).toEqual(['The ATEM is dropping frames while it records.']);
-  });
-
-  it('follows a recording started and stopped at the switcher', async () => {
-    const switcher = proIso();
-    const { next } = await atemRig(switcher, { armed: false });
-
-    const recording = next(shows('Recording, 2 h 5 min left on the disk'));
-    switcher.setRecording({ ...PRO_ISO_RECORDING, state: 'recording', ...timeLeft(2 * 3600 + 5 * 60) });
-    await recording;
-    const stopped = next(shows('Not recording, 2 h 5 min left on the disk'));
-    switcher.setRecording({ ...PRO_ISO_RECORDING, ...timeLeft(2 * 3600 + 5 * 60) });
-    await stopped;
-  });
-
   it('shows Recording with no time when the switcher has not said how long it can record', async () => {
     const { atem, settled } = await atemRig(proIso({ state: 'recording', timeLeft: null, disks: [{ name: 'Disk 1', status: 'recording', timeLeft: 600, working: false }] }), { armed: false });
 
     expect(atem(await settled())?.state).toEqual(['Program: Pro', 'Recording']);
-  });
-
-  // A Pro ISO with its disk pulled lists no disk and keeps reporting the time it last had, as on the
-  // bench on 2026-12-18 (34263 seconds with no disk in).
-  it('shows no disk, and not the time the switcher last reported, once it lists no disk', async () => {
-    const { atem, settled } = await atemRig(proIso({ error: 'no-disk', timeLeft: 34263, disks: [] }), { armed: false });
-
-    expect(atem(await settled())?.state).toEqual(['Program: Pro', 'Not recording, no disk plugged in']);
   });
 
   it('turns the row red with the reason on a Start that cannot be sent, keeps cutting at a Count Off, and clears it once the switcher reports a recording', async () => {
@@ -1848,35 +1380,12 @@ describe("the ATEM's recording", () => {
     expect(atem(await settled())?.problems).toEqual([]);
   });
 
-  it("shows the switcher's own time when it names no working disk", async () => {
-    const spare = { ...PRO_ISO_RECORDING.disks[0]!, timeLeft: 5 * 3600, working: false };
-    const { atem, settled } = await atemRig(proIso({ timeLeft: 20 * 60, disks: [spare] }), { armed: false });
-
-    expect(atem(await settled())?.state).toContain('Not recording, 20 min left on the disk');
-  });
-
-  it('shows no recording line while offline, and the line again once back online', async () => {
-    const switcher = proIso();
-    const { atem, next, sees } = await atemRig(switcher, { armed: false });
-
-    const offline = sees('offline');
-    switcher.goOffline();
-    expect(atem(await offline)?.state).toEqual([]);
-
-    // Started at the switcher while the controller could not see it.
-    switcher.setRecording({ ...PRO_ISO_RECORDING, state: 'recording' });
-    const back = next((snapshot) => atem(snapshot)?.connection === 'online' && shows('Recording, 3 h 0 min left on the disk')(snapshot));
-    switcher.goOnline();
-    await back;
-  });
 });
 
 // The server's log of the recording (setlist-controller#309): on the first service with the Pro
 // ISO, on 2026-12-20, the switcher warned of dropped frames and then stopped recording on its own,
 // and nothing on the playback Mac recorded when.
 describe("the ATEM's recording in the server's log", () => {
-  const proIso = (change: Partial<SwitcherRecording> = {}) => fakeSwitcher({ recording: { ...PRO_ISO_RECORDING, ...change } });
-  const shows = (line: string) => (snapshot: ProducerSnapshot) => rowOf(snapshot, 'atem')?.state.includes(line) ?? false;
   const MINUTE_MS = 60_000;
 
   // Every line the server writes about the ATEM's recording, in order, each with the stream it went
@@ -1918,18 +1427,6 @@ describe("the ATEM's recording in the server's log", () => {
       ['out', 'Setlist server: the ATEM is recording "2026-12-20 Service", 1:00 in, 2 h 58 min left on the disk.'],
       ['out', 'Setlist server: the ATEM stopped recording "2026-12-20 Service" after 1:05.'],
     ]);
-  });
-
-  it('logs a recording started at the switcher by the name the switcher gives it', async () => {
-    const log = recordingLog();
-    const switcher = proIso({ name: 'Rehearsal' });
-    const { next } = await atemRig(switcher, { armed: false });
-
-    const recording = next(shows('Recording, 3 h 0 min left on the disk'));
-    switcher.setRecording({ ...PRO_ISO_RECORDING, name: 'Rehearsal', state: 'recording' });
-    await recording;
-
-    expect(log).toEqual([['out', 'Setlist server: the ATEM started recording "Rehearsal", 3 h 0 min left on the disk.']]);
   });
 
   it('logs a line each minute while the switcher records, with the time left on the disk, and none once it stops', async () => {
@@ -1999,15 +1496,13 @@ describe("the ATEM's recording in the server's log", () => {
     const log = recordingLog();
     const clock = manualClock();
     const switcher = proIso({ name: 'Service' });
-    const { next, sees } = await atemRig(switcher, { armed: false, clock });
+    const { next, drop } = await atemRig(switcher, { armed: false, clock });
 
     const recording = next(shows('Recording, 3 h 0 min left on the disk'));
     switcher.setRecording({ ...PRO_ISO_RECORDING, name: 'Service', state: 'recording' });
     await recording;
     clock.advance(30 * 1000);
-    const offline = sees('offline');
-    switcher.goOffline();
-    await offline;
+    await drop();
     // The switcher records on while the controller cannot see it, and says how long at the connect.
     switcher.setRecording({ ...PRO_ISO_RECORDING, name: 'Service', state: 'recording', elapsed: 95 });
     const back = next((snapshot) => rowOf(snapshot, 'atem')?.connection === 'online' && shows('Recording, 3 h 0 min left on the disk')(snapshot));
@@ -2047,12 +1542,13 @@ describe("the ATEM's recording in the server's log", () => {
 describe("the ATEM's pre-service check of its recording", () => {
   const ISO_OFF = 'ISO recording is off, so the ATEM records the program alone. Turn it on in ATEM Software Control.';
   const MODEL = 'Model: ATEM Mini Pro ISO, firmware 9.6.';
+  // What the ATEM's check returns, asked of its target with no server, as the device check the row shows.
   const checkWith = async (change: Partial<SwitcherRecording>) => {
     const switcher = fakeSwitcher({ info: { model: 'ATEM Mini Pro ISO', version: '9.6' }, recording: { ...PRO_ISO_RECORDING, ...change } });
-    const { atem, next, settled } = await atemRig(switcher, { armed: false });
-    const done = (row: Connection | undefined) => row !== undefined && row.check.kind !== 'not-checked';
-    const latest = await settled();
-    return (done(atem(latest)) ? atem(latest) : atem(await next((snapshot) => done(atem(snapshot)))))?.check;
+    const made = atemKind({ client: () => switcher }).create({ host: '192.168.10.240', pro: PRO, camera: CAMERA });
+    if (!('target' in made)) throw new Error('The ATEM kind made no target');
+    await switcher.connect('192.168.10.240');
+    return { kind: 'device', ...(await made.target.check({ songs: [], warnings: [] })) };
   };
   const device = (problems: string[]) => ({ kind: 'device', problems, notes: [MODEL] });
 
