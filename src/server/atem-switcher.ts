@@ -11,14 +11,9 @@ import type { RecordingDiskStatus, RecordingError, SwitcherClient, SwitcherRecor
 // and receivedCommands and stateChanged for each change of the program input. The library emits
 // stateChanged only while connected, for a cut the client asked for and for one made at the ATEM
 // alike. A connect that rejects started no socket, so nothing in the library retries it; the adapter
-// connects again (atem.ts). Two faults leave nothing in the library trying again, so the client
-// reports offline and gives up, and the adapter connects again. One is an error event: the library's
-// socket process respawned and the library's own reconnect after it rejected. The other the library
-// never hears: its socket process could not restart, so threadedclass, which runs it, emitted an error
-// on the process and killed it. The client hears that error on the socket process itself, and since a
-// killed process can never connect again, it drops that Atem and builds a fresh one for the next
-// connect. An error on the socket process while it runs, such as a crash threadedclass then heals with
-// a restart, is only logged, since the library reconnects after the restart by itself.
+// connects again (atem.ts). Two faults leave nothing in the library trying again, so the client gives
+// up and the adapter connects again: a reconnect that failed after the socket process respawned
+// (RESPAWN_RECONNECT_FAILED), and a socket process that could not restart (hook).
 //
 // The library applies a whole packet from the ATEM to its state and then emits one stateChanged with
 // the final state, so a packet that carries an operator's cut and the client's own would read as the

@@ -37,53 +37,17 @@ import type { Target, TargetReport } from './target.ts';
 // with one named Mac the row names it as its first line; the "host" form's one Mac has no name, so
 // nothing names it.
 //
-// With two or more Macs, the row offers the Macs as a pick, labelled "Mac", each
-// choice a Mac's name, the one followed picked, which names the Mac on the row in place of a state
-// line, and the pick does not depend on the set, so the
-// producer can make it offline and with no set known. Each choice carries the question the page asks
-// before it sends it, which names the Mac and asks the producer to move the Gadget II and open the
-// show file there first. A pick of another Mac moves the lights there,
-// online or offline, armed or not: they leave the connection and any connect again, forget the old
-// Eos's cue list, live cue, the live cue kept from before a drop and every command of their own,
-// report themselves offline with no problem line, and connect to the new Mac at once, through the
-// same connect, ping and reconnect, and they report the move, which pauses them, naming the Mac,
-// until the producer arms them, so nothing fires on a show nobody has checked. The new Mac's active
-// cue on connect is never judged a change by hand, since the old one's live cue is forgotten. The
-// set their last check held is kept. A pick of the Mac they follow changes nothing. With one Mac, the
-// row offers no pick.
+// With two or more Macs, the row offers them as a pick (reportPick, moveTo), kept across a restart
+// (lights-picks.ts). The new Mac's active cue on connect is never judged a change by hand, since the old
+// one's live cue is forgotten. A start on the kept Mac is not a move: it does not pause the lights.
 //
-// Given a store (`statePath`, lights-picks.ts), the pick survives a restart: each pick of another
-// Mac is kept by its name, per connections config file, so the dev and production configs keep
-// picks of their own, and at start the lights follow the kept Mac when its name is in the "hosts"
-// list by the shared name rule, and the first Mac otherwise. A start on the kept Mac is not a move:
-// it does not pause the lights. A missing, unreadable or malformed store, or a failed write, is no
-// pick, logged, and never stops the server. With one Mac, the lights neither read nor write the
-// store, so a kept pick is ignored. With no store, as in the set build, nothing is
-// kept.
-//
-// Its target pauses on a Fade out, and on a cue fired at the console: a fire event that answers
-// none of its own commands, is not the cue the live cue's follow or hang fires next, and is not the
-// second fire event Eos sends, within the window, of a cue they fired by number as the live cue's
-// follow fired it, judged again after a fresh read of the cue list while one of its Go or Back presses is pending, since
-// the list may have changed at the console since it was read; and on a reconnect, the cue Eos is on unless it is the live cue from before the drop, one of the lights'
-// own fires whose fire event the drop ate, a cue Eos may be on by the cue list after one of their
-// own Go or Back presses whose fire event the drop ate, or a cue that one of those Eos fires by
-// itself after it. A song's cue is the first cue in the list whose whole label is the song title,
-// by the shared name rule. The lights fire the song cue on the song's song-start section (its Count
-// Off, its first section when it has no Count Off), judged on the set their last check held, for a
-// section played into, Play from start, or a jump from another song, judged by the song the cue engine
-// says the jump left, whatever the lights were handed before. A Count Off on the End of the song
-// before is played into, so it fires too, and so does a count-in onto the Count Off or the section
-// after it, which is Play from start. Fire again fires the song cue of the song it names, whatever
-// section. Nothing else fires: a loop wrap, a jump inside the
-// song, a start in the middle of a song, a count-in onto a later section, whose landing is never on
-// the Count Off, any other section and a song's End. They act only on a cue they fire on playback,
-// and acknowledge each one through Eos's fire event for that cue, so the server measures how late
-// the lights get a song cue and how late Eos fires it, one lights line per song cue fired. It
-// subscribes on every connect, and reads the cue list again whenever Eos notifies it that a cue changed, then runs its check again once that read finishes in full, so a
-// cue recorded, moved or deleted at the console needs no Refresh. It is online only while Eos
-// answers: a connect with no answer within a few seconds, a connection that goes silent, a refused
-// connect and a closed connection each show offline with the reason on the row.
+// The lights pause on a Fade out, and on a cue fired at the console (receive). They fire a song's cue on
+// its song-start section (songCueFor), judged on the set their last check held. A Count Off on the End of
+// the song before is played into, so it fires too, and so does a count-in onto the Count Off or the
+// section after it, which is Play from start. They read the cue list again whenever Eos notifies them
+// that a cue changed, so a cue recorded, moved or deleted at the console needs no Refresh. They are
+// online only while Eos answers: a connect with no answer within a few seconds, a connection that goes
+// silent, a refused connect and a closed connection each show offline with the reason on the row.
 export function eosKind({ clock = realClock, statePath }: { clock?: Pick<Clock, 'every' | 'now'>; statePath?: string } = {}): TargetKind {
   return {
     label: LABEL,
@@ -505,62 +469,27 @@ function eosTarget(clock: Pick<Clock, 'every' | 'now'>, { macs, cueList }: EosSe
   // once that read finishes in full the server runs the check again; a read cut short changes
   // nothing in it. The cue list notify that follows it, and every other notify, is ignored.
   const NOTIFIED = new RegExp(`^/eos/out/notify/cue/${cueList}/`);
-  // Every packet Eos sends goes through here, and first forgets every command of the lights' own
-  // whose window has passed. Everything but a fire event, a stop or resume event, a cue
-  // notify, the active cue Eos is on at connect and the replies to a read in flight is ignored, such
-  // as the rest of what Eos sends on connect, the pending cue and the active cue during a fade. A
-  // cue notify starts a fresh read of the cue list and, once it finishes in full, the check again.
-  // A fire event is the live cue, and a change by hand unless it answers one of the lights' own
-  // commands or is the cue the live cue before it fires next by itself, whatever the arm state: the
-  // server decides whether it pauses. A fire by number of the cue the live cue's follow fires as
-  // it fires it gives two identical fire events of that cue (fire-racing-follow.json): the second,
-  // within the window of the first and answering none of the lights' commands, is the same fire,
-  // acts on no Cue and takes no pending Go or Back; a third, or one after the window, is a change
-  // by hand. A Go or a Back answers only with a cue it fires from the live cue before the event,
-  // past either end of the list included, and the cue that live cue's follow fires next included,
-  // so the follow's event uses up a Go that could have fired it, and a cue fired at the console
-  // after it pauses. A Go from a cue linked to a cue outside the list fires no cue of it, and
-  // answers with the fire event of the cue the link names, in its list, list and cue compared as
-  // numbers, or of a cue in any other list when the lights cannot read the link, which leaves the
-  // live cue where it is, acts on no Cue and pauses nothing. Any other fire event of another list,
-  // such as the walk-in list fired at the console, answers no Go and uses up no command before it.
-  // The linked cue's event answers a Go pressed from a cue with that link by the cue list as read
-  // when it was pressed, or by the list as read now, so a read between the Go and its answer that
-  // renumbers the live cue or drops its link still leaves the answer the Go's; with no such Go
-  // pending, that event is ignored. What Eos fires for that Go is not recorded
-  // (test/fixtures/eos/README.md), so this is a stand-in until it is.
-  // A fire by number of the cue answers in place of an earlier Go or Back that fires it only past
-  // an end of the list, so a Go that fires nothing never hides a cue fired at the console, and
-  // the fire is measured. With no live cue the lights can place, a Go or a Back answers with any
-  // cue. A fire event that answers none of them while a Go or a Back is pending is judged again
-  // once a fresh read of the cue list ends, from the live cue before the event: the first Go or
-  // Back pending at the event, taken at once, answers it when the fresh list says it fires that
-  // cue, or from the last cue Eos named as active since the last fire event, but the event's own,
-  // as a cue recorded at the console becomes, or when the cue, or the live cue it is fired from, as
-  // when that cue was moved, is not in the fresh list either; else,
-  // and when the close or the time limit cuts the read short, it is a change by hand. So a cue edited at the console that Eos has not notified yet, about 1 s
-  // after the edit, or never notifies, never pauses the producer's next Go or Back. A fire event
-  // that answers the lights' fire of a cue by number is the lights acting on the Cue that fire was
-  // sent for; the server counts it only for the Cue it last handed over and measured, so Fire again
-  // and an older cue never count.
-  // Go, Back, a follow and a fire by hand act on no Cue. A stop event answers a Back, and a resume
-  // event a Go. The active cue is the live cue only while there is none and none of the lights'
-  // own commands is pending, from the connect to the first fire event, so a follow after a
-  // reconnect is judged against the cue Eos is on; any later one is ignored, since Eos can send a
-  // cue's active cue before its fire event, which would judge a follow against itself. Until a
-  // fire event places the live cue, the follow and the Go from a cue linked outside are judged from
-  // the last cue Eos named, so one named while a command is pending still counts, and a pending Go
-  // that Eos names a cue linked outside for, as the list reads then, is a Go from a cue with that
-  // link, as one pressed after it is, unless it recorded a link when it was sent. It answers none of the lights' own commands.
-  // On a reconnect, when there was a live cue or a kept cue before the drop, it is a change by
-  // hand, judged once, unless it is the live cue from before the drop, a cue the lights' own
-  // commands fired whose fire event had not come by the close, which a drop can eat though Eos
-  // fired the cue (the cue of a fire by number, or a cue Eos may be on after a Go or Back by the
-  // cue list), or a cue that one of those Eos fires by itself after it, one follow or hang after another,
-  // since a drop lasts long enough for a chain of follows to run on, and a cue fired at the console
-  // while the lights were offline sends them no fire event. A fire whose fire event never came is
-  // acted on by no Cue. With neither, as on the first connect, or after a drop that ate only a Go
-  // or Back with no live cue to predict it from, it is not judged.
+  // Every packet Eos sends goes through here. A fire event is the live cue, and a change by hand unless
+  // it answers one of the lights' own commands or is the cue the live cue before it fires next by
+  // itself, whatever the arm state: the server decides whether it pauses. The follow's event uses up a Go
+  // that could have fired that cue, so a cue fired at the console after it pauses.
+  // A Go from a cue linked outside the list answers with the fire event of the cue the link names, or of
+  // a cue in any other list when the lights cannot read the link, which leaves the live cue where it is.
+  // What Eos fires for that Go is not recorded (test/fixtures/eos/README.md), so this is a stand-in
+  // until it is. Any other fire event of another list uses up no command.
+  // A fire event that answers nothing while a Go or a Back is pending is judged again once a fresh read
+  // of the cue list ends, so a cue edited at the console that Eos has not notified yet, about 1 s after
+  // the edit, or never notifies, never pauses the producer's next Go or Back.
+  // A fire event that answers a fire by number is the lights acting on the Cue that fire was sent for;
+  // the server counts it only for the Cue it last handed over and measured, so Fire again and an older
+  // cue never count. Go, Back, a follow and a fire by hand act on no Cue.
+  // The active cue is the live cue only from the connect to the first fire event, with none of the
+  // lights' own commands pending: Eos can send a cue's active cue before its fire event, which would
+  // judge a follow against itself. A pending Go that Eos names a cue linked outside for is a Go from a cue
+  // with that link, as one pressed after it is, unless it recorded a link when it was sent.
+  // On a reconnect the active cue is judged once against what the lights kept (live, before, beforeOwn)
+  // and the cues those fire by themselves, since a drop lasts long enough for a chain of follows to run
+  // on, and a cue fired at the console while the lights were offline sends them no fire event.
   const receive = (message: OscMessage) => {
     forgetUnanswered();
     if (message.address === PONG) {

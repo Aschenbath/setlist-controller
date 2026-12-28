@@ -186,14 +186,11 @@ export async function startServer(options: ServerOptions): Promise<Server> {
     });
   };
   const controller = startPlaybackController({
-    // A cue goes to the armed targets before the pages hear of the change, and then the targets
-    // with a lead see the state, for a loop change or a moved prediction.
-    // A set read from Live that differs from the last runs every target's check against it, and so
-    // does a song's meter arriving or changing, once for both on one event. The controller replaces
-    // its set only when a read finds it changed, the first read included, and its meters only when
-    // one arrives or changes. A meter waits while Live plays, is not connected, or has a report of
-    // whether it plays on its way, since a check re-reads what the next cues send, and runs the check
-    // once Live stops. A Live lost mid-song plays on, so its stop is not heard until it answers again.
+    // A cue goes to the armed targets before the pages hear of the change, and then the targets with a
+    // lead see the state. The controller replaces its set and its meters only when one changes, so a set
+    // and a meter that change on one event run one check. A meter waits while Live plays, since a check
+    // re-reads what the next cues send. A Live lost mid-song plays on, so its stop is not heard until it
+    // answers again.
     onChange: (state) => {
       cues.observe(state);
       connections.observed();
@@ -279,10 +276,7 @@ export async function startServer(options: ServerOptions): Promise<Server> {
     sourceProblems: connectionsConfig.midi.problems,
     onAction: (action) => command(action === 'loop' ? { kind: action } : { kind: action, across: true, pedal: true }),
   });
-  // Each target's status and arm state, which only the producer's snapshot carries. The targets
-  // start once HTTP listens: the ones given directly, then the ones the connections config file
-  // names, its disabled ones included as rows, then the Charts target when there is a manifest path,
-  // then the Playback Mac target when there is a power source.
+  // Each target's status and arm state, which only the producer's snapshot carries.
   const connections = startConnections({
     targets: [...targets.map((target) => ({ kind: 'ready' as const, target })), ...connectionsConfig.targets, ...(charts ? [{ kind: 'ready' as const, target: charts }] : []), ...(power ? [{ kind: 'ready' as const, target: power }] : [])],
     clock,
@@ -320,14 +314,10 @@ export async function startServer(options: ServerOptions): Promise<Server> {
     (cue, from, to) => connections.moved(cue, from, to),
   );
   // Every command for the controller, from the hub, the setup Refresh route, the poll and the pedal.
-  // A command Safe Mode refuses goes no further, so the cues never hear of it and the targets keep
-  // every slide change they have scheduled. Every other command reaches the cues first, accepted or
-  // not, since only the command tells Play from start's jump from a jump to the song's first section.
-  // Stop and every other jump request drop every slide change the targets have scheduled ahead of its
-  // beat, accepted or not, before the controller sees them. A
-  // Loop press the controller took changes the loop it asked for, which the targets with a lead see
-  // at once, before Live reports the loop, so no slide past the section's end goes for a vamp that
-  // stays in it.
+  // One Safe Mode refuses goes no further, so the targets keep every slide change they have scheduled.
+  // Every other command reaches the cues first, accepted or not, since only the command tells Play from
+  // start's jump from a jump to the song's first section. A Loop press the controller took reaches the
+  // targets with a lead at once, before Live reports the loop.
   // A seek's beat snaps to the nearest bar line of the set's bar grid, in each song's meter as the
   // pages draw it, before the cues and the controller see it. The server snaps whatever the page sent,
   // and drops a seek with no bar line to snap to, as before the set is read.

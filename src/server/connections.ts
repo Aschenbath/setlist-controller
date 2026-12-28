@@ -14,136 +14,33 @@ const EPSILON = 1e-4;
 
 // The server's side of the connection targets: each one's last reported status and its arm state,
 // the producer's Arm and Disarm, the pause rules, the cues routed to the targets that are armed and
-// online, the producer's Fire again and manual button runs, and each target's pre-service check
-// against the set, and the problem each one last reported reaching it, such as a connect that failed,
-// which stays on its row whatever its status until the target reports none, and the same for the
-// choice it asks the producer to pick, such as ProPresenter's playlist. Every target starts
-// disarmed on every server start. A target the connections config file disabled is a row only: it is
-// never started, stopped, armed, cued or checked.
+// online, the producer's Fire again, button runs and picks, and each target's pre-service check. Every
+// target starts disarmed on every server start. A target the connections config file disabled is a row
+// only: it is never started, stopped, armed, cued or checked.
 //
 // The pause rules: a change by hand at the target pauses it until the producer arms it. The leader's
-// Fade out pauses every armed target that pauses on a fade until the music comes back, on a Count
-// Off, on the first section of a song with no Count Off, or on the first section cue after a
-// count-in, whose cue arms it again. A producer's press that moves a target onto something that is no
-// song of the set, as ProPresenter's Next slide into Facetime does, pauses it as moved, which ends as
-// a Fade out's pause does (setlist-controller#561). A producer's pick that moves a target to another device of its
-// own, as the lights to another Mac, pauses it as switched, naming the device, from any arm state but disarmed,
-// and only Arm ends it: neither the music coming back nor a change by hand does, since the new device's show
-// is not checked yet. Arm moves a disarmed or paused target to armed, and tells the
-// target, so it forgets what the operator did at it (target.ts, armed); Disarm moves any target to
-// disarmed. A cue for a paused target is dropped, never queued.
+// Fade out pauses every armed target that pauses on a fade until the music comes back (bringsMusicBack),
+// and a producer's press that moves a target onto something that is no song of the set pauses it the
+// same way. A pick that moves a target to another device of its own pauses it until Arm. A cue for a
+// paused target is dropped, never queued.
 //
-// The producer's hand: Fire again sends one online target the cue for the section the playhead is in
-// now, a button run runs one of an online target's own manual buttons, and a pick hands an online
-// target the producer's choice of one it offers, with the set the server holds now, then runs its
-// check again, since the pick changes what the check is against. Each works whatever the target's arm
-// state and leaves it as it was, but for a button run that moves the target out of the set (movedOut), and a
-// pick that moves it to another device of its own (switched). None does anything on an offline target, nor is it kept for when the
-// target comes back, and a pick does nothing while no set is known but log that it was ignored: the
-// producer page disables the pick until a set is known, so only a page that raced the server sends one. A
-// pick that does not depend on the set (ConnectionPick, anyTime), as the lights' Mac, is the exception: it is
-// handed to the target whether it is online or offline, with the set the server holds now, or null while no
-// set is known, and the check runs again only if the target is online and a set is known by then.
+// The producer's hand: Fire again, a button run and a pick each work whatever the target's arm state.
+// None does anything on an offline target, nor is it kept for when the target comes back, but for a
+// pick that does not depend on the set (ConnectionPick, anyTime).
 //
-// A target that plans its slides, armed and offline when a cue or a slide change came due for it, or
-// handed one whose trigger got no answer before it went offline, gets the slide for the playhead once
-// when it comes online, as Fire again sends it, unmeasured, if it is armed still and the playhead is
-// still in the song and section of the latest one it missed.
-// Nothing is queued: a target that missed nothing, has left that section, or was paused or disarmed
-// gets nothing, and so does a target that plans no slides.
-//
-// The slides inside a section: a target that plans its slides (target.ts, plan) gets every cue, Fire
-// again included, with the slide for the playhead's position, the last of its plan at or before the
-// playhead's offset into the cue's section, or its first for a song's End. While it is armed and
-// online, each forward move of the playhead inside a section that plays across one or more of its
-// slides hands it a change cue for the last of them, due on that slide's beat, a move back inside a
-// section, as a drag at the laptop, hands it the slide for where the playhead lands, unmeasured,
-// unless the screen shows it already, and a start mid-section hands it the slide for where it
-// starts, unmeasured, or the section's cue as it is when the plan holds no slide, as for a section
-// that clears. A change cue passes the same arm,
-// pause and online rules as a cue, and never settles the word that the music comes back.
+// The slides inside a section: a target that plans its slides (target.ts, plan) gets every cue with the
+// slide for the playhead's position, and a change cue for each move of the playhead that changes that
+// slide. A change cue passes the same arm, pause and online rules as a cue, and never settles the word
+// that the music comes back.
 //
 // The lead: a target that plans its slides with a lead (target.ts, lead) gets each slide change that
-// lead early while Live plays forward, on the server's clock. Each section or End cue it is handed,
-// each move that finds nothing scheduled, and each change sent early schedules the next one ahead of
-// the playhead: the next slide of the section's plan, else the first slide of the next section of
-// the same song, else the song's End's, else the crossing. The look ahead stops at a section the
-// playhead has not reached whose plan holds none, as one that clears: nothing past it is scheduled,
-// so no slide goes before the clear's downbeat, and that section's own cue, on its downbeat,
-// schedules the next, which goes at once after the clear when its beat less the lead has passed. A
-// plan's first slide on a negative beat is on a pickup (propresenter.ts, a slide timing entry's start):
-// it goes that far before its section's start, less the lead, so it takes the slide before it down
-// early, and the screen shows it from then until the playhead reaches the section's start, its
-// downbeat, which sends nothing again. When the next section's slide 1 on a pickup comes due, its beat
-// less the lead, at or before the downbeat of a section that clears, the look ahead takes it in place
-// of stopping, as passing that clear: once it went early, the clearing section's cue, played into,
-// sends nothing and schedules nothing, so the slide replaces the one before directly; one that did not
-// go, as after a Fade out once the producer arms ProPresenter again, or a pause at its send time, goes
-// at once in place of the clear when Live reports the clearing section, measured against its beat less
-// the lead, and counts as sent early, so its downbeat sends nothing again. The crossing's first slide on a pickup passes the clear of
-// the song's last section the same way, when it passes no clear of its own and the song has no End or
-// its End falls inside the crossing's lead. A pickup the playhead plays across before it went, on a drag
-// forward, a gap between reports or with no lead, goes on that move, as a slide crossed, and one played
-// into on its section's downbeat is measured against its pickup less the lead. The crossing is the next song's first slide, the first of its first section, none when that section's
-// plan holds none, due on that slide's beat, and only while the song plays on into it, its end
-// toggle on Continue into next song, or a song with no End, which never stops Live and so always
-// plays on from its last section whatever its toggle: a song set to stop at its End and the last
-// song never cross. A song's End inside the crossing's lead, at or after the beat the
-// crossing goes and before or on its beat, is skipped: the screen goes from the song's last section
-// straight to the next song's first slide, and the End cue the playhead plays into then sends no
-// clear and no End or Ending group: nothing after the crossing went early, and when it did not, as
-// after a Fade out or a pause at its send time, the crossing's slide at once, measured against its
-// beat less the lead, as a landing there shows it, counted as sent early. While a jump waits, the End
-// keeps its own clear or group, since the playhead may never reach the next song. A jump that
-// lands on that End, as Next on the song's last section does, sends no clear and no End either: after
-// the crossing went early it sends nothing, and since the jump's request dropped the change the
-// crossing scheduled, its End schedules the next change again; before, it shows the crossing at once.
-// A clear the playhead plays into, an End with no End or Ending group or a section that clears, that
-// Live reports only after a change from its song, or the crossing from it, went early for a beat past
-// the clear's downbeat, as an End just before the crossing's lead reported after the crossing went,
-// sends nothing and schedules nothing, so the screen keeps that change's slide and does not blank and
-// show it again; a drag back behind where that change went forgets it, and the clear goes.
-// Any landing, a jump's, Play from start's or a count-in's, inside the lead of the next change, at or
-// after its beat less the lead and before or on its beat, its downbeat for a pickup, shows that
-// change's slide at once in place of its own, as a drag back does, and it counts as sent early from
-// the landing's place, so its beat sends nothing again. A change to a
-// song's end toggle looks ahead again from the playhead, a crossing that has not gone is dropped once
-// its song no longer plays on, and one sent early is forgotten, so the End goes as it would have; a
-// change to the toggle of a song with no End changes nothing.
-// The loop is the one the playback controller asked Live for while Live has not reported it, as on
-// the leader's Loop press, and Live's own otherwise, so a press reschedules at once, before Live's
-// report. While the loop is on and the playhead is before its brace's end, only a change before that
-// end whose section starts before it too, so a pickup for the section after the brace never goes up,
-// else the wrap: the slide the brace's start shows, due on the brace's end, where Live wraps back to
-// it, never a later section's, and nothing when the look ahead stops at a clear before that end, or a
-// pickup passes one, since the wrap's slide would go before the clear. A brace on a section from its
-// start to its end, whose slide 1 is on a pickup, wraps to it that far before the brace's end, less
-// the lead, when that is after the section's own last change, and on the brace's end otherwise, so no
-// slide shows out of order. A wrap sent early schedules nothing; the
-// wrap's own loop cue schedules the next. A change goes at its beat less the lead, as the playback
-// controller predicts the playhead reaching it from its last report and Live's tempo, at
-// once when that time has passed and the beat has not, the downbeat for a slide 1 on a pickup, a
-// wrap's being the brace's end, so a reschedule between that pickup and the downbeat (a Loop press,
-// the loop off, an End toggle change, a re-prediction) sends it at once. Nothing is scheduled while the
-// prediction is unknown (Live stopped, a jump waiting, a count-in held). At most one change waits per target. Each
-// playback state the controller publishes predicts it again: one more than a beat from its send time
-// is looked up again from the playhead and scheduled anew, as on a drag at the laptop or a tempo
-// change, and one within a beat stays, so report jitter never moves it. The arm, pause and online
-// rules are checked when it goes, with Live still playing with no jump waiting and the loop as it was
-// when the change was scheduled, and a change that fails them is dropped, never queued. A change sent
-// early is not sent again when the playhead plays across its beat or wraps to it, nor is a slide
-// before it, since the screen has moved on past it; Fire again before that beat sends it again, as
-// the slide the screen shows. A clear is never scheduled: it goes on its downbeat's cue, which then
-// schedules the next change. Stop and each jump request (cancel) and a Fade out drop the change
-// waiting, accepted or not; a change sent early stays sent. A change to the loop, on, off or a new
-// brace, asked for or reported by Live, drops it too, with a wrap sent early and, while the playhead
-// is before the new brace's end, a change sent early for a beat at or past that end, and schedules
-// again from the playhead on the new path. The target going offline, a change by hand, the
-// producer's Disarm and a run of one of its buttons that blanks the screen, such as ProPresenter's
-// Clear slide, forget a change sent early, since the screen no longer shows it, so its beat sends as
-// it would have. Any other button, such as Next slide or Previous slide, keeps it: the screen still
-// shows a slide of the song, the one the press moved to, and sending the change again on its beat
-// would undo the press.
+// lead early while Live plays forward, on the server's clock. The look ahead (ahead) finds the next
+// change: in the section, in the sections that play after it, on the song's End, on the crossing into
+// the next song, or on the wrap of Live's loop. A clear is never scheduled: it goes on its downbeat's
+// cue, which then schedules the next change. A change that went early is remembered (early) until its
+// beat, so its beat sends nothing again, and forgotten once the screen no longer shows it. At most one
+// change waits per target (pending). One that fails the arm, pause and online rules when it goes is
+// dropped, never queued.
 
 export type Connections = {
   // One row per target, in the order the server was given them.
@@ -166,18 +63,9 @@ export type Connections = {
   // Drops every slide change scheduled ahead of its beat: the leader's Stop or a jump request, on its
   // way to the playback controller. A change already sent early stays sent, and its beat sends nothing.
   cancel(): void;
-  // Each playback state the controller publishes, once the cue engine has seen it. A change to a
-  // song's end toggle, a song with no End aside since it always plays on, forgets a crossing sent
-  // early from that song once it no longer plays on, and
-  // each target with a lead that waits on a crossing from it, or while the playhead is in it, looks
-  // ahead again from the playhead. A change to the loop, on, off or a new brace, as the leader's
-  // Loop press asks for it or as Live reports it (the server calls this at the press), drops every
-  // waiting slide change and a wrap sent early, since that wrap will not come, and, while the
-  // playhead is before the new brace's end, a change sent early for a beat at or past that end, since
-  // the wrap comes first. Each target with a lead, armed and online, then schedules again from the
-  // playhead. Otherwise each waiting change is predicted again: one
-  // more than a beat from its send time, at Live's tempo, is looked up again from the playhead and
-  // scheduled anew, one whose prediction is gone is dropped, and one within a beat stays as it is.
+  // Each playback state the controller publishes, once the cue engine has seen it, and the leader's
+  // Loop press, before Live reports the loop. After a change to an end toggle or to the loop, a tempo
+  // change or a jump of the playhead, each target with a lead looks ahead again from the playhead.
   observed(): void;
   // Hands the cue to each target that is armed and online. Every other target never gets it: a cue
   // is not queued, and a target that comes online again gets nothing it missed, but for a target that
@@ -189,22 +77,10 @@ export type Connections = {
   // not known; each target handed the cue records how late it was by then, unless it does not act on
   // that cue. A cue with no due time gets a log line for each target that acts on it, unmeasured: the
   // server did not see the playhead play across its beat. A target with a lead, handed a cue played
-  // into or a loop's wrap with a slide, is measured against the beat less its lead, and is not handed
-  // a played-into slide that went early, nor the wrap's when a wrap went early (but a played-into
-  // slide on or past that wrap's beat is handed, since Live played on and never wrapped), nor a song's End
-  // played into, or landed on by a jump, inside the lead of the crossing into the next song, once that
-  // went early, which writes no line and changes nothing else, but that a jump's End schedules the next
-  // change ahead again, since the jump request dropped it, nor a clear played into, reported after a
-  // change from its song or crossing from it went early for a beat past its downbeat, which writes no
-  // line and changes nothing else. A landing, a jump's, Play from start's or a
-  // count-in's, inside the lead of its next change, the crossing for an End, is handed that change's
-  // slide in place of its own, measured against the landing's due time, and the change counts as sent
-  // early. So is a song's End played into inside the crossing's lead when the crossing did not go
-  // early, measured against the crossing's beat less the lead, with no clear and no End or Ending
-  // group, and so is a section that clears, played into, whose clear the next section's slide 1 on a
-  // pickup, or the crossing's, passes, when that slide did not go early, as after a Fade out once the
-  // producer arms ProPresenter again, measured against the slide's beat less the lead, with no clear.
-  // Each other section or End cue schedules its next change ahead, an End the crossing.
+  // into or a loop's wrap with a slide, is measured against the beat less its lead, and gets nothing
+  // for a slide that went early, nor for an End or a clear the change that went early passed. A landing,
+  // or an End or a clear played into, inside the lead of its next change is handed that change's slide in
+  // place of its own. Each other section or End cue schedules its next change ahead, an End the crossing.
   // Left is the song a jump's landing left, as the cue engine gives it (cues.ts, OnCue), which goes to
   // each target beside the cue.
   deliver(cue: Cue, due: number | null, left: number | null): void;

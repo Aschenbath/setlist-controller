@@ -1761,9 +1761,9 @@ const NO_EXCEPTIONS: Exceptions = new Map();
 
 // The song's entries in the slide timing file, resolved against its presentation and a bar of that many
 // beats: each valid entry by the section it names, and a problem line for each entry that breaks a
-// rule (slide-timing.ts), in file order, naming the song and the entry. A broken entry is ignored
-// whole, so its section keeps the even split and the name match. Worked out on each ask, so the cue,
-// the plan and the check never disagree. With no bar, for a song whose meter the check has not read,
+// rule (docs/install.md, "The slide timing file"), in file order, naming the song and the entry. A
+// broken entry is ignored whole, so its section keeps the even split and the name match. Worked out on
+// each ask, so the cue, the plan and the check never disagree. With no bar, for a song whose meter the check has not read,
 // the rules that a change lies inside its section, that a start lands after the section before's last
 // change, and that a start above 0 is at most the lead and before slide 2 and the section's end are not
 // judged (with no lead, a start above 0 is named all the same), and every other rule is. That last rule is judged after the rest, on the

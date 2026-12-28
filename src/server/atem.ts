@@ -177,16 +177,10 @@ const ERROR_NAMES: Record<RecordingError, string> = {
 // whose report never comes.
 const OWN_CUT_WINDOW_MS = 2000;
 
-// How long after a connect that rejects, or after the switcher client gives up reconnecting on its
-// own, the ATEM connects again, unless it comes online first. A connect rejects when the library
-// cannot start its socket process, and then the library never retries on its own, so without this
-// the ATEM would stay offline until a restart. It also rejects when the call into a running socket
-// process fails, and then the library may come online by itself once that process restarts. The
-// client gives up when the library's socket process respawns and the library's own reconnect after
-// it rejects, or when that process could not restart at all, and then nothing in the library tries
-// again. The library retries an unreachable ATEM
-// every second; a socket process that fails is a fault on this Mac, so a slower pause keeps the log
-// readable without leaving the ATEM offline long.
+// How long after a connect that rejects, or after the switcher client gives up, the ATEM connects
+// again, unless it comes online first. The library retries an unreachable ATEM every second; a socket
+// process that fails is a fault on this Mac, so a slower pause keeps the log readable without leaving
+// the ATEM offline long.
 const RETRY_MS = 5000;
 
 function sectionProblems(section: Record<string, unknown>): string[] {
@@ -490,13 +484,7 @@ function atemTarget(switcher: SwitcherClient, clock: Pick<Clock, 'now' | 'every'
     pausesOnFade: false,
     // The program report of a Count Off's cut is the ATEM acting on that Count Off.
     acknowledges: true,
-    // A connect that rejects, or a give-up from the switcher client after a drop (a failed reconnect
-    // after a respawn, or a socket process that could not restart), leaves the ATEM offline with its
-    // reason on the row, and connects again after a pause, until one resolves or the
-    // ATEM comes online on its own; the server is never stopped by it. A give-up is not logged again
-    // here, since the client logs the library's own line.
-    // The row shows the input on program once the ATEM is online, and each change of it after. The
-    // server ignores the line while the ATEM is offline, and clears it when the ATEM goes offline.
+    // A give-up is not logged again here, since the client logs the library's own line.
     // The input on program at each connect is taken as known: a cut made while the ATEM was offline
     // is no change by hand, since nobody can tell who made it. A connect or a disconnect clears the
     // ATEM's own cuts whose reports have not come, since a report lost to the drop never comes after.
