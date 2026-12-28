@@ -1,15 +1,8 @@
 import type { PreServiceCheck } from '../../src/shared/snapshot.ts';
 
 // A connection target's pre-service check against the set, as the producer's row and the setup
-// screen both show it: not checked, the target's pass text, or what does not check out, as
-// the target words it. That is first what keeps the target from checking its file or is otherwise
-// wrong with it that is not a failed match, such as no playlist picked or a cue that never fires,
-// under "Problems:", then the names the target cannot match in its file under "Cannot match:". The
-// problems come first so that none of them reads as under "Cannot match:". Either way its notes come
-// last, under "Notes:", in grey: expected behaviour the producer need not fix, such as a section with
-// no group of its name that shows slide 1. Each heading shows only when it has lines. A device check
-// shows what the target found, then what is wrong with it with no heading, and no song or section
-// line.
+// screen both show it (PreServiceCheck in snapshot.ts). A file check's problems come before the names
+// it cannot match, so that none of them reads as under "Cannot match:".
 export function CheckResult({ check }: { check: PreServiceCheck }) {
   return (
     <div className={`check ${check.kind}`}>

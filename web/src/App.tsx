@@ -11,12 +11,14 @@ import type { ProducerSnapshot, Snapshot } from '../../src/shared/snapshot.ts';
 import { AutoLockTip } from './AutoLockTip.tsx';
 import { watchBattery, type BatteryNavigator } from './battery.ts';
 import { ChartView } from './ChartView.tsx';
-import { ChordNamesPicker } from './ChordNamesPicker.tsx';
 import { ClickButton } from './ClickButton.tsx';
 import { ConnectionsPanel } from './ConnectionsPanel.tsx';
 import { CountInButton } from './CountInButton.tsx';
 import {
+  CHORD_NAMES,
+  DISPLAYS,
   FONT_SIZES,
+  VIEWS,
   defaultDeviceName,
   defaultDisplay,
   readCapo,
@@ -52,11 +54,9 @@ import {
 } from './device-settings.ts';
 import { DeviceNameField } from './DeviceNameField.tsx';
 import { DevicesPanel } from './DevicesPanel.tsx';
-import { DisplayPicker } from './DisplayPicker.tsx';
 import { formatSeconds } from '../../src/shared/format-seconds.ts';
 import { setSeconds, songSeconds } from './durations.ts';
 import { FadeOutButton } from './FadeOutButton.tsx';
-import { FontSizePicker } from './FontSizePicker.tsx';
 import { JumpTargets } from './JumpTargets.tsx';
 import { LeaderViewSwitcher } from './LeaderViewSwitcher.tsx';
 import { MessageBanner } from './MessageBanner.tsx';
@@ -72,6 +72,7 @@ import { SectionControls } from './SectionControls.tsx';
 import { jumpsMadeIn } from './section-names.ts';
 import { marksOf, sectionState } from './section-state.ts';
 import { connectToServer, type ServerConnection } from './server-connection.ts';
+import { SettingPicker } from './SettingPicker.tsx';
 import { Setup } from './Setup.tsx';
 import { SongHeading } from './SongHeading.tsx';
 import { SongStepButton } from './SongStepButton.tsx';
@@ -79,7 +80,6 @@ import { StageStatusLine } from './StageStatusLine.tsx';
 import { StopButton } from './StopButton.tsx';
 import { TimelineBoundary } from './TimelineBoundary.tsx';
 import { TimelineView } from './TimelineView.tsx';
-import { ViewPicker } from './ViewPicker.tsx';
 
 export function App() {
   const { role, socketPath } = pageRole(location.pathname);
@@ -89,71 +89,49 @@ export function App() {
   // goes by its role or its part.
   const [clientId] = useState(() => readClientId(deviceStorage(), role));
   const [deviceName, setDeviceName] = useState(() => readDeviceName(deviceStorage()) ?? '');
-  const onDeviceName = useCallback((typed: string) => {
+  const onDeviceName = (typed: string) => {
     setDeviceName(typed);
     storeDeviceName(deviceStorage(), typed);
-  }, []);
+  };
   useEffect(() => watchDeviceName(window, deviceStorage(), (name) => setDeviceName(name ?? '')), []);
   const battery = useBattery(!setup);
   // The band member's part, read once from the device and stored on every change, and the display
   // the device keeps for that part, read again for each part picked.
   const [part, setPart] = useState(() => readPart(deviceStorage()));
   const [display, setDisplay] = useState<Display | null>(() => (part === null ? null : readDisplay(deviceStorage(), part)));
-  const onPart = useCallback((picked: Part | null) => {
+  const onPart = (picked: Part | null) => {
     setPart(picked);
     storePart(deviceStorage(), picked);
     setDisplay(picked === null ? null : readDisplay(deviceStorage(), picked));
-  }, []);
-  const onDisplay = useCallback(
-    (picked: Display) => {
-      setDisplay(picked);
-      if (part !== null) storeDisplay(deviceStorage(), part, picked);
-    },
-    [part],
-  );
+  };
+  const onDisplay = (picked: Display) => {
+    setDisplay(picked);
+    if (part !== null) storeDisplay(deviceStorage(), part, picked);
+  };
   // The chart view's layout and text size, one each for the device whatever the part.
-  const [view, setView] = useState(() => readView(deviceStorage()));
-  const onView = useCallback((picked: View) => {
-    setView(picked);
-    storeView(deviceStorage(), picked);
-  }, []);
-  const [fontSize, setFontSize] = useState(() => readFontSize(deviceStorage()));
-  const onFontSize = useCallback((picked: FontSize) => {
-    setFontSize(picked);
-    storeFontSize(deviceStorage(), picked);
-  }, []);
+  const [view, onView] = useSetting(readView, storeView);
+  const [fontSize, onFontSize] = useSetting(readFontSize, storeFontSize);
   // The chord names, one for the device, and each song's capo, kept by its title as the name rule
   // reads it: read from the device the first time a song asks, and stored on every change.
-  const [chordNames, setChordNames] = useState(() => readChordNames(deviceStorage()));
-  const onChordNames = useCallback((picked: ChordNames) => {
-    setChordNames(picked);
-    storeChordNames(deviceStorage(), picked);
-  }, []);
+  const [chordNames, onChordNames] = useSetting(readChordNames, storeChordNames);
   const [capos, setCapos] = useState<ReadonlyMap<string, number>>(() => new Map());
   // The capos read from the device, each once.
   const stored = useRef(new Map<string, number>());
-  const capoOf = useCallback(
-    (title: string) => {
-      const key = nameKey(title);
-      const picked = capos.get(key);
-      if (picked !== undefined) return picked;
-      const held = stored.current.get(key) ?? readCapo(deviceStorage(), title);
-      stored.current.set(key, held);
-      return held;
-    },
-    [capos],
-  );
-  const onCapo = useCallback((title: string, capo: number) => {
+  const capoOf = (title: string) => {
+    const key = nameKey(title);
+    const picked = capos.get(key);
+    if (picked !== undefined) return picked;
+    const held = stored.current.get(key) ?? readCapo(deviceStorage(), title);
+    stored.current.set(key, held);
+    return held;
+  };
+  const onCapo = (title: string, capo: number) => {
     setCapos((held) => new Map(held).set(nameKey(title), capo));
     storeCapo(deviceStorage(), title, capo);
-  }, []);
+  };
 
   // The leader page's Setlist / Timeline choice, persisted per device; ignored on other pages.
-  const [leaderView, setLeaderView] = useState<LeaderView>(() => readLeaderView(deviceStorage()));
-  const onLeaderView = useCallback((picked: LeaderView) => {
-    setLeaderView(picked);
-    storeLeaderView(deviceStorage(), picked);
-  }, []);
+  const [leaderView, onLeaderView] = useSetting(readLeaderView, storeLeaderView);
 
   // The Auto-Lock tip, on the view-only page of a device that has not shown it yet. Read once, so it
   // stays for the visit once the device marks it shown.
@@ -169,14 +147,11 @@ export function App() {
   // it. The setup screen is the laptop's own, not a device on the stage.
   const hello: DeviceHello | null = setup ? null : { kind: 'hello', client: clientId, name: deviceName.trim() || defaultDeviceName(role, part), battery, dismissed };
   const { snapshot, connected, send, message } = useServer(socketPath, hello);
-  const onDismissMessage = useCallback(
-    (id: string) => {
-      setDismissed((held) => [...held, id]);
-      storeDismissedMessage(deviceStorage(), role, id);
-      send({ kind: 'dismissed', id });
-    },
-    [role, send],
-  );
+  const onDismissMessage = (id: string) => {
+    setDismissed((held) => [...held, id]);
+    storeDismissedMessage(deviceStorage(), role, id);
+    send({ kind: 'dismissed', id });
+  };
   useEffect(() => watchDismissedMessages(window, deviceStorage(), role, setDismissed), [role]);
   const shownMessage = message !== null && !dismissed.includes(message.id) ? message : null;
   // Held in the page's memory alone, not the device's storage as a dismissed message is: a reload
@@ -230,6 +205,16 @@ function deviceStorage(): DeviceStorage | undefined {
   } catch {
     return undefined;
   }
+}
+
+// A setting read once from the device, and stored on every change.
+function useSetting<T>(read: (storage: DeviceStorage | undefined) => T, store: (storage: DeviceStorage | undefined, value: T) => void) {
+  const [value, setValue] = useState(() => read(deviceStorage()));
+  const onPick = (picked: T) => {
+    setValue(picked);
+    store(deviceStorage(), picked);
+  };
+  return [value, onPick] as const;
 }
 
 // The leader page, the producer page or the view-only page, once the server has sent a snapshot. The
@@ -387,10 +372,10 @@ export function Page({
       <main className="chart-page" style={style}>
         {pageTop}
         {picker}
-        <DisplayPicker display={shownDisplay} onDisplay={onDisplay} />
-        {shownDisplay === 'chords-over-lyrics' && <ChordNamesPicker chordNames={chordNames} onChordNames={onChordNames} />}
-        <ViewPicker view={view} onView={onView} />
-        <FontSizePicker fontSize={fontSize} onFontSize={onFontSize} />
+        <SettingPicker name="display" label="Display" choices={DISPLAYS} value={shownDisplay} onPick={onDisplay} />
+        {shownDisplay === 'chords-over-lyrics' && <SettingPicker name="chord-names" label="Chord names" choices={CHORD_NAMES} value={chordNames} onPick={onChordNames} />}
+        <SettingPicker name="view" label="View" choices={VIEWS} value={view} onPick={onView} />
+        <SettingPicker name="font-size" label="Font size" choices={FONT_SIZES} value={fontSize} onPick={onFontSize} />
         {autoLockTip}
         {nameField}
         {live === 'not-connected' && <LiveNotConnected />}
@@ -443,7 +428,7 @@ export function Page({
           {role === 'leader' && <LeaderViewSwitcher leaderView={leaderView} onLeaderView={onLeaderView} />}
         </div>
       )}
-      <NowPlaying live={live} set={snapshot.set} now={now} jump={jump} countIn={countIn} countInNext={snapshot.countInNext} loop={loop} timings={snapshot.songTimings} position={snapshot.position} playing={playing} jumpsMade={snapshot.jumpsMade} jumpMakes={snapshot.jumpMakes} countInBeats={snapshot.countInBeats} passesLeft={snapshot.passesLeft} />
+      <NowPlaying {...snapshot} />
       {controlsLive && (
         <section className="transport" aria-label="Transport">
           <StopButton available={liveReady} send={send} />

@@ -1,5 +1,6 @@
 import { Fragment } from 'react';
 import type { PedalAction, PedalStatus } from '../../src/shared/setup.ts';
+import { ConnectionProblems } from './ConnectionsPanel.tsx';
 
 // The foot pedal on the setup screen: what the server made of the pedal config file, which switch
 // does what, the MIDI source the pedal hears and whether the Mac has it, and the MIDI monitor, which lists each message from
@@ -32,13 +33,7 @@ export function PedalSetup({ pedal }: { pedal: PedalStatus }) {
           File: <code>{pedal.configPath}</code>
         </p>
       )}
-      {pedal.problems.length > 0 && (
-        <ul className="pedal-problems">
-          {pedal.problems.map((problem, index) => (
-            <li key={index}>{problem}</li>
-          ))}
-        </ul>
-      )}
+      {pedal.problems.length > 0 && <ConnectionProblems problems={pedal.problems} className="pedal-problems" />}
       {pedal.mappings.length > 0 && (
         <ul className="pedal-mappings">
           {pedal.mappings.map((mapping) => (
@@ -64,13 +59,7 @@ export function PedalSetup({ pedal }: { pedal: PedalStatus }) {
       <p className="status pedal-source">
         {pedal.source === null ? 'No pedal source is named in the connections config, so the pedal hears nothing.' : `Pedal source: ${pedal.source}.`}
       </p>
-      {sourceProblems.length > 0 && (
-        <ul className="pedal-source-problems">
-          {sourceProblems.map((problem, index) => (
-            <li key={index}>{problem}</li>
-          ))}
-        </ul>
-      )}
+      {sourceProblems.length > 0 && <ConnectionProblems problems={sourceProblems} className="pedal-source-problems" />}
       <h3 className="midi-monitor-heading">MIDI monitor</h3>
       {pedal.monitor.length === 0 ? (
         <p className="status">Press a pedal switch to see its message.</p>

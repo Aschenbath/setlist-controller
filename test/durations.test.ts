@@ -216,7 +216,7 @@ const line = (markup: string, name: string) => text(new RegExp(`<p class="${name
 const all = (markup: string, name: string) => [...markup.matchAll(new RegExp(`<p class="${name}">(.*?)</p>`, 'g'))].map((match) => text(match[1]!));
 const panel = (changes: Partial<Snapshot> = {}) => {
   const { live, set, now, jump, countIn, countInNext, loop, songTimings, position, playing, jumpsMade, jumpMakes, countInBeats, passesLeft } = { ...SNAPSHOT, ...changes };
-  return renderToStaticMarkup(createElement(NowPlayingPanel, { live, set, now, jump, countIn, countInNext, loop, timings: songTimings, position, playing, jumpsMade, jumpMakes, countInBeats, passesLeft }));
+  return renderToStaticMarkup(createElement(NowPlayingPanel, { live, set, now, jump, countIn, countInNext, loop, songTimings, position, playing, jumpsMade, jumpMakes, countInBeats, passesLeft }));
 };
 
 describe('the durations a page shows', () => {

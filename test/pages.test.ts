@@ -139,7 +139,7 @@ const nowPlaying = (
   live: Snapshot['live'] = 'connected',
   loop: Snapshot['loop'] = null,
   countIn = false,
-) => renderToStaticMarkup(createElement(NowPlaying, { live, set: SET, now, jump, countIn, countInNext: undefined, loop, timings: {}, position: null, playing: false, jumpsMade: undefined, jumpMakes: undefined, countInBeats: undefined, passesLeft: undefined }));
+) => renderToStaticMarkup(createElement(NowPlaying, { live, set: SET, now, jump, countIn, countInNext: undefined, loop, songTimings: {}, position: null, playing: false, jumpsMade: undefined, jumpMakes: undefined, countInBeats: undefined, passesLeft: undefined }));
 // The text a page shows, without its markup.
 const text = (markup: string) => markup.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 // A pre-service check's problem lines, and the names under its Cannot match:, as the markup holds them.
@@ -175,7 +175,7 @@ describe('the now-playing block', () => {
   });
 
   it('shows no Next on the last section of a song with no End, and keeps the line in its place', () => {
-    const markup = renderToStaticMarkup(createElement(NowPlaying, { live: 'connected', set: NO_END_SET, now: NO_END_LAST, jump: null, countIn: false, countInNext: undefined, loop: null, timings: {}, position: null, playing: false, jumpsMade: undefined, jumpMakes: undefined, countInBeats: undefined, passesLeft: undefined }));
+    const markup = renderToStaticMarkup(createElement(NowPlaying, { live: 'connected', set: NO_END_SET, now: NO_END_LAST, jump: null, countIn: false, countInNext: undefined, loop: null, songTimings: {}, position: null, playing: false, jumpsMade: undefined, jumpMakes: undefined, countInBeats: undefined, passesLeft: undefined }));
     expect(text(markup)).not.toContain('Next');
     expect(text(nowPlaying(PLAYING, null))).toContain('Next');
     expect(markup).toContain('class="now-next"');
@@ -185,7 +185,7 @@ describe('the now-playing block', () => {
   // the section after the target, in the target's song, which the server sends.
   it("names the section after a count-in's target on the Next line, and the one after the playhead for a tap", () => {
     const markup = (set: SetList, section: number, next?: number | 'end') =>
-      renderToStaticMarkup(createElement(NowPlaying, { live: 'connected', set, now: onSection(1, 0), jump: { song: 1, section }, countIn: next !== undefined, countInNext: next, loop: null, timings: {}, position: null, playing: false, jumpsMade: undefined, jumpMakes: undefined, countInBeats: undefined, passesLeft: undefined }));
+      renderToStaticMarkup(createElement(NowPlaying, { live: 'connected', set, now: onSection(1, 0), jump: { song: 1, section }, countIn: next !== undefined, countInNext: next, loop: null, songTimings: {}, position: null, playing: false, jumpsMade: undefined, jumpMakes: undefined, countInBeats: undefined, passesLeft: undefined }));
     const nextLine = (set: SetList, section: number, next?: number | 'end') => text(/<p class="now-next">(.*?)<\/p>/.exec(markup(set, section, next))?.[1] ?? 'missing');
     expect(nextLine(COUNT_IN_SET, 1, 2)).toBe('Next Verse');
     expect(nextLine(COUNT_IN_SET, 2, 3)).toBe('Next Bridge');
@@ -887,7 +887,7 @@ describe("the setup screen's flags section", () => {
       'release_sample_feature on',
       'ops_sample_switch off',
     ]);
-    expect(markup).not.toContain('flag-problems');
+    expect(markup).not.toContain('connection-problems');
   });
 
   it('lists each problem with the features block under the flags', () => {
@@ -895,7 +895,7 @@ describe("the setup screen's flags section", () => {
     const markup = flagsOf({ flags: [OPS], problems });
 
     expect(text(markup)).toBe(`Flags ops_sample_switch Ops Off ${problems.join(' ')}`.replaceAll('"', '&quot;'));
-    expect([...markup.matchAll(/<li class="flag-problem">([^<]*)<\/li>/g)].map(([, problem = '']) => problem.replaceAll('&quot;', '"'))).toEqual(problems);
+    expect([...markup.matchAll(/<li class="connection-problem">([^<]*)<\/li>/g)].map(([, problem = '']) => problem.replaceAll('&quot;', '"'))).toEqual(problems);
   });
 
   it('says so when the registry holds no flag, with any problem still listed', () => {
