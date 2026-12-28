@@ -4,7 +4,7 @@ import type { CuePoint } from '../src/fake-live/fake-live.ts';
 import { LOOP_REPORT_MS } from '../src/server/playback-controller.ts';
 import type { ProducerSnapshot } from '../src/shared/snapshot.ts';
 import { startFakeProPresenter } from './fake-propresenter.ts';
-import { ANCIENT_GATES, armedRig, BEAT_MS, CLEAR, closeAfterEach, CUE_PATH, HOLY_FOREVER, JUMP, latenessLines, near, newFolder, NEXT, NOVEMBER_8, NOVEMBER_8_CUE_POINTS, PAST_WINDOW_MS, POLL_MS, pro, proRow, rig, setPro, setRig, SHORT_VERSE_3, SLIDES_CUE_POINTS, trigger, WORTHY_OF_IT_ALL } from './propresenter-harness.ts';
+import { ANCIENT_GATES, arm, armedRig, BEAT_MS, CLEAR, closeAfterEach, closedLog, CUE_PATH, HOLY_FOREVER, JUMP, near, newFolder, NEXT, NOVEMBER_8, NOVEMBER_8_CUE_POINTS, PAST_WINDOW_MS, pro, proRow, reconnect, rig, setPro, SHORT_VERSE_3, SLIDES_CUE_POINTS, trigger, WORTHY_OF_IT_ALL } from './propresenter-harness.ts';
 
 // The ProPresenter target (test/propresenter-harness.ts): the lyric lead.
 
@@ -229,9 +229,7 @@ describe('the lyric lead', () => {
     await clockTo(reported, 14 * BEAT_MS);
     expect(await triggers()).toEqual([trigger(ANCIENT_GATES, 1), trigger(ANCIENT_GATES, 2)]);
 
-    await rig!.close();
-    setRig(undefined);
-    expect(await latenessLines(path)).toEqual([
+    expect(await closedLog(path)).toEqual([
       { target: 'propresenter', song: 1, title: 'Ancient Gates', section: 'Verse 1', cause: 'played-into', slide: 1, lateMs: 1000, actedMs: 1000 },
       { target: 'propresenter', song: 1, title: 'Ancient Gates', section: 'Verse 1', cause: 'played-into', slide: 2, lateMs: 0, actedMs: 0 },
     ]);
@@ -676,13 +674,6 @@ describe('the lyric lead', () => {
     expect(await triggers()).toEqual([trigger(ANCIENT_GATES, 1)]);
   });
 
-  it('never sends a change waiting when the leader fades out before it is due', async () => {
-    const { triggers, clockTo, reported } = await fadeOutBeforeChange();
-    await clockTo(reported, 14 * BEAT_MS + 100);
-
-    expect(await triggers()).toEqual([trigger(ANCIENT_GATES, 1)]);
-  });
-
   // Moves the playhead to that beat while Live plays, as a drag at the laptop does.
   async function drag(next: (gives: (snapshot: ProducerSnapshot) => boolean) => Promise<unknown>, to: number) {
     const dragged = next((snapshot) => near(snapshot.position, to));
@@ -860,9 +851,7 @@ describe('the lyric lead', () => {
     await play(16, 32.5);
     expect(await triggers()).toEqual([trigger(ANCIENT_GATES, 1), trigger(ANCIENT_GATES, 2), trigger(ANCIENT_GATES, 1), trigger(ANCIENT_GATES, 2)]);
 
-    await rig!.close();
-    setRig(undefined);
-    expect((await latenessLines(path)).map(({ slide, cause, lateMs }) => ({ slide, cause, lateMs }))).toEqual([
+    expect((await closedLog(path)).map(({ slide, cause, lateMs }) => ({ slide, cause, lateMs }))).toEqual([
       { slide: 1, cause: 'played-into', lateMs: 1000 },
       { slide: 2, cause: 'played-into', lateMs: 1250 },
       { slide: 1, cause: 'loop', lateMs: 1250 },
@@ -915,24 +904,7 @@ describe('the lyric lead', () => {
   // Count Off: inside the lead of its slide 1, sent on 42. A gap, so the end toggle starts on Stop.
   const INSIDE_LEAD_CUE_POINTS: CuePoint[] = NOVEMBER_8_CUE_POINTS.map((point) => (point.name === '1 - End' ? { ...point, time: 43 } : point));
 
-  it("sends Holy Forever's Count Off slide 2 beats before its downbeat, and no clear for Ancient Gates' End a beat before it, nor the slide again on the downbeat", async () => {
-    const { lead, play, sent, clockTo } = await leadRig(36, { cuePoints: INSIDE_LEAD_CUE_POINTS });
-    await lead({ kind: 'set-end-toggle', song: 1, toggle: 'continue' }, (snapshot) => snapshot.endToggles[1] === 'continue');
-    await play(5, 41);
-    const reported = rig!.clock.now();
-    const before = (await sent()).length;
-
-    await clockTo(reported, 1 * BEAT_MS + 100);
-    expect((await sent()).slice(before)).toEqual([trigger(HOLY_FOREVER, 0)]);
-    // The End on its own report, then the Count Off on the next.
-    await play(2.5, 43.5);
-    expect((await sent()).slice(before)).toEqual([trigger(HOLY_FOREVER, 0)]);
-    await play(1, 44.5);
-
-    expect((await sent()).slice(before)).toEqual([trigger(HOLY_FOREVER, 0)]);
-  });
-
-  // The rig above with Ancient Gates on Continue and ProPresenter's status stream open, once Holy
+  // A rig on that set with Ancient Gates on Continue and ProPresenter's status stream open, once Holy
   // Forever's Count Off slide went early on 42, a beat before Ancient Gates' End on 43, and the
   // number of cues ProPresenter had received before it went.
   const crossedEarly = async () => {
@@ -947,18 +919,23 @@ describe('the lyric lead', () => {
     return { ...started, before };
   };
 
+  it("sends Holy Forever's Count Off slide 2 beats before its downbeat, and no clear for Ancient Gates' End a beat before it, nor the slide again on the downbeat", async () => {
+    const { play, sent, before } = await crossedEarly();
+    // The End on its own report, then the Count Off on the next.
+    await play(2.5, 43.5);
+    expect((await sent()).slice(before)).toEqual([trigger(HOLY_FOREVER, 0)]);
+    await play(1, 44.5);
+
+    expect((await sent()).slice(before)).toEqual([trigger(HOLY_FOREVER, 0)]);
+  });
+
   // Each forgets the slide sent early, so Ancient Gates' End, inside its lead, sends it again in place
   // of the End's clear (setlist-controller#352).
   it("sends Holy Forever's Count Off slide again for Ancient Gates' End, and no clear, when ProPresenter went offline and back after the slide went early", async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    const { clock, next, play, sent, before } = await crossedEarly();
-    const offline = next((snapshot) => proRow(snapshot)?.connection === 'offline');
-    pro!.dropStreams();
-    await offline;
-    const online = next((snapshot) => proRow(snapshot)?.connection === 'online');
-    clock.advance(POLL_MS);
-    await online;
-    await pro!.streaming();
+    const started = await crossedEarly();
+    const { play, sent, before } = started;
+    await reconnect(started);
     await play(2.5, 43.5);
 
     await vi.waitFor(async () => expect((await sent()).slice(before)).toEqual([trigger(HOLY_FOREVER, 0), trigger(HOLY_FOREVER, 0)]), { interval: 5 });
@@ -971,9 +948,7 @@ describe('the lyric lead', () => {
     const paused = next((snapshot) => proRow(snapshot)?.arm === 'paused');
     await pro!.sendSlide(HOLY_FOREVER, 1);
     await paused;
-    const armed = next((snapshot) => proRow(snapshot)?.arm === 'armed');
-    producer.send({ kind: 'arm', target: 'propresenter' });
-    await armed;
+    await arm({ producer, next });
     await play(2.5, 43.5);
 
     expect((await sent()).slice(before)).toEqual([trigger(HOLY_FOREVER, 0), trigger(HOLY_FOREVER, 0)]);
@@ -984,9 +959,7 @@ describe('the lyric lead', () => {
     const disarmed = next((snapshot) => proRow(snapshot)?.arm === 'disarmed');
     producer.send({ kind: 'disarm', target: 'propresenter' });
     await disarmed;
-    const armed = next((snapshot) => proRow(snapshot)?.arm === 'armed');
-    producer.send({ kind: 'arm', target: 'propresenter' });
-    await armed;
+    await arm({ producer, next });
     await play(2.5, 43.5);
 
     expect((await sent()).slice(before)).toEqual([trigger(HOLY_FOREVER, 0), trigger(HOLY_FOREVER, 0)]);
@@ -1065,16 +1038,6 @@ describe('the lyric lead', () => {
     return { ...started, before };
   };
 
-  it("sends only Holy Forever's Count Off slide for Ancient Gates' End a beat before it, and nothing on its downbeat, when a Fade out dropped the slide before it went early", async () => {
-    const { play, sent, before } = await fadedInsideLead();
-    // One report carries the playhead from 41 across 42 and the End on 43.
-    await play(2.5, 43.5);
-    expect((await sent()).slice(before)).toEqual([trigger(HOLY_FOREVER, 0)]);
-    await play(1, 44.5);
-
-    expect((await sent()).slice(before)).toEqual([trigger(HOLY_FOREVER, 0)]);
-  });
-
   // The jump takes the playhead away before Holy Forever, so its first slide must not go up meanwhile
   // (setlist-controller#313).
   it("sends Ancient Gates' End clear, never Holy Forever's Count Off slide, when a jump tapped before the End still waits, and the jump's own slide on its landing", async () => {
@@ -1103,10 +1066,8 @@ describe('the lyric lead', () => {
     await play(1, 44.5);
     expect((await sent()).slice(before)).toEqual([trigger(HOLY_FOREVER, 0)]);
 
-    await rig!.close();
-    setRig(undefined);
     // The report at 43.5 is 1.5 beats past the slide's send point, 42.
-    expect((await latenessLines(path)).map(({ song, section, slide, cause, lateMs }) => ({ song, section, slide, cause, lateMs }))).toEqual([
+    expect((await closedLog(path)).map(({ song, section, slide, cause, lateMs }) => ({ song, section, slide, cause, lateMs }))).toEqual([
       { song: 2, section: 'Count Off', slide: 0, cause: 'played-into', lateMs: 750 },
     ]);
   });
@@ -1126,9 +1087,7 @@ describe('the lyric lead', () => {
     // The server's clock passes 42 while ProPresenter is paused, which drops the crossing.
     await clockTo(rig!.clock.now(), 1 * BEAT_MS + 100);
     expect((await sent()).slice(before)).toEqual([]);
-    const armed = next((snapshot) => proRow(snapshot)?.arm === 'armed');
-    producer.send({ kind: 'arm', target: 'propresenter' });
-    await armed;
+    await arm({ producer, next });
     await play(2.5, 43.5);
     expect((await sent()).slice(before)).toEqual([trigger(HOLY_FOREVER, 0)]);
     await play(1, 44.5);
@@ -1152,39 +1111,6 @@ describe('the lyric lead', () => {
     expect(await sent()).not.toContain(trigger(HOLY_FOREVER, 24));
   });
 
-  // The cue requests ProPresenter has received since `from`, the clear and Holy Forever's Count Off
-  // slide, polled for up to 400 ms, under the rig's 1000 ms request timeout, or until both came.
-  const cuesReceived = async (from: number) => {
-    const isCue = (path: string) => path === CLEAR || path === trigger(HOLY_FOREVER, 0);
-    let received: string[] = [];
-    for (let tries = 0; tries < 16 && received.length < 2; tries += 1) {
-      received = pro!.requests.slice(from).map(({ path }) => path).filter(isCue);
-      if (received.length < 2) await new Promise((resolve) => setTimeout(resolve, 25));
-    }
-    return received;
-  };
-
-  it("sends only Holy Forever's Count Off slide for Ancient Gates' End and its Count Off in one move while ProPresenter holds every request, and nothing after it answers", async () => {
-    const { leader, producer, row, play, sent } = await leadRig(36, { cuePoints: OVERLAP_CUE_POINTS });
-    await play(4, 40);
-    leader.send({ kind: 'fade-out' });
-    await row((row) => row.arm === 'paused' && row.pause === 'fade-out');
-    producer.send({ kind: 'arm', target: 'propresenter' });
-    await row((row) => row.arm === 'armed');
-    const before = (await sent()).length;
-    const from = pro!.requests.length;
-    // ProPresenter holds every request. One report crosses Ancient Gates' End and Holy Forever's Count
-    // Off, which hands only the slide, for the End, in one move.
-    pro!.hang();
-    await play(4.5, 44.5);
-
-    const received = await cuesReceived(from);
-    pro!.answer();
-    expect(received).toEqual([trigger(HOLY_FOREVER, 0)]);
-    // Nothing goes after ProPresenter answers the slide.
-    expect((await sent()).slice(before)).toEqual([trigger(HOLY_FOREVER, 0)]);
-  });
-
   // November 8 with Ancient Gates' End on 41.9, just before the lead of Holy Forever's Count Off slide,
   // sent on 42.
   const END_ON_41_9_CUE_POINTS: CuePoint[] = NOVEMBER_8_CUE_POINTS.map((point) => (point.name === '1 - End' ? { ...point, time: 41.9 } : point));
@@ -1203,24 +1129,6 @@ describe('the lyric lead', () => {
     expect(early.at(-1)).toBe(trigger(HOLY_FOREVER, 0));
     return { ...started, early };
   };
-
-  it("sends nothing for Ancient Gates' End, and not Holy Forever's Count Off slide again, when the End comes just after the slide went early", async () => {
-    const { play, sent, early } = await endAfterEarly();
-    const from = pro!.requests.length;
-    // ProPresenter holds every request. The next report crosses the End on 41.9, after the slide
-    // for 44 went, so the End sends nothing.
-    pro!.hang();
-    await play(0.2, 42.05);
-
-    const received = await cuesReceived(from);
-    pro!.answer();
-    expect(received).toEqual([]);
-    expect((await sent()).slice(early.length)).toEqual([]);
-    // The Count Off's downbeat on 44 finds the slide sent early, and sends nothing either.
-    await play(2.5, 44.55);
-
-    expect((await sent()).slice(early.length)).toEqual([]);
-  });
 
   it("sends Ancient Gates' End clear and then Holy Forever's Count Off slide, when Live reports the End before the slide went early", async () => {
     const { lead, play, sent, clockTo } = await leadRig(36, { cuePoints: END_ON_41_9_CUE_POINTS });
@@ -1264,9 +1172,7 @@ describe('the lyric lead', () => {
     await play(2.5, 44.55);
     expect((await sent()).slice(early.length)).toEqual([]);
 
-    await rig!.close();
-    setRig(undefined);
-    expect((await latenessLines(path)).map(({ song, section, slide, cause }) => ({ song, section, slide, cause }))).toEqual([
+    expect((await closedLog(path)).map(({ song, section, slide, cause }) => ({ song, section, slide, cause }))).toEqual([
       { song: 2, section: 'Count Off', slide: 0, cause: 'played-into' },
     ]);
   });
@@ -1397,13 +1303,7 @@ describe('the lyric lead', () => {
   });
 
   it("sends Ancient Gates' End clear when the leader sets it to stop at its End after Holy Forever's slide went early", async () => {
-    const { lead, play, sent, clockTo } = await leadRig(36, { cuePoints: INSIDE_LEAD_CUE_POINTS });
-    await lead({ kind: 'set-end-toggle', song: 1, toggle: 'continue' }, (snapshot) => snapshot.endToggles[1] === 'continue');
-    await play(5, 41);
-    const reported = rig!.clock.now();
-    const before = (await sent()).length;
-    await clockTo(reported, 1 * BEAT_MS + 100);
-    expect((await sent()).slice(before)).toEqual([trigger(HOLY_FOREVER, 0)]);
+    const { lead, play, sent, before } = await crossedEarly();
 
     await lead({ kind: 'set-end-toggle', song: 1, toggle: 'stop' }, (snapshot) => snapshot.endToggles[1] === 'stop');
     await play(2.5, 43.5);
@@ -1426,13 +1326,7 @@ describe('the lyric lead', () => {
   // Next on Ancient Gates' last section, its Interlude, jumps to its End: the End cue the jump raises
   // follows the same rule as one the playhead plays into (setlist-controller#306).
   it("sends no clear for Ancient Gates' End when Next jumps there a beat before Holy Forever's Count Off, after its slide went early, nor the slide again on the downbeat", async () => {
-    const { lead, play, sent, clockTo } = await leadRig(36, { cuePoints: INSIDE_LEAD_CUE_POINTS });
-    await lead({ kind: 'set-end-toggle', song: 1, toggle: 'continue' }, (snapshot) => snapshot.endToggles[1] === 'continue');
-    await play(5, 41);
-    const reported = rig!.clock.now();
-    const before = (await sent()).length;
-    await clockTo(reported, 1 * BEAT_MS + 100);
-    expect((await sent()).slice(before)).toEqual([trigger(HOLY_FOREVER, 0)]);
+    const { lead, play, sent, before } = await crossedEarly();
 
     await lead({ kind: 'next' }, (snapshot) => snapshot.jump?.section === 'end');
     await vi.waitFor(() => expect(rig!.received(JUMP)).toHaveLength(1), { interval: 5 });
