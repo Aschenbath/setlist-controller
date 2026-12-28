@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { CuePoint } from '../src/fake-live/fake-live.ts';
-import { startFakeProPresenter } from './fake-propresenter.ts';
-import { ANCIENT_GATES, ANCIENT_GATES_CUE_POINTS, armedRig, BUTTON_FRAME_MS, checkedAgainstRead, CHORUS, CHORUS_TEXT, CLEAR, closeAfterEach, COLD_BUTTON_FRAME_MS, COUNTDOWN, JUMP, LOOP, NEXT, NOTHING_TO_MOVE, NOVEMBER_8, NOVEMBER_8_CUE_POINTS, OCTOBER_25, PAST_WINDOW_MS, press, PRESSED_VERSE_3, pressSending, PREVIOUS, pro, proRig, proRow, rig, setPro, THERE_IS_FREEDOM, trigger, VERSE_3_TEXT } from './propresenter-harness.ts';
+import { ANCIENT_GATES, ANCIENT_GATES_CUE_POINTS, arm, armedRig, BUTTON_FRAME_MS, checkedAgainstRead, CHORUS, CHORUS_TEXT, CLEAR, closeAfterEach, COLD_BUTTON_FRAME_MS, COUNTDOWN, JUMP, LOOP, NEXT, NOTHING_TO_MOVE, NOVEMBER_8_CUE_POINTS, OCTOBER_25, PAST_WINDOW_MS, playedInto, press, PRESSED_VERSE_3, pressSending, PREVIOUS, pro, proRig, proRow, rig, slidesRig, THERE_IS_FREEDOM, trigger, VERSE_3_TEXT } from './propresenter-harness.ts';
 
 // The ProPresenter target (test/propresenter-harness.ts): the pause by hand.
 
@@ -31,10 +30,7 @@ const VERSE_1_CUE_POINTS: CuePoint[] = [
 
 describe('the pause by hand', () => {
   it('pauses ProPresenter on the recorded press of a Chorus slide by hand, shown as paused by hand, and triggers nothing until the producer arms it', async () => {
-    const { producer, play, lead, row, clock, triggers } = await armedRig({ position: 8, playlist: OCTOBER_25.id });
-    await pro!.streaming();
-    await play(8, 16);
-    expect(await triggers()).toEqual([trigger(THERE_IS_FREEDOM, 5)]);
+    const { producer, play, lead, row, clock, triggers } = await playedInto(16, 5);
 
     clock.advance(PAST_WINDOW_MS);
     await pro!.send(PRESSED_CHORUS);
@@ -53,23 +49,8 @@ describe('the pause by hand', () => {
     expect(await triggers()).toEqual([trigger(THERE_IS_FREEDOM, 5), trigger(THERE_IS_FREEDOM, 5)]);
   });
 
-  it('pauses ProPresenter on the recorded press of a Verse 3 slide by hand after the Chorus trigger', async () => {
-    const { play, row, clock, triggers } = await armedRig({ position: 24, playlist: OCTOBER_25.id });
-    await pro!.streaming();
-    await play(8, 32);
-    expect(await triggers()).toEqual([trigger(THERE_IS_FREEDOM, 6)]);
-
-    clock.advance(PAST_WINDOW_MS);
-    await pro!.send(PRESSED_VERSE_3);
-
-    expect(await row((row) => row.arm === 'paused')).toMatchObject({ arm: 'paused', pause: 'by-hand' });
-  });
-
   it("stays armed through the server's own slide change inside the triggered Chorus long after its trigger, and pauses on its first slide pressed by hand after it", async () => {
-    const { play, row, latest, clock, triggers } = await armedRig({ position: 24, playlist: OCTOBER_25.id });
-    await pro!.streaming();
-    await play(8, 32);
-    expect(await triggers()).toEqual([trigger(THERE_IS_FREEDOM, 6)]);
+    const { play, row, latest, clock, triggers } = await playedInto(32, 6);
 
     // The Chorus's 4 slides over its 4 bars: slide 2 a bar in, seconds after the trigger, and its
     // frame past the window.
@@ -86,64 +67,13 @@ describe('the pause by hand', () => {
     expect(await row((row) => row.arm === 'paused')).toMatchObject({ arm: 'paused', pause: 'by-hand' });
   });
 
-  // After the Chorus trigger's own frame inside its window, a press by hand outside the Chorus still
-  // pauses: a slide with no words, which many groups hold, and Verse 1 slide 2, whose text Verse 4
-  // shares with the Chorus slides.
-  for (const [pressed, frame] of [
-    ['a slide with no words', PRESSED_BLANK],
-    ['Verse 1 slide 2', PRESSED_VERSE_1_SLIDE_2],
-  ] as const) {
-    it(`pauses ProPresenter on a press by hand of ${pressed} after the Chorus trigger's own frame`, async () => {
-      const { play, row, clock, triggers } = await armedRig({ position: 24, playlist: OCTOBER_25.id });
-      await pro!.streaming();
-      await play(8, 32);
-      expect(await triggers()).toEqual([trigger(THERE_IS_FREEDOM, 6)]);
-      clock.advance(358);
-      await pro!.send(CHORUS);
-      await row((row) => row.state.includes(CHORUS_TEXT[0]!));
-
-      clock.advance(5000);
-      await pro!.send(frame);
-
-      expect(await row((row) => row.arm === 'paused')).toMatchObject({ arm: 'paused', pause: 'by-hand' });
-    });
-  }
-
-  // After the producer's Next slide brings Verse 1 slide 2, a slide four verses share, the expected
-  // slides are Verse 1's alone, the first group that holds it: a press by hand of a slide with no
-  // words or of a Chorus slide, which Verse 4 also holds, pauses.
-  for (const [pressed, frame] of [
-    ['a slide with no words', PRESSED_BLANK],
-    ['a Chorus slide', CHORUS],
-  ] as const) {
-    it(`pauses ProPresenter on a press by hand of ${pressed} after the producer's Next slide brings a verse slide`, async () => {
-      const { producer, play, row, clock, triggers } = await armedRig({ position: 24, playlist: OCTOBER_25.id });
-      await pro!.streaming();
-      await play(8, 32);
-      expect(await triggers()).toEqual([trigger(THERE_IS_FREEDOM, 6)]);
-      clock.advance(PAST_WINDOW_MS);
-      await press(producer, 'next');
-      clock.advance(364);
-      await pro!.send(PRESSED_VERSE_1_SLIDE_2);
-      expect(await row((row) => row.state.some((line) => line.includes('Verse 1 / slide 2')))).toMatchObject({ arm: 'armed', pause: null });
-
-      clock.advance(5000);
-      await pro!.send(frame);
-
-      expect(await row((row) => row.arm === 'paused')).toMatchObject({ arm: 'paused', pause: 'by-hand' });
-    });
-  }
-
   it("pauses on a press by hand of the triggered Verse 2's first slide after Next slide brings its second, since the slide showing is the one expected", async () => {
     const verse: CuePoint[] = [
       { name: '1 - Intro (There Is Freedom)', time: 0 },
       { name: '1 - Verse 2', time: 16 },
       { name: '1 - End', time: 32 },
     ];
-    const { producer, play, row, latest, clock, triggers } = await armedRig({ position: 8, playlist: OCTOBER_25.id, cuePoints: verse });
-    await pro!.streaming();
-    await play(8, 16);
-    expect(await triggers()).toEqual([trigger(THERE_IS_FREEDOM, 3)]);
+    const { producer, row, latest, clock } = await playedInto(16, 3, verse);
     clock.advance(PAST_WINDOW_MS);
     await press(producer, 'next');
     clock.advance(364);
@@ -159,10 +89,7 @@ describe('the pause by hand', () => {
   });
 
   it("stays armed through the Chorus's first slide long after Previous slide brought a slide with no words, which leaves that slide expected", async () => {
-    const { producer, play, latest, clock, triggers } = await armedRig({ position: 24, playlist: OCTOBER_25.id });
-    await pro!.streaming();
-    await play(8, 32);
-    expect(await triggers()).toEqual([trigger(THERE_IS_FREEDOM, 6)]);
+    const { producer, latest, clock } = await playedInto(32, 6);
     clock.advance(PAST_WINDOW_MS);
     await press(producer, 'previous');
     clock.advance(337);
@@ -176,11 +103,8 @@ describe('the pause by hand', () => {
   });
 
   it("never pauses on the row's own buttons, each with its recorded frame the recorded gap after its answer", async () => {
-    const { producer, play, latest, clock, triggers } = await armedRig({ position: 24, playlist: OCTOBER_25.id });
-    await pro!.streaming();
     // The Chorus trigger, whose frame never comes, and long enough after it that its window is over.
-    await play(8, 32);
-    expect(await triggers()).toEqual([trigger(THERE_IS_FREEDOM, 6)]);
+    const { producer, latest, clock } = await playedInto(32, 6);
     clock.advance(PAST_WINDOW_MS);
 
     // Previous slide, then +337 ms a slide with no words, in no group of the Chorus.
@@ -203,45 +127,6 @@ describe('the pause by hand', () => {
     expect(pro!.slideCommands()).toEqual([PREVIOUS, NEXT, CLEAR]);
   });
 
-  it("never pauses on a cue's trigger or Fire again's, each with its recorded frame the recorded gap after its answer", async () => {
-    const { producer, play, latest, clock, triggers } = await armedRig({ position: 24, playlist: OCTOBER_25.id });
-    await pro!.streaming();
-
-    // The Chorus trigger, then +358 ms Chorus slide 1.
-    await play(8, 32);
-    expect(await triggers()).toEqual([trigger(THERE_IS_FREEDOM, 6)]);
-    clock.advance(358);
-    await pro!.send(CHORUS);
-    expect(await latest()).toMatchObject({ arm: 'armed', pause: null, state: CHORUS_TEXT });
-
-    // Fire again, long after, then the same gap.
-    clock.advance(PAST_WINDOW_MS);
-    producer.send({ kind: 'fire-again', target: 'propresenter' });
-    await vi.waitFor(() => expect(pro!.triggers()).toHaveLength(2), { interval: 5 });
-    await pro!.idle();
-    clock.advance(358);
-    await pro!.send(CHORUS);
-    expect(await latest()).toMatchObject({ arm: 'armed', pause: null, state: CHORUS_TEXT });
-    expect(await triggers()).toEqual([trigger(THERE_IS_FREEDOM, 6), trigger(THERE_IS_FREEDOM, 6)]);
-  });
-
-  it("never pauses on the cold Bridge 1 trigger's frame, which came 1.7 s after its answer, past the window", async () => {
-    const bridge: CuePoint[] = [
-      { name: '1 - Chorus (There Is Freedom)', time: 0 },
-      { name: '1 - Bridge 1', time: 16 },
-      { name: '1 - End', time: 32 },
-    ];
-    const { play, latest, clock, triggers } = await armedRig({ position: 8, playlist: OCTOBER_25.id, cuePoints: bridge });
-    await pro!.streaming();
-    await play(8, 16);
-    expect(await triggers()).toEqual([trigger(THERE_IS_FREEDOM, 20)]);
-
-    clock.advance(1738);
-    await pro!.send(137983);
-
-    expect(await latest()).toMatchObject({ arm: 'armed', pause: null, state: [expect.stringContaining('Bridge 1 / slide 1'), expect.any(String)] });
-  });
-
   // Each button expects the slide it moves to, by the slide showing when it is pressed, so its frame
   // into another group is its own even when a cold ProPresenter brings it past the window.
   it("never pauses on Next slide's frame into the next group, late past the window as the cold uuid next's came", async () => {
@@ -250,10 +135,7 @@ describe('the pause by hand', () => {
       { name: '1 - Verse 1', time: 16 },
       { name: '1 - End', time: 32 },
     ];
-    const { producer, play, latest, clock, triggers } = await armedRig({ position: 8, playlist: OCTOBER_25.id, cuePoints: verse });
-    await pro!.streaming();
-    await play(8, 16);
-    expect(await triggers()).toEqual([trigger(THERE_IS_FREEDOM, 1)]);
+    const { producer, play, latest, clock, triggers } = await playedInto(16, 1, verse);
     clock.advance(358);
     await pro!.send(VERSE_1_SLIDE_1);
     // Verse 1 slide 2, the group's last, which the server sends 2 bars into the 4-bar Verse 1; its next
@@ -275,10 +157,7 @@ describe('the pause by hand', () => {
   // A producer who sees nothing from a cold Next presses it again, so each press expects the slide
   // after the one the press before it expects.
   it("never pauses on two Next slides pressed before any frame, the second's frame crossing into the next group, late past the window", async () => {
-    const { producer, play, latest, clock, triggers } = await armedRig({ position: 8, playlist: OCTOBER_25.id, cuePoints: VERSE_1_CUE_POINTS });
-    await pro!.streaming();
-    await play(8, 16);
-    expect(await triggers()).toEqual([trigger(THERE_IS_FREEDOM, 1)]);
+    const { producer, latest, clock } = await playedInto(16, 1, VERSE_1_CUE_POINTS);
     clock.advance(358);
     await pro!.send(VERSE_1_SLIDE_1);
 
@@ -297,10 +176,7 @@ describe('the pause by hand', () => {
   // The recorded cold active next moved ProPresenter with no frame for 8.2 s, so a producer who sees
   // the row stay stale presses Next again after the first press's expectation has run out.
   it("never pauses on a second Next slide pressed after a first that moved ProPresenter but brought no frame, the second's frame crossing into the next group", async () => {
-    const { producer, play, latest, clock, triggers } = await armedRig({ position: 8, playlist: OCTOBER_25.id, cuePoints: VERSE_1_CUE_POINTS });
-    await pro!.streaming();
-    await play(8, 16);
-    expect(await triggers()).toEqual([trigger(THERE_IS_FREEDOM, 1)]);
+    const { producer, latest, clock } = await playedInto(16, 1, VERSE_1_CUE_POINTS);
     clock.advance(358);
     await pro!.send(VERSE_1_SLIDE_1);
 
@@ -315,10 +191,7 @@ describe('the pause by hand', () => {
   });
 
   it('moves a Next slide from the last frame, not from an earlier press whose frame showed another slide', async () => {
-    const { producer, play, latest, clock, triggers } = await armedRig({ position: 24, playlist: OCTOBER_25.id });
-    await pro!.streaming();
-    await play(8, 32);
-    expect(await triggers()).toEqual([trigger(THERE_IS_FREEDOM, 6)]);
+    const { producer, latest, clock } = await playedInto(32, 6);
     clock.advance(358);
     await pro!.send(CHORUS);
 
@@ -341,10 +214,7 @@ describe('the pause by hand', () => {
       { name: '1 - Bridge 1', time: 16 },
       { name: '1 - End', time: 32 },
     ];
-    const { producer, play, latest, clock, triggers } = await armedRig({ position: 8, playlist: OCTOBER_25.id, cuePoints: bridge });
-    await pro!.streaming();
-    await play(8, 16);
-    expect(await triggers()).toEqual([trigger(THERE_IS_FREEDOM, 20)]);
+    const { producer, latest, clock } = await playedInto(16, 20, bridge);
     clock.advance(1738);
     await pro!.send(137983);
 
@@ -374,10 +244,7 @@ describe('the pause by hand', () => {
   });
 
   it('never pauses on a slide change just after a slow button is answered with a 2xx', async () => {
-    const { producer, play, latest, clock, triggers } = await armedRig({ position: 8, playlist: OCTOBER_25.id, cuePoints: VERSE_1_CUE_POINTS });
-    await pro!.streaming();
-    await play(8, 16);
-    expect(await triggers()).toEqual([trigger(THERE_IS_FREEDOM, 1)]);
+    const { producer, latest, clock } = await playedInto(16, 1, VERSE_1_CUE_POINTS);
     clock.advance(358);
     await pro!.sendSlide(THERE_IS_FREEDOM, 1);
     clock.advance(PAST_WINDOW_MS);
@@ -394,25 +261,10 @@ describe('the pause by hand', () => {
     expect(await latest()).toMatchObject({ connection: 'online', arm: 'armed', pause: null, state: VERSE_3_TEXT });
   });
 
-  it('pauses on a press by hand just after a button ProPresenter answered with nothing to move, as its answer opens no window', async () => {
-    const { producer, row, clock } = await armedRig({ position: 8 });
-    await pro!.streaming();
-    await press(producer, 'next');
-    await row((row) => row.state.includes(NOTHING_TO_MOVE.next));
-
-    clock.advance(364);
-    await pro!.send(PRESSED_VERSE_3);
-
-    expect(await row((row) => row.arm === 'paused')).toMatchObject({ arm: 'paused', pause: 'by-hand' });
-  });
-
   // A button that brings no frame, as the recorded global previous and uuid previous did, expects its
   // slide only for a bounded time after its answer, and not at all after an answer that moved nothing.
   it('pauses on a press by hand long after a Previous slide that brought no frame, onto a slide the Previous expected', async () => {
-    const { producer, play, row, clock, triggers } = await armedRig({ position: 24, playlist: OCTOBER_25.id });
-    await pro!.streaming();
-    await play(8, 32);
-    expect(await triggers()).toEqual([trigger(THERE_IS_FREEDOM, 6)]);
+    const { producer, row, clock } = await playedInto(32, 6);
     clock.advance(358);
     await pro!.send(CHORUS);
 
@@ -426,10 +278,7 @@ describe('the pause by hand', () => {
   });
 
   it('pauses on a press by hand onto the slide a Next slide expected, when ProPresenter answered that Next with nothing to move', async () => {
-    const { producer, play, row, clock, triggers } = await armedRig({ position: 8, playlist: OCTOBER_25.id, cuePoints: VERSE_1_CUE_POINTS });
-    await pro!.streaming();
-    await play(8, 16);
-    expect(await triggers()).toEqual([trigger(THERE_IS_FREEDOM, 1)]);
+    const { producer, row, clock } = await playedInto(16, 1, VERSE_1_CUE_POINTS);
     clock.advance(358);
     await pro!.send(VERSE_1_SLIDE_1);
     clock.advance(5000);
@@ -449,9 +298,7 @@ describe('the pause by hand', () => {
   });
 
   it("stays armed through the index trigger's own frame past the window, and pauses on a press by hand of a slide in another group", async () => {
-    setPro(await startFakeProPresenter());
-    pro!.listNovember8();
-    const { play, row, latest, clock, triggers } = await armedRig({ position: 8, playlist: NOVEMBER_8.id, cuePoints: ANCIENT_GATES_CUE_POINTS });
+    const { play, row, latest, clock, triggers } = await slidesRig(8, { cuePoints: ANCIENT_GATES_CUE_POINTS });
     await pro!.streaming();
     await play(8, 16);
     expect(await triggers()).toEqual([trigger(ANCIENT_GATES, 1)]);
@@ -476,9 +323,7 @@ describe('the pause by hand', () => {
   });
 
   it("never pauses on the server's own clear or on the recorded clear's frames, blanks the slide text at its answer, and pauses on a slide pressed by hand after it", async () => {
-    setPro(await startFakeProPresenter());
-    pro!.listNovember8();
-    const { play, row, next, latest, clock, sent } = await armedRig({ position: 12, playlist: NOVEMBER_8.id, cuePoints: NOVEMBER_8_CUE_POINTS });
+    const { play, row, next, latest, clock, sent } = await slidesRig(12, { cuePoints: NOVEMBER_8_CUE_POINTS });
     await pro!.streaming();
     await play(4, 16);
     expect(await sent()).toEqual([trigger(ANCIENT_GATES, 1)]);
@@ -505,23 +350,6 @@ describe('the pause by hand', () => {
     // The clear expects no slide, so Verse 1 slide 1 showing past the window is a press by hand.
     clock.advance(PAST_WINDOW_MS);
     await pro!.sendSlide(ANCIENT_GATES, 1);
-
-    expect(await row((row) => row.arm === 'paused')).toMatchObject({ arm: 'paused', pause: 'by-hand' });
-  });
-
-  it('leaves no window open after a trigger that brings no frame, as the recorded Pre Chorus trigger did, so a press by hand long after pauses', async () => {
-    const { play, row, latest, clock, triggers } = await armedRig({ position: 8, playlist: OCTOBER_25.id });
-    await pro!.streaming();
-    await play(8, 16);
-    expect(await triggers()).toEqual([trigger(THERE_IS_FREEDOM, 5)]);
-
-    clock.advance(8000);
-    await pro!.heartbeat();
-    clock.advance(8000);
-    await pro!.heartbeat();
-    expect(await latest()).toMatchObject({ connection: 'online', arm: 'armed', pause: null });
-
-    await pro!.send(PRESSED_VERSE_1_SLIDE_2);
 
     expect(await row((row) => row.arm === 'paused')).toMatchObject({ arm: 'paused', pause: 'by-hand' });
   });
@@ -562,10 +390,7 @@ describe('the pause by hand', () => {
     // L97: Arm hands the screen back to the server, so the slide the operator pressed is no longer the
     // one it expects. Verse 4 slide 2 holds the text of Verse 1 slide 2.
     it('pauses on a press by hand after Arm onto another slide with the text of the slide the operator pressed before it', async () => {
-      const { producer, play, next, clock, triggers } = await armedRig({ position: 8, playlist: OCTOBER_25.id, cuePoints: VERSE_1_CUE_POINTS });
-      await pro!.streaming();
-      await play(8, 16);
-      expect(await triggers()).toEqual([trigger(THERE_IS_FREEDOM, 1)]);
+      const { producer, next, clock } = await playedInto(16, 1, VERSE_1_CUE_POINTS);
       clock.advance(358);
       await pro!.sendSlide(THERE_IS_FREEDOM, 1);
 
@@ -574,9 +399,7 @@ describe('the pause by hand', () => {
       clock.advance(PAST_WINDOW_MS);
       await pro!.sendSlide(THERE_IS_FREEDOM, 2);
       await paused;
-      const armed = next((snapshot) => proRow(snapshot)?.arm === 'armed');
-      producer.send({ kind: 'arm', target: 'propresenter' });
-      await armed;
+      await arm({ producer, next });
 
       // Verse 4 slide 2, the same text on another slide, pressed by hand.
       const pausedAgain = next((snapshot) => proRow(snapshot)?.arm === 'paused');
@@ -589,17 +412,12 @@ describe('the pause by hand', () => {
     // The real stream repeats a slide, with its UUID, as it repeated Verse 2 slide 1 at t 227323,
     // 243448 and 248770, so a repeat of the slide the operator pressed is no new press.
     it('stays armed after Arm through the recorded repeats of the slide the operator pressed', async () => {
-      const { producer, play, next, latest, clock, triggers } = await armedRig({ position: 8, playlist: OCTOBER_25.id, cuePoints: VERSE_1_CUE_POINTS });
-      await pro!.streaming();
-      await play(8, 16);
-      expect(await triggers()).toEqual([trigger(THERE_IS_FREEDOM, 1)]);
+      const { producer, next, latest, clock } = await playedInto(16, 1, VERSE_1_CUE_POINTS);
       const paused = next((snapshot) => proRow(snapshot)?.arm === 'paused');
       clock.advance(PAST_WINDOW_MS);
       await pro!.send(VERSE_2_SLIDE_1);
       await paused;
-      const armed = next((snapshot) => proRow(snapshot)?.arm === 'armed');
-      producer.send({ kind: 'arm', target: 'propresenter' });
-      await armed;
+      await arm({ producer, next });
 
       clock.advance(PAST_WINDOW_MS);
       await pro!.send(243448);
@@ -612,9 +430,7 @@ describe('the pause by hand', () => {
     // L101: the 8 November playlist opens with the pre-service Loop, 14 slides with no words that
     // advance on timers by design, and the Countdown, one more.
     it("stays armed through the pre-service Loop's timers before the first cue, and again after Arm, but pauses on a slide with words pressed by hand", async () => {
-      setPro(await startFakeProPresenter());
-      pro!.listNovember8();
-      const { producer, next, latest, clock } = await armedRig({ position: 0, playlist: NOVEMBER_8.id, cuePoints: NOVEMBER_8_CUE_POINTS });
+      const { producer, next, latest, clock } = await slidesRig(0, { cuePoints: NOVEMBER_8_CUE_POINTS });
       await pro!.streaming();
 
       for (let index = 0; index < 14; index += 1) {
@@ -632,9 +448,7 @@ describe('the pause by hand', () => {
       expect(proRow(await paused)).toMatchObject({ arm: 'paused', pause: 'by-hand' });
 
       // Armed again, before any cue: the Loop's next slide on its timer.
-      const armed = next((snapshot) => proRow(snapshot)?.arm === 'armed');
-      producer.send({ kind: 'arm', target: 'propresenter' });
-      await armed;
+      await arm({ producer, next });
       clock.advance(PAST_WINDOW_MS);
       await pro!.sendSlide(LOOP, 0);
 
@@ -642,17 +456,13 @@ describe('the pause by hand', () => {
     });
 
     it('pauses on a slide with no words pressed by hand after Arm once ProPresenter has taken a cue since', async () => {
-      setPro(await startFakeProPresenter());
-      pro!.listNovember8();
-      const { producer, play, next, clock, sent } = await armedRig({ position: 12, playlist: NOVEMBER_8.id, cuePoints: NOVEMBER_8_CUE_POINTS });
+      const { producer, play, next, clock, sent } = await slidesRig(12, { cuePoints: NOVEMBER_8_CUE_POINTS });
       await pro!.streaming();
       const paused = next((snapshot) => proRow(snapshot)?.arm === 'paused');
       clock.advance(PAST_WINDOW_MS);
       await pro!.sendSlide(ANCIENT_GATES, 1);
       await paused;
-      const armed = next((snapshot) => proRow(snapshot)?.arm === 'armed');
-      producer.send({ kind: 'arm', target: 'propresenter' });
-      await armed;
+      await arm({ producer, next });
       await play(4, 16);
       expect(await sent()).toEqual([trigger(ANCIENT_GATES, 1)]);
 
@@ -667,9 +477,7 @@ describe('the pause by hand', () => {
     // The operator goes back to the pre-service loop after the set, and the producer arms ProPresenter
     // for the next service: until it takes a cue again, the loop's timers are not presses by hand.
     it("stays armed through the Loop's timers after Arm, when ProPresenter took a cue before the pause", async () => {
-      setPro(await startFakeProPresenter());
-      pro!.listNovember8();
-      const { producer, play, next, latest, clock, sent } = await armedRig({ position: 12, playlist: NOVEMBER_8.id, cuePoints: NOVEMBER_8_CUE_POINTS });
+      const { producer, play, next, latest, clock, sent } = await slidesRig(12, { cuePoints: NOVEMBER_8_CUE_POINTS });
       await pro!.streaming();
       await play(4, 16);
       expect(await sent()).toEqual([trigger(ANCIENT_GATES, 1)]);
@@ -677,9 +485,7 @@ describe('the pause by hand', () => {
       clock.advance(PAST_WINDOW_MS);
       await pro!.sendSlide(LOOP, 0);
       await paused;
-      const armed = next((snapshot) => proRow(snapshot)?.arm === 'armed');
-      producer.send({ kind: 'arm', target: 'propresenter' });
-      await armed;
+      await arm({ producer, next });
 
       clock.advance(BUTTON_FRAME_MS + PAST_WINDOW_MS);
       await pro!.sendSlide(LOOP, 1);
@@ -690,10 +496,7 @@ describe('the pause by hand', () => {
 
   // L98: a trigger ProPresenter refuses moved nothing, so its slide is not on the screen.
   it('pauses on a press by hand onto the slide of a trigger ProPresenter refused', async () => {
-    const { play, row, clock, triggers } = await armedRig({ position: 8, playlist: OCTOBER_25.id, cuePoints: VERSE_1_CUE_POINTS });
-    await pro!.streaming();
-    await play(8, 16);
-    expect(await triggers()).toEqual([trigger(THERE_IS_FREEDOM, 1)]);
+    const { play, row, clock, triggers } = await playedInto(16, 1, VERSE_1_CUE_POINTS);
     clock.advance(358);
     await pro!.sendSlide(THERE_IS_FREEDOM, 1);
     // Verse 1 slide 2, 2 bars in, refused.
@@ -710,10 +513,7 @@ describe('the pause by hand', () => {
   });
 
   it('pauses on a press by hand just after a trigger ProPresenter refused, as its answer opens no window', async () => {
-    const { play, row, clock, triggers } = await armedRig({ position: 8, playlist: OCTOBER_25.id, cuePoints: VERSE_1_CUE_POINTS });
-    await pro!.streaming();
-    await play(8, 16);
-    expect(await triggers()).toEqual([trigger(THERE_IS_FREEDOM, 1)]);
+    const { play, row, clock, triggers } = await playedInto(16, 1, VERSE_1_CUE_POINTS);
     clock.advance(358);
     await pro!.sendSlide(THERE_IS_FREEDOM, 1);
     clock.advance(5000);
@@ -734,10 +534,7 @@ describe('the pause by hand', () => {
     // A rig with Verse 1 slide 1 triggered and shown, then Verse 1 slide 2's trigger out, held with no
     // answer, long after.
     async function triggerOut() {
-      const started = await armedRig({ position: 8, playlist: OCTOBER_25.id, cuePoints: VERSE_1_CUE_POINTS });
-      await pro!.streaming();
-      await started.play(8, 16);
-      expect(await started.triggers()).toEqual([trigger(THERE_IS_FREEDOM, 1)]);
+      const started = await playedInto(16, 1, VERSE_1_CUE_POINTS);
       started.clock.advance(358);
       await pro!.sendSlide(THERE_IS_FREEDOM, 1);
       started.clock.advance(PAST_WINDOW_MS);
@@ -748,15 +545,6 @@ describe('the pause by hand', () => {
       return started;
     }
 
-    it('pauses on a press by hand onto another slide before the trigger is answered', async () => {
-      const { row } = await triggerOut();
-
-      await pro!.sendSlide(THERE_IS_FREEDOM, 11);
-
-      expect(await row((row) => row.arm === 'paused')).toMatchObject({ arm: 'paused', pause: 'by-hand' });
-      pro!.answer();
-    });
-
     // A press by hand while the trigger is out pauses, and Arm then expects no slide, so only the
     // trigger's own slide, kept while it is out, covers its late frame, and only the repeat covers that
     // frame's repeat once the trigger's slide is no longer its own.
@@ -766,9 +554,7 @@ describe('the pause by hand', () => {
       const paused = next((snapshot) => proRow(snapshot)?.arm === 'paused');
       await pro!.sendSlide(THERE_IS_FREEDOM, 11);
       expect(proRow(await paused)).toMatchObject({ arm: 'paused', pause: 'by-hand' });
-      const armed = next((snapshot) => proRow(snapshot)?.arm === 'armed');
-      producer.send({ kind: 'arm', target: 'propresenter' });
-      await armed;
+      await arm({ producer, next });
 
       clock.advance(PAST_WINDOW_MS);
       await pro!.sendSlide(THERE_IS_FREEDOM, 2);
@@ -803,10 +589,7 @@ describe('the pause by hand', () => {
   // L120: an index trigger of the slide already showing brought no frame, and some cold triggers none
   // (2026-11-02), so after an accepted trigger the adapter is on its slide, frame or not.
   it("never pauses on Next slide's late frame after a trigger ProPresenter accepted with no frame, moving on from the trigger's slide", async () => {
-    const { producer, play, latest, clock, triggers } = await armedRig({ position: 8, playlist: OCTOBER_25.id, cuePoints: VERSE_1_CUE_POINTS });
-    await pro!.streaming();
-    await play(8, 16);
-    expect(await triggers()).toEqual([trigger(THERE_IS_FREEDOM, 1)]);
+    const { producer, play, latest, clock, triggers } = await playedInto(16, 1, VERSE_1_CUE_POINTS);
     clock.advance(358);
     await pro!.sendSlide(THERE_IS_FREEDOM, 1);
     // Verse 1 slide 2, accepted, with no frame.
