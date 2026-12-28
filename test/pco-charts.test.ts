@@ -68,7 +68,6 @@ async function fakePlanningCenter(answerPatch?: PatchAnswer, fixtures?: Fixture[
   return fake;
 }
 
-// The recorded fixtures with a second "Service" plan, an evening one, on the Phase 0 date.
 // The recorded fixtures with Yes And Amen in the Phase 0 plan a second time, as a reprise last in the plan, linking the
 // arrangement `arrangementId`: its own, or a new one copied from it.
 async function withReprise(arrangementId: string): Promise<Fixture[]> {
@@ -150,6 +149,7 @@ describe('pco-charts', () => {
     expect(sent(fake)).toEqual([arrangementWrite({ chord_chart: CHART, chord_chart_key: 'G' })]);
     const [saved] = await backups(home);
     expect(saved?.date).toBe(PHASE_0);
+    expect(saved?.planId).toBe(PHASE_0_PLAN);
     expect(saved?.serviceType).toBe('Service');
     expect(saved?.songs.map(({ title, songId, arrangementId, held: { chord_chart, chord_chart_key } }) => ({ title, songId, arrangementId, chord_chart, chord_chart_key }))).toEqual(
       [
@@ -211,14 +211,6 @@ describe('pco-charts', () => {
     expect(result.code).toBe(0);
     expect(fake.requests.map(({ method, path }) => `${method} ${path}`)).toEqual([`GET ${ARRANGEMENT_555}`, `PATCH ${ARRANGEMENT_555}`]);
     expect(await backups(home)).toEqual([{ ...gone, songs: [{ title: 'Yes And Amen', songId: '18971407', arrangementId: '555', held: HELD_555 }] }]);
-  });
-
-  it("saves the plan's id in a backup of a write given no --plan-id", async () => {
-    const { home, chart, run } = await setUp();
-
-    await run(['chart', 'Yes And Amen', chart, 'G', '--date', PHASE_0]);
-
-    expect((await backups(home))[0]?.planId).toBe(PHASE_0_PLAN);
   });
 
   it('writes a song the plan holds twice when both link one arrangement', async () => {

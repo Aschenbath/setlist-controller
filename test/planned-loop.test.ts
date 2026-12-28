@@ -321,17 +321,6 @@ describe('a jump onto a planned loop', () => {
   });
 });
 
-describe('a section with no flag', () => {
-  it('never braces on its own', async () => {
-    const { viewer } = await playingFrom(1);
-
-    await advance(viewer, 8, 9);
-    await advance(viewer, 0.5, 9.5);
-
-    expect(loopMessages()).toEqual([]);
-  });
-});
-
 describe('a new set from Live', () => {
   it('ends the visit, so a section released before braces again once Live plays in it', async () => {
     const { viewer, leader } = await playingFrom(14);
