@@ -2,6 +2,7 @@ import type { DeviceCommand } from '../../src/shared/command.ts';
 import { ROLE_LABELS, type Device } from '../../src/shared/devices.ts';
 import type { ActiveMessage } from '../../src/shared/messages.ts';
 import { clockTime } from './clock-time.ts';
+import { RowButton } from './ConnectionsPanel.tsx';
 
 // Every device in the hub's registry, in the order each first said hello: its name, its role, Online
 // or Offline with the time it was last seen, and its battery. On the producer page a device that shows
@@ -54,16 +55,7 @@ export function DevicesPanel({
           ))}
         </ul>
       )}
-      {producer && (
-        <button
-          type="button"
-          className={producer.connected && anyOffline ? 'connection-button' : 'connection-button unavailable'}
-          disabled={!producer.connected || !anyOffline}
-          onClick={() => producer.send({ kind: 'clear-offline' })}
-        >
-          Clear offline
-        </button>
-      )}
+      {producer && <RowButton label="Clear offline" enabled={producer.connected && anyOffline} onClick={() => producer.send({ kind: 'clear-offline' })} />}
     </section>
   );
 }

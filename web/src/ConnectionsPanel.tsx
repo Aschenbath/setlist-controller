@@ -334,7 +334,7 @@ function pausedLine(pause: PauseReason | null, movedTo: string | null): string {
   return 'Paused';
 }
 
-function RowButton({ label, enabled, onClick }: { label: string; enabled: boolean; onClick(): void }) {
+export function RowButton({ label, enabled, onClick }: { label: string; enabled: boolean; onClick(): void }) {
   return (
     <button type="button" className={enabled ? 'connection-button' : 'connection-button unavailable'} disabled={!enabled} onClick={onClick}>
       {label}
@@ -361,10 +361,11 @@ function HoldRowButton({ target, button, label, enabled, send }: { target: strin
 }
 
 // What is wrong with the connections config file, with one target's section of it, or with reaching
-// a configured target, as the target reported it.
-export function ConnectionProblems({ problems }: { problems: string[] }) {
+// a configured target, as the target reported it. The setup screen's flags and pedal list theirs the
+// same way.
+export function ConnectionProblems({ problems, className = 'connection-problems' }: { problems: string[]; className?: string }) {
   return (
-    <ul className="connection-problems">
+    <ul className={className}>
       {problems.map((problem, index) => (
         <li key={index} className="connection-problem">
           {problem}

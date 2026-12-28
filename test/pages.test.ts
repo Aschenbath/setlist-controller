@@ -887,7 +887,7 @@ describe("the setup screen's flags section", () => {
       'release_sample_feature on',
       'ops_sample_switch off',
     ]);
-    expect(markup).not.toContain('flag-problems');
+    expect(markup).not.toContain('connection-problems');
   });
 
   it('lists each problem with the features block under the flags', () => {
@@ -895,7 +895,7 @@ describe("the setup screen's flags section", () => {
     const markup = flagsOf({ flags: [OPS], problems });
 
     expect(text(markup)).toBe(`Flags ops_sample_switch Ops Off ${problems.join(' ')}`.replaceAll('"', '&quot;'));
-    expect([...markup.matchAll(/<li class="flag-problem">([^<]*)<\/li>/g)].map(([, problem = '']) => problem.replaceAll('&quot;', '"'))).toEqual(problems);
+    expect([...markup.matchAll(/<li class="connection-problem">([^<]*)<\/li>/g)].map(([, problem = '']) => problem.replaceAll('&quot;', '"'))).toEqual(problems);
   });
 
   it('says so when the registry holds no flag, with any problem still listed', () => {
