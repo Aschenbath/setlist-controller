@@ -43,6 +43,11 @@ describe('the chart module', () => {
       sections: [section('VERSE', lyrics(['G', 'made [up words']))],
     },
     {
+      what: 'a line of chords with no brackets, shown as text',
+      text: 'INTRO\nG  C  D  G',
+      sections: [section('INTRO', words('G  C  D  G'))],
+    },
+    {
       what: '{ note } and {{ note }} as note lines',
       text: 'CHORUS\n{ Keys only }\nmade up words\n{{Build to the end}}',
       sections: [section('CHORUS', note('Keys only'), words('made up words'), note('Build to the end'))],
