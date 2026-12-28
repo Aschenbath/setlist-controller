@@ -265,10 +265,8 @@ function session(socket: Socket, target: Target, signal?: AbortSignal) {
     waitFor,
     waitForMidBar,
     msUntil,
-    // Each run leaves Live stopped, with the loop off, the test set's brace, every volume and the
-    // metronome as it found them. A run that fails after it started playing sends the stop it never reached, turns the
-    // loop off, and puts the brace back. One that fails while it has a volume or the metronome
-    // changed sets it back.
+    // Each run leaves Live as it found it: stopped, with the loop off, the test set's brace, every volume
+    // and the metronome. A run that fails puts back what these say it changed.
     started: false,
     stopped: false,
     braceMoved: false,
@@ -670,12 +668,8 @@ async function parkOnChorus(run: Session) {
   await run.sleep(SETTLE_MS);
 }
 
-// Whether Live honours a set in the tick of a jump while stopped: a jump to the Verse's locator while
-// stopped, start_playing and a set current_song_time to bar 2 of the Verse, back to back, all in one
-// AbletonOSC tick. Live 12.4.16 played from the beat set on the contract test set (the run of
-// 2026-12-03, setlist-controller#195), as the fake Live does, but ignored the set and played from the
-// locator on setlist-controller-archive#619's three-song set with a 2/4 bar, for a reason not yet
-// known. Live is stopped from the step before, and stops again after.
+// Whether Live honours a set in the tick of a jump while stopped (abletonosc.ts setSongTime): the jump,
+// start_playing and the set back to back, all in one AbletonOSC tick. Live stops again after.
 async function jumpStartAndSetInOneTickStep(run: Session): Promise<void> {
   const current = run.begin(
     PLAYS_FROM_SET_TIME_IN_JUMP_TICK.step,
@@ -693,13 +687,9 @@ async function jumpStartAndSetInOneTickStep(run: Session): Promise<void> {
   await run.sleep(SETTLE_MS);
 }
 
-// The controller's count-in while stopped, as it sends it: a jump to the locator of the section that
-// holds the bar its count starts on, which moves Live's start marker there, then, once Live reports
-// the playhead on that locator or COUNT_IN_LANDING_MS passes with no report, start_playing and a set
-// current_song_time to that bar back to back, with nothing between them, so Live plays from the bar
-// (setlist-controller#97). The jump to the Chorus first makes the jump to the Verse a move Live
-// reports. Live is stopped from the step before, and stops again after, so the next step starts from
-// stopped as it did.
+// The controller's count-in while stopped, as it sends it (setlist-controller#97): a jump, then, once
+// Live reports it or COUNT_IN_LANDING_MS passes, start_playing and a set current_song_time back to back,
+// with nothing between them. Live stops again after.
 async function jumpThenStartAndSetStep(run: Session): Promise<void> {
   const current = run.begin(
     PLAYS_FROM_SET_TIME_AFTER_JUMP.step,
