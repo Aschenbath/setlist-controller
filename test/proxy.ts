@@ -33,7 +33,7 @@ export type Proxy = {
 };
 
 export async function startProxy(targetPort: number): Promise<Proxy> {
-  const open = new Set<{ client: Socket; upstream: Socket; frozen: boolean; paused: boolean }>();
+  const open = new Set<{ client: Socket; upstream: Socket; frozen: boolean }>();
   const held = new Set<Socket>();
   let mode: 'forward' | 'drop' | 'stall' = 'forward';
   const acceptedAt: number[] = [];
@@ -51,7 +51,7 @@ export async function startProxy(targetPort: number): Promise<Proxy> {
       return;
     }
     const upstream = connectTcp(targetPort, '127.0.0.1');
-    const pair = { client, upstream, frozen: false, paused: false };
+    const pair = { client, upstream, frozen: false };
     open.add(pair);
     const forward = (from: Socket, to: Socket) =>
       from.on('data', (data) => {
@@ -116,17 +116,10 @@ export async function startProxy(targetPort: number): Promise<Proxy> {
       for (const pair of open) pair.frozen = true;
     },
     pause() {
-      for (const pair of open) {
-        pair.paused = true;
-        pair.upstream.pause();
-      }
+      for (const { upstream } of open) upstream.pause();
     },
     resume() {
-      for (const pair of open) {
-        if (!pair.paused) continue;
-        pair.paused = false;
-        pair.upstream.resume();
-      }
+      for (const { upstream } of open) upstream.resume();
     },
     close() {
       mode = 'drop';

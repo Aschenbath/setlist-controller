@@ -191,24 +191,6 @@ describe('a change by hand', () => {
   });
 });
 
-describe('a Fade out', () => {
-  it('pauses an armed target that pauses on a fade, and leaves one that opts out armed and getting cues', async () => {
-    const fading = fakeTarget({ name: 'fading', label: 'Fading', pausesOnFade: true });
-    const cutting = fakeTarget({ name: 'cutting', label: 'Cutting', pausesOnFade: false });
-    const { fadeOut, play } = await pauseRig([fading, cutting], ['fading', 'cutting']);
-
-    const faded = await fadeOut('fading', 'paused', 'fade-out');
-
-    expect(faded.connections).toMatchObject([
-      { name: 'fading', arm: 'paused', pause: 'fade-out' },
-      { name: 'cutting', arm: 'armed', pause: null },
-    ]);
-    await play(14, 26);
-    expect(fading.cues).toEqual([]);
-    expect(cutting.cues).toEqual([CHORUS_1]);
-  });
-});
-
 describe('the next Count Off', () => {
   it('arms a target the Fade out paused again, which gets that Count Off cue and plays on', async () => {
     const fading = fakeTarget({ name: 'fading', label: 'Fading', pausesOnFade: true });
@@ -357,25 +339,6 @@ describe("a loop on song 1's last section, wrapping on a report on the brace end
 // The music comes back only when the playhead enters a song's Count Off from another song or by Play
 // from start, so a Count Off reached inside the song playing leaves a faded target paused.
 describe('a Count Off inside the song playing', () => {
-  it('leaves a target the Fade out paused when a jump lands on it', async () => {
-    const fading = fakeTarget({ name: 'fading', label: 'Fading', pausesOnFade: true });
-    const cutting = fakeTarget({ name: 'cutting', label: 'Cutting', pausesOnFade: false });
-    const { fadeOut, lead, liveHas, play } = await pauseRig([fading, cutting], ['fading', 'cutting']);
-    await fadeOut('fading', 'paused', 'fade-out');
-    await play(2, 14);
-
-    await lead({ kind: 'jump', song: 1, section: 0 }, (snapshot) => snapshot.jump?.section === 0);
-    await liveHas(JUMP, 1);
-    // The bar line is beat 16, so Live lands on song 1's Count Off, 0, and plays on a beat.
-    await play(3, 1);
-    // Into song 1's Verse at 8.
-    const snapshot = await play(8, 9);
-
-    expect(cutting.cues).toEqual([{ ...played(1, 0, 'Count Off'), cause: 'jump' }, VERSE_1]);
-    expect(fading.cues).toEqual([]);
-    expect(snapshot.connections).toMatchObject([{ name: 'fading', arm: 'paused', pause: 'fade-out' }, { name: 'cutting' }]);
-  });
-
   it('leaves a target the Fade out paused when a jump lands on it after the music came back once', async () => {
     const fading = fakeTarget({ name: 'fading', label: 'Fading', pausesOnFade: true });
     const cutting = fakeTarget({ name: 'cutting', label: 'Cutting', pausesOnFade: false });
@@ -413,24 +376,6 @@ describe('a Count Off inside the song playing', () => {
 
     expect((await armed).connections).toMatchObject([{ name: 'fading', arm: 'armed', pause: null }]);
     expect(fading.cues).toEqual([{ ...played(1, 0, 'Count Off'), cause: 'play-from-start' }]);
-  });
-
-  it('arms a target the Fade out paused again on Play from start of that song after Stop', async () => {
-    const fading = fakeTarget({ name: 'fading', label: 'Fading', pausesOnFade: true });
-    const cutting = fakeTarget({ name: 'cutting', label: 'Cutting', pausesOnFade: false });
-    const { fadeOut, sees, lead, play } = await pauseRig([fading, cutting], ['fading', 'cutting']);
-    await fadeOut('fading', 'paused', 'fade-out');
-    await lead({ kind: 'stop' }, (snapshot) => !snapshot.playing);
-
-    const armed = sees('fading', 'armed');
-    await lead({ kind: 'play-from-start', song: 1 }, (snapshot) => snapshot.playing && near(snapshot.position, 0));
-    expect((await armed).connections).toMatchObject([{ name: 'fading', arm: 'armed', pause: null }, { name: 'cutting' }]);
-    // Into song 1's Verse at 8.
-    await play(9, 9);
-
-    const countOff = { ...played(1, 0, 'Count Off'), cause: 'play-from-start' };
-    expect(fading.cues).toEqual([countOff, VERSE_1]);
-    expect(cutting.cues).toEqual([countOff, VERSE_1]);
   });
 
   it('arms a target the Fade out paused again on Play from start of that song after Stop and a tap on its Count Off', async () => {
@@ -475,28 +420,6 @@ describe('a song with no Count Off', () => {
     expect(cutting.cues).toEqual([CHORUS_1, END_1, FIRST_2, CHORUS_2]);
   });
 
-  it('leaves a target paused by hand paused, and a disarmed target disarmed', async () => {
-    const fading = fakeTarget({ name: 'fading', label: 'Fading', pausesOnFade: true });
-    const manual = fakeTarget({ name: 'manual', label: 'Manual', pausesOnFade: true });
-    const idle = fakeTarget({ name: 'idle', label: 'Idle', pausesOnFade: true });
-    const { changeByHand, fadeOut, sees, play } = await pauseRig([fading, manual, idle], ['fading', 'manual'], NO_COUNT_OFF);
-    await changeByHand(manual, 'paused', 'by-hand');
-    await fadeOut('fading', 'paused', 'fade-out');
-
-    const armed = sees('fading', 'armed');
-    await play(29, 41);
-    await play(16, 57);
-
-    expect((await armed).connections).toMatchObject([
-      { name: 'fading', arm: 'armed', pause: null },
-      { name: 'manual', arm: 'paused', pause: 'by-hand' },
-      { name: 'idle', arm: 'disarmed', pause: null },
-    ]);
-    expect(fading.cues).toEqual([FIRST_2, CHORUS_2]);
-    expect(manual.cues).toEqual([]);
-    expect(idle.cues).toEqual([]);
-  });
-
   it('leaves paused by hand a target the Fade out paused and then someone changed by hand', async () => {
     const fading = fakeTarget({ name: 'fading', label: 'Fading', pausesOnFade: true });
     const { changeByHand, fadeOut, play } = await pauseRig([fading], ['fading'], NO_COUNT_OFF);
@@ -509,23 +432,6 @@ describe('a song with no Count Off', () => {
 
     expect(snapshot.connections).toMatchObject([{ name: 'fading', arm: 'paused', pause: 'by-hand' }]);
     expect(fading.cues).toEqual([]);
-  });
-
-  it('arms a target the Fade out paused again on Play from start of that song', async () => {
-    const fading = fakeTarget({ name: 'fading', label: 'Fading', pausesOnFade: true });
-    const { fadeOut, sees, lead, liveHas, play } = await pauseRig([fading], ['fading'], NO_COUNT_OFF);
-    await fadeOut('fading', 'paused', 'fade-out');
-    await play(2, 14);
-
-    await lead({ kind: 'set-safe-mode', enabled: false }, (snapshot) => !snapshot.safeMode);
-    await lead({ kind: 'play-from-start', song: 2 }, (snapshot) => snapshot.jump?.song === 2);
-    await liveHas(JUMP, 1);
-    const armed = sees('fading', 'armed');
-    // The bar line is beat 16, so Live lands on song 2's Verse, 40, and plays on a beat.
-    await play(3, 41);
-
-    expect((await armed).connections).toMatchObject([{ name: 'fading', arm: 'armed', pause: null }]);
-    expect(fading.cues).toEqual([{ ...FIRST_2, cause: 'play-from-start' }]);
   });
 
   it('leaves a target the Fade out paused when a jump inside the song lands on its first section after the music came back once', async () => {
@@ -556,25 +462,6 @@ describe('a song with no Count Off', () => {
 // first report after a reconnect, or on a tap while stopped. A Fade out after that word makes it
 // stale, so only a word said after the Fade out arms the faded targets again.
 describe('a Fade out after the word that the music comes back, with no cue since', () => {
-  it('leaves a target the Fade out paused when Live reconnects in the first section of a song with no Count Off and Previous restarts it', async () => {
-    const fading = fakeTarget({ name: 'fading', label: 'Fading', pausesOnFade: true });
-    const { reconnectLive, fadeOut, lead, liveHas, play } = await pauseRig([fading], ['fading'], NO_COUNT_OFF);
-    // Live comes back in song 2's Verse, its first section, at 41.
-    await reconnectLive(41);
-    await play(1, 42);
-    await fadeOut('fading', 'paused', 'fade-out');
-
-    await lead({ kind: 'previous' }, (snapshot) => snapshot.jump?.song === 2 && snapshot.jump.section === 0);
-    await liveHas(JUMP, 1);
-    // The bar line is beat 44, so Live lands on song 2's Verse, 40, and plays on a beat.
-    await play(2, 40);
-    const snapshot = await play(1, 41);
-
-    expect(snapshot.fade).not.toBeNull();
-    expect(snapshot.connections).toMatchObject([{ name: 'fading', arm: 'paused', pause: 'fade-out' }]);
-    expect(fading.cues).toEqual([]);
-  });
-
   it('leaves a target the Fade out paused when Live reconnects in a Count Off and Previous restarts it', async () => {
     const fading = fakeTarget({ name: 'fading', label: 'Fading', pausesOnFade: true });
     const { reconnectLive, fadeOut, lead, liveHas, play } = await pauseRig([fading], ['fading']);

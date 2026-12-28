@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { REPO_ROOT, snapshotFolder } from './set-builder-harness.ts';
 
@@ -51,13 +51,14 @@ async function seededOutput(): Promise<string> {
 }
 
 describe('the fixture scrubber', () => {
-  it('replaces the JSON fixtures in the output folder and keeps every other file', async () => {
+  it('replaces the JSON fixtures in the output folder and keeps every other file, with both folders given relative to the current directory', async () => {
     const names = (await fixtureNames()).slice(0, 3);
     const raw = await rawFolder(names);
     const out = await seededOutput();
     const readme = await readFile(join(out, 'README.md'));
+    const cwd = await scratchFolder();
 
-    const result = scrub(['--raw', raw, '--out', out]);
+    const result = scrub(['--raw', relative(cwd, raw), '--out', relative(cwd, out)], SCRIPT, cwd);
 
     expect(result.code).toBe(0);
     expect(result.stdout).toBe(`3 fixtures written to ${out}\n`);
@@ -104,20 +105,8 @@ describe('the fixture scrubber', () => {
     }
   });
 
-  it('resolves a relative --raw and --out against the current directory', async () => {
-    const name = (await fixtureNames())[0]!;
-    const raw = await rawFolder([name]);
-    const out = join(raw, '..', 'out');
-
-    const result = scrub(['--raw', 'pco-raw', '--out', 'out'], SCRIPT, join(raw, '..'));
-
-    expect(result.code).toBe(0);
-    expect(result.stdout).toBe(`1 fixtures written to ${out}\n`);
-    expect(await readdir(out)).toEqual([name]);
-  });
-
-  // The committed fixtures are already scrubbed, so scrubbing them again gives back the same bytes. That pins the
-  // scrub rules, the kept meta, the key order and the trailing newline the Planning Center fake reads.
+  // The committed fixtures hold nothing to scrub, so scrubbing them again gives back the same bytes. That pins the kept
+  // keys, their order and the layout the Planning Center fake reads, and no scrub rule.
   it('writes the committed fixtures back byte for byte', async () => {
     const names = await fixtureNames();
     const raw = await rawFolder(names);

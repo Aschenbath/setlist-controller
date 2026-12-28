@@ -125,19 +125,6 @@ describe('the seed command', () => {
     expect(await readdir(join(setup.envs, 'setlist-controller')).catch(() => [])).toEqual([]);
   });
 
-  it("fails with sops's own exit code when sops encrypt fails, naming the file it did not write", async ({ onTestFinished }) => {
-    const setup = await setUp(onTestFinished);
-    // A failing sops of its own, first on PATH.
-    const failing = join(dirname(setup.rig.home), 'failing-sops');
-    await mkdir(failing);
-    await writeFile(join(failing, 'sops'), '#!/bin/sh\ncat >/dev/null\necho "no matching creation rules found" >&2\nexit 7\n', { mode: 0o755 });
-
-    const result = await seed(setup, { PATH: `${failing}:/usr/bin:/bin` });
-
-    expect(result.code).toBe(7);
-    expect(result.stderr).toBe(`no matching creation rules found\nsops encrypt failed, so ${sopsFile(setup.envs)} was not written.\n`);
-  });
-
   it('fails naming the secrets repo folder when there is none, under SOPS_ENV_DIR or at the default path under HOME', async ({ onTestFinished }) => {
     const setup = await setUp(onTestFinished);
     const gone = join(dirname(setup.rig.home), 'no-envs');
@@ -176,13 +163,13 @@ describe('the seed command', () => {
     return { PATH: `${bin}:/usr/bin:/bin` };
   }
 
-  it('leaves no file behind when sops fails after it began to write', async ({ onTestFinished }) => {
+  it("fails with sops's own exit code, and leaves no file behind, when sops fails after it began to write", async ({ onTestFinished }) => {
     const setup = await setUp(onTestFinished);
 
-    const result = await seed(setup, await sopsThat(setup, 'echo part > "$OUT"\nexit 7'));
+    const result = await seed(setup, await sopsThat(setup, 'echo part > "$OUT"\necho "no matching creation rules found" >&2\nexit 7'));
 
     expect(result.code).toBe(7);
-    expect(result.stderr).toBe(`sops encrypt failed, so ${sopsFile(setup.envs)} was not written.\n`);
+    expect(result.stderr).toBe(`no matching creation rules found\nsops encrypt failed, so ${sopsFile(setup.envs)} was not written.\n`);
     expect(await readdir(dirname(sopsFile(setup.envs)))).toEqual([]);
   });
 

@@ -12,6 +12,26 @@ import { expect, it, onTestFinished } from 'vitest';
 // socket process, renames the path the client reaches it by, or gives the library a second copy of
 // threadedclass, fails this test.
 
+// Runs that program in a child Node process, given the path of the switcher client, and resolves with
+// its exit code and the JSON lines it printed.
+async function runChild(program: string): Promise<{ code: number | null; lines: unknown[] }> {
+  const wrapper = new URL('../src/server/atem-switcher.ts', import.meta.url).pathname;
+  const child = spawn(process.execPath, ['--input-type=module', '-e', program, wrapper], { stdio: ['ignore', 'pipe', 'inherit'] });
+  // A child that never exits, as when close leaves the socket process running, is ended with the test.
+  onTestFinished(() => void child.kill('SIGKILL'));
+  let out = '';
+  child.stdout.on('data', (chunk: Buffer) => {
+    out += chunk.toString();
+  });
+  const code = await new Promise<number | null>((resolve) => child.on('exit', (exitCode) => resolve(exitCode)));
+  const lines = out
+    .trim()
+    .split('\n')
+    .filter((line) => line.startsWith('{'))
+    .map((line) => JSON.parse(line) as unknown);
+  return { code, lines };
+}
+
 const CHILD = `
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
@@ -44,21 +64,7 @@ say({ closed: true });
 `;
 
 it('gives up with the reason when the socket process cannot restart, then connects again on a fresh socket process, and closes', async () => {
-  const wrapper = new URL('../src/server/atem-switcher.ts', import.meta.url).pathname;
-  const child = spawn(process.execPath, ['--input-type=module', '-e', CHILD, wrapper], { stdio: ['ignore', 'pipe', 'inherit'] });
-  // A child that never exits, as when close leaves the socket process running, is ended with the test.
-  onTestFinished(() => void child.kill('SIGKILL'));
-  let out = '';
-  child.stdout.on('data', (chunk: Buffer) => {
-    out += chunk.toString();
-  });
-  const code = await new Promise<number | null>((resolve) => child.on('exit', (exitCode) => resolve(exitCode)));
-  const lines = out
-    .trim()
-    .split('\n')
-    .filter((line) => line.startsWith('{'))
-    .map((line) => JSON.parse(line) as unknown);
-  expect({ code, lines }).toEqual({ code: 0, lines: [{ threads: 1 }, { gaveUp: 'init refused' }, { threads: 1, connected: true }, { closed: true }] });
+  expect(await runChild(CHILD)).toEqual({ code: 0, lines: [{ threads: 1 }, { gaveUp: 'init refused' }, { threads: 1, connected: true }, { closed: true }] });
 }, 20_000);
 
 const LOST = `
@@ -96,20 +102,7 @@ process.exit(0);
 `;
 
 it('logs a failed restart of the socket process once, and closes at once while it is lost, before the next connect', async () => {
-  const wrapper = new URL('../src/server/atem-switcher.ts', import.meta.url).pathname;
-  const child = spawn(process.execPath, ['--input-type=module', '-e', LOST, wrapper], { stdio: ['ignore', 'pipe', 'inherit'] });
-  onTestFinished(() => void child.kill('SIGKILL'));
-  let out = '';
-  child.stdout.on('data', (chunk: Buffer) => {
-    out += chunk.toString();
-  });
-  const code = await new Promise<number | null>((resolve) => child.on('exit', (exitCode) => resolve(exitCode)));
-  const lines = out
-    .trim()
-    .split('\n')
-    .filter((line) => line.startsWith('{'))
-    .map((line) => JSON.parse(line) as unknown);
-  expect({ code, lines }).toEqual({ code: 0, lines: [{ gaveUp: 'init refused' }, { errors: ["Setlist server: the ATEM's socket process could not restart"] }, { closed: 'resolved' }] });
+  expect(await runChild(LOST)).toEqual({ code: 0, lines: [{ gaveUp: 'init refused' }, { errors: ["Setlist server: the ATEM's socket process could not restart"] }, { closed: 'resolved' }] });
 }, 20_000);
 
 // A crash the library heals: a datagram of one byte makes the socket process's packet parser throw,
@@ -173,20 +166,7 @@ atem.close();
 `;
 
 it('does not give up on a crash of the socket process that threadedclass heals, and closes the one socket process', async () => {
-  const wrapper = new URL('../src/server/atem-switcher.ts', import.meta.url).pathname;
-  const child = spawn(process.execPath, ['--input-type=module', '-e', HEALED, wrapper], { stdio: ['ignore', 'pipe', 'inherit'] });
-  onTestFinished(() => void child.kill('SIGKILL'));
-  let out = '';
-  child.stdout.on('data', (chunk: Buffer) => {
-    out += chunk.toString();
-  });
-  const code = await new Promise<number | null>((resolve) => child.on('exit', (exitCode) => resolve(exitCode)));
-  const lines = out
-    .trim()
-    .split('\n')
-    .filter((line) => line.startsWith('{'))
-    .map((line) => JSON.parse(line) as unknown);
-  expect({ code, lines }).toEqual({
+  expect(await runChild(HEALED)).toEqual({
     code: 0,
     lines: [
       { crash: 1, gaveUp: null, threads: 1 },
