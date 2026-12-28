@@ -1,3 +1,4 @@
+import { LANDING_TOLERANCE_BEATS as EPSILON } from './abletonosc.ts';
 import { isPad } from './count-in.ts';
 import type { SectionAddress, SetList } from './snapshot.ts';
 
@@ -6,9 +7,6 @@ import type { SectionAddress, SetList } from './snapshot.ts';
 // server for the seek itself, so the two never disagree. A section takes its song's meter, but a
 // section at or after a song's Pad takes the next song's, where the set builder starts that song's
 // meter. A meter comes from the snapshot's songMeters, 4 beats a bar for a song with none.
-
-// Float32 beat tolerance matching playback-controller.ts.
-const EPSILON = 1e-4;
 
 // A bar line: its beat, its section, and its bar in that section, from 1, as NowPlaying.bar counts.
 export type BarLine = { beat: number; address: SectionAddress; bar: number };

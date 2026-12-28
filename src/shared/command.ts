@@ -1,4 +1,5 @@
 import { messageTarget, messageText, type MessageTarget } from './messages.ts';
+import { readObject } from './read-object.ts';
 import { END_TOGGLES, type EndToggle, type SectionAddress } from './snapshot.ts';
 
 // What the leader's page sends the server. Only a control connection's commands reach the core.
@@ -49,14 +50,9 @@ export type Command =
 
 // Null for anything that is not a well-formed command, so a bad message never throws.
 export function parseCommand(data: unknown): Command | null {
-  let value: unknown;
-  try {
-    value = JSON.parse(String(data));
-  } catch {
-    return null;
-  }
-  if (typeof value !== 'object' || value === null) return null;
-  const { kind, song, section, toggle, enabled, on, beat, across, skip } = value as Record<string, unknown>;
+  const value = readObject(data);
+  if (!value) return null;
+  const { kind, song, section, toggle, enabled, on, beat, across, skip } = value;
   // A count-in names a section, never a song's End, which is not one.
   if ((kind === 'jump' || kind === 'count-in') && Number.isInteger(song) && Number.isInteger(section)) {
     return { kind, song: song as number, section: section as number };
@@ -122,29 +118,17 @@ export type Dismissal = { kind: 'dismissed'; id: string };
 // producer page any of them.
 export type PageCommand = Command | ConnectionCommand | DeviceCommand | Dismissal;
 
-// Null for anything that is not a well-formed Dismissal, so a bad message never throws.
 export function parseDismissal(data: unknown): Dismissal | null {
-  let value: unknown;
-  try {
-    value = JSON.parse(String(data));
-  } catch {
-    return null;
-  }
-  if (typeof value !== 'object' || value === null) return null;
-  const { kind, id } = value as Record<string, unknown>;
+  const value = readObject(data);
+  if (!value) return null;
+  const { kind, id } = value;
   return kind === 'dismissed' && typeof id === 'string' ? { kind, id } : null;
 }
 
-// Null for anything that is not a well-formed connection command, so a bad message never throws.
 export function parseConnectionCommand(data: unknown): ConnectionCommand | null {
-  let value: unknown;
-  try {
-    value = JSON.parse(String(data));
-  } catch {
-    return null;
-  }
-  if (typeof value !== 'object' || value === null) return null;
-  const { kind, target, button, choice } = value as Record<string, unknown>;
+  const value = readObject(data);
+  if (!value) return null;
+  const { kind, target, button, choice } = value;
   if (typeof target !== 'string') return null;
   if (kind === 'arm' || kind === 'disarm' || kind === 'fire-again') return { kind, target };
   if (kind === 'run-button' && typeof button === 'string') return { kind, target, button };
@@ -152,16 +136,10 @@ export function parseConnectionCommand(data: unknown): ConnectionCommand | null 
   return null;
 }
 
-// Null for anything that is not a well-formed device command, so a bad message never throws.
 export function parseDeviceCommand(data: unknown): DeviceCommand | null {
-  let value: unknown;
-  try {
-    value = JSON.parse(String(data));
-  } catch {
-    return null;
-  }
-  if (typeof value !== 'object' || value === null) return null;
-  const { kind, client, text, to } = value as Record<string, unknown>;
+  const value = readObject(data);
+  if (!value) return null;
+  const { kind, client, text, to } = value;
   if (kind === 'reload' && typeof client === 'string') return { kind, client };
   if (kind === 'clear-offline' || kind === 'clear-messages') return { kind };
   if (kind === 'message') {

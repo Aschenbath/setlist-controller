@@ -88,10 +88,6 @@ export function parseBeatsPerBar(meter: string | undefined): number | null {
   return numerator > 0 && denominator > 0 ? (numerator * 4) / denominator : null;
 }
 
-export function beatsPerBar(meter: string | undefined): number {
-  return parseBeatsPerBar(meter) ?? 4;
-}
-
 function isManifestSong(value: unknown): value is ManifestSong {
   if (!isObject(value)) return false;
   const { title, stemsKey, meter, chartKey, chartText } = value;

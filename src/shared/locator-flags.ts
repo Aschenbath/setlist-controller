@@ -31,11 +31,6 @@ export function withFlags(section: string, flags: SectionFlags): string {
   return name;
 }
 
-// The section name with only a planned loop, as the summary's Loops line names it.
-export function withLoopFlag(section: string, loop: PlannedLoop): string {
-  return withFlags(section, { loop });
-}
-
 // The section name with its flags stripped, and the flags it carries. A name with no flag comes back unchanged. The
 // jump is read off the end first, then the `+` flags in any order. A loop count below 2 is no loop, and its flag is
 // stripped all the same, so it never reaches a page or a target.
