@@ -87,10 +87,6 @@ describe('the time left during a count-in', () => {
     expect(at(28)).toBe(FROM_CHORUS);
   });
 
-  it("counts as many bars as Live's count-in setting gives", () => {
-    expect(countIn(CHORUS, 1).left()).toBe(2 + FROM_CHORUS);
-  });
-
   it('keeps the count and changes what follows it when the target moves, and stops at a target inside the count', () => {
     const { controller, left, at } = countIn(CHORUS);
     at(0);

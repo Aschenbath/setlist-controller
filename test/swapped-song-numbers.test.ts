@@ -48,11 +48,6 @@ async function read(cuePoints: CuePoint[], clips?: (string | null)[]): Promise<{
 }
 
 describe("two songs' numbers swapped in Live after the build", () => {
-  it('warns with both names and says to build the set again, and not to run an edit', async () => {
-    const { lines } = await read(SWAPPED, clipsFor(1, 2, 3));
-    expect(lines).toEqual([WARNING]);
-  });
-
   it('clears the warning once the numbers are put back and the set is read again', async () => {
     const { leader, lines } = await read(SWAPPED, clipsFor(1, 2, 3));
     expect(lines).toEqual([WARNING]);

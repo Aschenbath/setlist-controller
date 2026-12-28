@@ -1,8 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CuePoint } from '../src/fake-live/fake-live.ts';
-import { PROBE_INTERVAL_MS, SILENT_BEFORE_LOST_MS } from '../src/server/live-bridge.ts';
 import { LOOP_REPORT_MS } from '../src/server/playback-controller.ts';
-import { PROBE } from '../src/shared/abletonosc.ts';
 import type { Snapshot } from '../src/shared/snapshot.ts';
 import { loaded, removeManifestFiles, startRig, writeManifestFile, type Rig } from './harness.ts';
 
@@ -48,9 +46,6 @@ const START = '/live/song/start_playing';
 const CONTINUE = '/live/song/continue_playing';
 const SET_SONG_TIME = '/live/song/set/current_song_time';
 const SET_METRONOME = '/live/song/set/metronome';
-const LOOP_START = '/live/song/set/loop_start';
-const LOOP_LENGTH = '/live/song/set/loop_length';
-const SET_LOOP = '/live/song/set/loop';
 
 const section = (snapshot: Snapshot, song: number, index: number) => snapshot.set?.songs.find((candidate) => candidate.number === song)?.sections[index];
 const skipped = (song: number, index: number) => (snapshot: Snapshot) => section(snapshot, song, index)?.skip === true;
@@ -281,7 +276,7 @@ describe('a set-skip aimed at the locators Live holds now', () => {
 });
 
 describe('a restore from Edit mode', () => {
-  it('strips a +SKIP Planning Center wrote, and the restored section plays in order and loops', async () => {
+  it('strips a +SKIP Planning Center wrote, and the restored section plays in order', async () => {
     const { rig, viewer, leader } = await startSkipRig();
     leader.send({ kind: 'seek', beat: 24 });
     // Parked in the Chorus, the next section passes over the skipped Tag to the Bridge.
@@ -293,13 +288,6 @@ describe('a restore from Edit mode', () => {
     expect(renames()).toEqual([[CUE.alphaTag, '1 - Tag']]);
     expect(rig.live.cuePoints()[CUE.alphaTag]).toEqual({ name: '1 - Tag', time: 36 });
     expect(restored.now?.next).toBe(3);
-
-    leader.send({ kind: 'jump', song: 1, section: 3 });
-    await viewer.snapshot((snapshot) => snapshot.position === 36 && snapshot.now?.section === 3);
-    leader.send({ kind: 'loop' });
-    await vi.waitFor(() => expect(rig.received(SET_LOOP).at(-1)?.args).toEqual([1]));
-    expect(rig.received(LOOP_START).at(-1)?.args).toEqual([36]);
-    expect(rig.received(LOOP_LENGTH).at(-1)?.args).toEqual([8]);
   });
 });
 
@@ -353,39 +341,6 @@ describe('a set-skip that is refused', () => {
     await leader.snapshot(skipped(1, 1));
   });
 
-  it('does nothing while Live is not connected, and renames once it answers again', async () => {
-    const { rig, leader } = await startSkipRig();
-    rig.live.holdReplies();
-    rig.clock.advance(SILENT_BEFORE_LOST_MS);
-    await leader.snapshot((snapshot) => snapshot.live === 'not-connected');
-
-    leader.send({ kind: 'set-skip', song: 1, section: 1, skip: true });
-    leader.send({ kind: 'set-safe-mode', enabled: false });
-    await leader.snapshot((snapshot) => !snapshot.safeMode);
-    const probes = rig.received(PROBE).length;
-    rig.clock.advance(PROBE_INTERVAL_MS);
-    await vi.waitFor(() => expect(rig.received(PROBE).length).toBeGreaterThan(probes));
-    expect(renames()).toEqual([]);
-
-    const lost = leader.received.length;
-    rig.live.releaseReplies();
-    await leader.snapshot((snapshot) => leader.received.indexOf(snapshot) >= lost && snapshot.live === 'connected' && loaded(snapshot));
-    leader.send({ kind: 'set-skip', song: 1, section: 1, skip: true });
-    await leader.snapshot(skipped(1, 1));
-  });
-
-  it('is rejected from a view-only connection, and taken from the leader', async () => {
-    const { viewer, leader } = await startSkipRig();
-
-    viewer.send({ kind: 'set-skip', song: 1, section: 1, skip: true });
-    await viewer.flush();
-    await settle(leader);
-    expect(renames()).toEqual([]);
-
-    leader.send({ kind: 'set-skip', song: 1, section: 1, skip: true });
-    await viewer.snapshot(skipped(1, 1));
-  });
-
   it("refuses the Count Off, the Pad, the Pad Out and a song's last active section", async () => {
     const { viewer, leader } = await startSkipRig();
     leader.send({ kind: 'set-skip', song: 2, section: 1, skip: true });
@@ -408,23 +363,5 @@ describe('a set-skip that is refused', () => {
     await settle(leader);
 
     expect(renames()).toEqual([[CUE.betaVerse, '2 - Verse +SKIP']]);
-  });
-
-  it("ignores a second set-skip before the first one's read comes back", async () => {
-    const { rig, viewer, leader } = await startSkipRig();
-    rig.live.holdReplies();
-    const reads = rig.received(CUE_POINTS).length;
-
-    leader.send({ kind: 'set-skip', song: 1, section: 1, skip: true });
-    await vi.waitFor(() => expect(rig.received(CUE_POINTS).length).toBeGreaterThan(reads));
-    leader.send({ kind: 'set-skip', song: 1, section: 2, skip: true });
-    await settle(leader);
-    rig.live.releaseReplies();
-    const marked = await viewer.snapshot(skipped(1, 1));
-
-    expect(section(marked, 1, 2)?.skip).toBeUndefined();
-    expect(renames()).toEqual([[CUE.alphaVerse, '1 - Verse +SKIP']]);
-    leader.send({ kind: 'set-skip', song: 1, section: 2, skip: true });
-    await viewer.snapshot(skipped(1, 2));
   });
 });

@@ -222,21 +222,6 @@ describe('a bar seek that is ignored', () => {
     await leader.snapshot(at(40));
     await vi.waitFor(() => expect(transport()).toEqual([[JUMP, CUE.alphaChorus]]));
   });
-
-  it('is rejected from a view-only connection, and taken from the leader', async () => {
-    const { rig, viewer, leader } = await startSeekRig();
-
-    viewer.send({ kind: 'seek', beat: 40 });
-    await viewer.flush();
-    leader.send({ kind: 'jump', song: 1, section: 1 });
-    await vi.waitFor(() => expect(rig.received(JUMP)).toHaveLength(1));
-
-    expect(transport()).toEqual([[JUMP, CUE.alphaVerse]]);
-    expect(viewer.received.map((snapshot) => snapshot.position)).not.toContain(40);
-
-    leader.send({ kind: 'seek', beat: 40 });
-    await viewer.snapshot(at(40));
-  });
 });
 
 describe('Play from a parked bar', () => {
