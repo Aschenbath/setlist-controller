@@ -164,3 +164,21 @@ No new standalone tests. Two cases for Pad and Pad Out moved to the heading tabl
 ## Verdict
 
 **Not ready.** Four MEDIUM findings block the PR under #409. The LOW comment cleanup can follow. Zero CRITICAL or HIGH findings.
+
+## Remediation: 2026-12-28
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `4a920f63` | the command of the brief fails on the restored row alone, and passes without the edit | 0 | fixed |
+| 2 (MEDIUM) | `4b5e753f` | the command of the brief fails on the restored case alone, and passes without the edit | 0 | fixed |
+| 3 (MEDIUM) | `77b30bf1` | the command of the brief fails on the mixed-meter test alone, and passes without the edit | 0 | fixed |
+| 4 (MEDIUM) | `417c2243` | the command of the brief fails on the early release alone, and passes without the edit | 0 | fixed |
+| 5 (LOW) | not fixed | | | deferred |
+
+`pnpm test` has 4068 tests passed and 7 skipped, and `pnpm test:contract` 34 passed. Lint and the type check pass.
+
+## Approach decisions
+
+- Finding 4: the assertion that the fill's transition takes `STOP_HOLD_MS` stays, although the brief retires it. It was there
+  before this branch, it alone holds the stylesheet and the timer to the same time, and the epic removes a test only where
+  another holds its rule. The hold time itself is now held by the two tests of the timer, which no stylesheet edit can satisfy.
