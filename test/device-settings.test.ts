@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  CAPOS,
   CHORD_NAMES,
   DISPLAYS,
   FONT_SIZES,
@@ -285,6 +286,10 @@ describe('the chord names a device stores', () => {
 });
 
 describe('the capo a device stores for each song', () => {
+  it('offers no capo and 1 to 7, in that order', () => {
+    expect(CAPOS).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+  });
+
   it('reads back each capo stored, under one key for the song', () => {
     const storage = mapStorage();
     for (const capo of [1, 2, 3, 4, 5, 6, 7]) {

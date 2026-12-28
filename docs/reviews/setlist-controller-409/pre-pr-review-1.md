@@ -177,6 +177,22 @@ No new standalone tests. Two cases for Pad and Pad Out moved to the heading tabl
 
 `pnpm test` has 4068 tests passed and 7 skipped, and `pnpm test:contract` 34 passed. Lint and the type check pass.
 
+### Sweep of the other cuts
+
+The review sampled the cuts, so each product line the removed tests run was then edited in small ways: 16,705 edits, one
+of them by hand. The removed tests caught 4,893. The whole default suite of this branch caught all of those but seven.
+One changes only the wording of the Auto-Lock tip, which `.claude/rules/testing.md` keeps out of the tests. The other six
+make five gaps, closed in the commit "Hold five rules that only removed tests held":
+
+- The chords of a song in Eb with a capo take the wrong letter (`src/shared/transpose.ts:120` and `:124`).
+- The home chord of a song in E reads #7 in numbers (`src/shared/transpose.ts:195`).
+- A borrowed chord moved from Ab to Bb takes the wrong name (`src/shared/transpose.ts:140`).
+- Borrowed chords moved from Db to C take the wrong names (the same line).
+- The Capo picker can list its choices in any order (`web/src/device-settings.ts:166`).
+
+The sweep ran no browser spec and no stylesheet edit. For 777 of the caught edits this branch was red through a timeout
+alone, twice each, so a few of those could be the load of the machine and not the edit.
+
 ## Approach decisions
 
 - Finding 4: the assertion that the fill's transition takes `STOP_HOLD_MS` stays, although the brief retires it. It was there

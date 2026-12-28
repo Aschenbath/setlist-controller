@@ -83,7 +83,9 @@ describe('the chart module transposes to the stems key', () => {
   // still move as the letter typed.
   it.each([
     { chartKey: 'Eb', stemsKey: 'F', text: 'VERSE\n[Eb]one [B]two [Cb]three', expected: ['F', 'Db', 'Db'] },
+    { chartKey: 'Ab', stemsKey: 'Bb', text: 'VERSE\n[E]one [B]two', expected: ['Gb', 'Db'] },
     { chartKey: 'Gb', stemsKey: 'F', text: 'VERSE\n[E]one [A]two [D]three', expected: ['Eb', 'Ab', 'Db'] },
+    { chartKey: 'Db', stemsKey: 'C', text: 'VERSE\n[B]one [A]two [E]three', expected: ['Bb', 'Ab', 'Eb'] },
     { chartKey: 'Eb', stemsKey: 'F', text: 'VERSE\n[G/B]one [Edim7]two [Bdim]three', expected: ['A/C#', 'F#dim7', 'C#dim'] },
     { chartKey: 'Ab', stemsKey: 'G', text: 'VERSE\n[Em7b5]one [Em7(b5)]two [Emi7b5]three [Eø7]four', expected: ['D#m7b5', 'D#m7(b5)', 'D#mi7b5', 'D#ø7'] },
     { chartKey: 'Gb', stemsKey: 'G', text: 'VERSE\n[Dmin7b5]one', expected: ['D#min7b5'] },

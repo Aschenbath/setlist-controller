@@ -38,6 +38,13 @@ describe('the chart module numbers the chords from the shown key', () => {
       expected: ['6'],
     },
     {
+      what: 'a sharp key, E',
+      chartKey: 'E',
+      stemsKey: 'E',
+      typed: ['E', 'A', 'B', 'C#m', 'G#m', 'D#dim', 'B/D#', 'D', 'C', 'G'],
+      expected: ['1', '4', '5', '6m', '3m', '7dim', '5/7', 'b7', 'b6', 'b3'],
+    },
+    {
       what: 'Gb, where a B typed for its Cb is 4 and an E for its borrowed Fb is b7',
       chartKey: 'Gb',
       stemsKey: 'Gb',

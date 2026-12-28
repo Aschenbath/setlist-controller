@@ -9,6 +9,7 @@ import { chords, verse } from './chart-text.ts';
 // I, IV, V over its 3rd, vi, ii7, the borrowed bVII and bIII, typed in each key.
 const IN_G = verse('G', 'C', 'D/F#', 'Em', 'Am7', 'F', 'Bb');
 const IN_BB = verse('Bb', 'Eb', 'F/A', 'Gm', 'Cm7', 'Ab', 'Db');
+const IN_EB = verse('Eb', 'Ab', 'Bb/D', 'Cm', 'Fm7', 'Db', 'Gb');
 // Ab's bIII is Cb, typed by its white key's name.
 const IN_AB = verse('Ab', 'Db', 'Eb/G', 'Fm', 'Bbm7', 'Gb', 'B');
 const IN_A = verse('A', 'D', 'E/G#', 'F#m', 'Bm7', 'G', 'C');
@@ -22,6 +23,7 @@ describe('the chart module shows a capo in its shape key', () => {
     { what: 'stems in G, capo 2, in F shapes with its flats', chart: IN_G, chartKey: 'G', stemsKey: 'G', capo: 2, expected: ['F', 'Bb', 'C/E', 'Dm', 'Gm7', 'Eb', 'Ab'] },
     { what: 'stems in Bb, capo 1, in A shapes', chart: IN_BB, chartKey: 'Bb', stemsKey: 'Bb', capo: 1, expected: ['A', 'D', 'E/G#', 'F#m', 'Bm7', 'G', 'C'] },
     { what: 'stems in Bb, capo 3, in G shapes', chart: IN_BB, chartKey: 'Bb', stemsKey: 'Bb', capo: 3, expected: ['G', 'C', 'D/F#', 'Em', 'Am7', 'F', 'Bb'] },
+    { what: 'stems in Eb, capo 1, in D shapes', chart: IN_EB, chartKey: 'Eb', stemsKey: 'Eb', capo: 1, expected: ['D', 'G', 'A/C#', 'Bm', 'Em7', 'C', 'F'] },
     { what: 'stems in Ab, capo 1, in G shapes', chart: IN_AB, chartKey: 'Ab', stemsKey: 'Ab', capo: 1, expected: ['G', 'C', 'D/F#', 'Em', 'Am7', 'F', 'Bb'] },
     { what: 'stems in A, capo 7, in D shapes', chart: IN_A, chartKey: 'A', stemsKey: 'A', capo: 7, expected: ['D', 'G', 'A/C#', 'Bm', 'Em7', 'C', 'F'] },
     { what: 'a chart in G for stems in Bb, capo 3, back in G shapes as typed', chart: IN_G, chartKey: 'G', stemsKey: 'Bb', capo: 3, expected: ['G', 'C', 'D/F#', 'Em', 'Am7', 'F', 'Bb'] },
