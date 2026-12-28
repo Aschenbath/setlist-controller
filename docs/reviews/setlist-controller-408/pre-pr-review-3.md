@@ -154,3 +154,30 @@ Restore the five event tuple assertions from the base as one type test and descr
 ## Verdict
 
 0 CRITICAL, 0 HIGH, 2 MEDIUM and 2 LOW. Findings 1 and 2 block the merge under #408. Findings 3 and 4 are follow-ups.
+
+## Remediation: 2026-12-28
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `5786af48` | the command of the brief fails on the restored test with the edit, and `test/atem.test.ts` passes without it | 0 | fixed |
+| 2 (MEDIUM) | `2d7b07e4` | the command of the brief fails on the changed test with the edit, and `test/scrub-pco-fixtures.test.ts` passes without it | 0 | fixed |
+| 3 (LOW) | `39744457` | eight edits of the close's time limit in `test/harness.ts` each fail the restored test | 0 new, 2 restored with their test | fixed with the sweep |
+| 4 (LOW) | not fixed | | | deferred |
+
+### Sweep of the other cuts
+
+This pass stopped after 12 attacks and left the other cuts to their ordinary tests. So each product line the removed
+tests run was edited in small ways, 14,074 edits in all: 11,174 in memory and 4,338 on disk for the tests that start a
+child process, some in both. The removed tests caught 5,997. The whole default suite of this branch caught all of those but 14, which make
+four gaps. `39744457` closes them:
+
+- Previous on the pedal in the first section of the set (`src/server/playback-controller.ts:559`).
+- A section of an unknown target kind in `pnpm check:config` (`src/server/connections-config.ts:127`).
+- A clean log that `pnpm lateness` says has 0 malformed lines (`src/lateness/summary.ts:154`).
+- A rig close that times out, which is finding 3.
+
+The sweep cannot reach checks of types, so it says nothing on finding 4.
+
+## Approach decisions
+
+- A removed test that alone holds a rule comes back as it was, or its one assertion joins a test that stays.
