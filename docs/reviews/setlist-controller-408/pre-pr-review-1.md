@@ -282,7 +282,7 @@ tests added: 0 · green against `$BASE` (assert nothing new): not run (non-Claud
 | --- | --- | --- | --- | --- |
 | 1 (MEDIUM) | `5d75939a` | the two restored tests in `test/seed-secrets.test.ts` fail with the `.catch` on the delete removed, and pass on the real code | 0 new, 1 restored with its test | fixed |
 | 2 (MEDIUM) | `51c2878c` | the restored test in `test/atem.test.ts` is the only one that fails when a Start's failure is swallowed after a refused name, and passes on the real code | 0 | fixed |
-| 3 (LOW) | not fixed | | | deferred |
+| 3 (LOW) | the merge of `main` after this round | the test with no arguments stays, as `main` has it: it is now the only one that runs the default folders of `scripts/scrub-folders.mjs`, which both scrub scripts share. The test of a relative path stays removed | 0 | fixed in part |
 
 ## Approach decisions
 

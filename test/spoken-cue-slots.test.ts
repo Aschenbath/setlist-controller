@@ -28,7 +28,7 @@ describe('cueSlots', () => {
       song(1, 'Count Off', 'Intro', 'Verse', 'Chorus', 'Verse', 'Chorus', 'Pad'),
       song(2, 'Count Off', 'Verse', 'Bridge', 'Chorus', 'Pad Out'),
     ]);
-    expect(slots.list).toEqual([
+    expect(slots).toEqual([
       { song: 1, name: 'Intro', slot: 0 },
       { song: 1, name: 'Verse', slot: 1 },
       { song: 1, name: 'Chorus', slot: 2 },
@@ -39,11 +39,11 @@ describe('cueSlots', () => {
   });
 
   it('has no slot for a name the song does not speak', () => {
-    expect(cueSlots([song(1, 'Count Off', 'Intro', 'Pad')]).list).toEqual([{ song: 1, name: 'Intro', slot: 0 }]);
+    expect(cueSlots([song(1, 'Count Off', 'Intro', 'Pad')])).toEqual([{ song: 1, name: 'Intro', slot: 0 }]);
   });
 
   it('numbers in song-number order whatever order the songs come in', () => {
-    expect(cueSlots([song(3, 'Verse'), song(1, 'Intro', 'Chorus')]).list).toEqual([
+    expect(cueSlots([song(3, 'Verse'), song(1, 'Intro', 'Chorus')])).toEqual([
       { song: 1, name: 'Intro', slot: 0 },
       { song: 1, name: 'Chorus', slot: 1 },
       { song: 3, name: 'Verse', slot: 2 },
@@ -51,7 +51,7 @@ describe('cueSlots', () => {
   });
 
   it('gives no slots to an empty set', () => {
-    expect(cueSlots([]).list).toEqual([]);
+    expect(cueSlots([])).toEqual([]);
   });
 });
 

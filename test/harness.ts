@@ -131,7 +131,7 @@ export type LiveSetup = Omit<FakeLiveOptions, 'cuePoints' | 'host' | 'port' | 'r
 // a tap fires, stay written out, so they still catch a change to the build's layout.
 function builtCues(cuePoints: CuePoint[], setup: LiveSetup): LiveSetup {
   if (!setup.tracks?.some((track) => track.name === CUES_TRACK && track.clips === undefined)) return setup;
-  const clips = cueSlots(parseSet(cuePoints).songs).list.map(({ song, name }) => cueClipName(song, name));
+  const clips = cueSlots(parseSet(cuePoints).songs).map(({ song, name }) => cueClipName(song, name));
   return { ...setup, tracks: setup.tracks.map((track) => (track.name === CUES_TRACK && track.clips === undefined ? { ...track, clips } : track)) };
 }
 

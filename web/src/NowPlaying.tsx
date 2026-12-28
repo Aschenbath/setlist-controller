@@ -1,6 +1,7 @@
+import { formatSeconds } from '../../src/shared/format-seconds.ts';
 import { sectionAt, songTitle, type SetList, type Snapshot } from '../../src/shared/snapshot.ts';
 import { morePasses } from './chart-strip.ts';
-import { formatSeconds, timeLeft, type TimeLeft } from './durations.ts';
+import { timeLeft, type TimeLeft } from './durations.ts';
 import { jumpTargetName, nextSectionName } from './section-names.ts';
 
 // Where the set is: the current song and section, the next section, the bar, and a progress bar

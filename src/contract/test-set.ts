@@ -76,8 +76,6 @@ export type Section = (typeof SECTIONS)[number] | 'after End' | 'before Intro';
 
 // The section a beat falls in. The End locator closes the song, so a beat at or past it is after End.
 export function sectionAt(beats: number): Section {
-  const first = TEST_SET[0];
-  if (!first || beats < first.time) return 'before Intro';
   for (let index = TEST_SET.length - 1; index >= 0; index -= 1) {
     const cuePoint = TEST_SET[index];
     if (cuePoint && beats >= cuePoint.time) return SECTIONS[index] ?? 'after End';
@@ -92,18 +90,11 @@ export function isTestSet(locators: unknown): boolean {
 
 // One locator as the abort and the report list it, such as `1 - Verse at 5.1.1 (beat 16)`.
 export function locatorLine({ name, time }: CuePoint): string {
-  return `${name} at ${barBeat(time)} (beat ${time})`;
+  // Every locator of the test set sits on a bar line.
+  return `${name} at ${time / BEATS_PER_BAR + 1}.1.1 (beat ${time})`;
 }
 
 // One track as the warning and the report list it, such as `Grouped (grouped)`.
 export function trackLine({ name, grouped }: Pick<Track, 'name' | 'grouped'>): string {
   return `${name} (${groupedLabel(grouped)})`;
-}
-
-// Live's notation for a beat: bar.beat.sixteenth, each counted from 1.
-export function barBeat(beats: number): string {
-  const bar = Math.floor(beats / BEATS_PER_BAR) + 1;
-  const beat = Math.floor(beats % BEATS_PER_BAR) + 1;
-  const sixteenth = Math.floor((beats % 1) * 4) + 1;
-  return `${bar}.${beat}.${sixteenth}`;
 }

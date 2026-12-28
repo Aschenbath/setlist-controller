@@ -21,10 +21,10 @@ async function scratchFolder(): Promise<string> {
   return dir;
 }
 
-// The scrubber as the operator runs it. Every test points it at scratch folders, since a run with no arguments
-// rewrites test/fixtures/planning-center/ from dist/pco-raw/.
-function scrub(args: string[]): { code: number | null; stdout: string; stderr: string } {
-  const { status, stdout, stderr } = spawnSync(process.execPath, [SCRIPT, ...args], { cwd: REPO_ROOT, encoding: 'utf8' });
+// The scrubber as the operator runs it. Every test but the defaults one points it at scratch folders, since a run
+// with no arguments rewrites test/fixtures/planning-center/ from dist/pco-raw/.
+function scrub(args: string[], script = SCRIPT, cwd = REPO_ROOT): { code: number | null; stdout: string; stderr: string } {
+  const { status, stdout, stderr } = spawnSync(process.execPath, [script, ...args], { cwd, encoding: 'utf8' });
   return { code: status, stdout, stderr };
 }
 
@@ -117,5 +117,24 @@ describe('the fixture scrubber', () => {
     expect(result.stdout).toBe(`${names.length} fixtures written to ${out}\n`);
     expect((await readdir(out)).sort()).toEqual(names);
     for (const name of names) expect(await readFile(join(out, name), 'utf8'), name).toBe(await readFile(join(FIXTURES, name), 'utf8'));
+  });
+
+  // A copy of the script, run from a scratch repo layout, since the real one would rewrite the committed fixtures
+  // from whatever dist/pco-raw/ holds.
+  it('reads dist/pco-raw/ and writes test/fixtures/planning-center/ when run with no arguments', async () => {
+    const root = await scratchFolder();
+    const name = (await fixtureNames())[0]!;
+    await mkdir(join(root, 'scripts'));
+    await cp(SCRIPT, join(root, 'scripts/scrub-pco-fixtures.mjs'));
+    await cp(join(REPO_ROOT, 'scripts/scrub-folders.mjs'), join(root, 'scripts/scrub-folders.mjs'));
+    await mkdir(join(root, 'dist/pco-raw'), { recursive: true });
+    await cp(join(FIXTURES, name), join(root, 'dist/pco-raw', name));
+    const out = join(root, 'test/fixtures/planning-center');
+
+    const result = scrub([], join(root, 'scripts/scrub-pco-fixtures.mjs'), root);
+
+    expect(result.code).toBe(0);
+    expect(result.stdout).toBe(`1 fixtures written to ${out}\n`);
+    expect(await readFile(join(out, name), 'utf8')).toBe(await readFile(join(FIXTURES, name), 'utf8'));
   });
 });

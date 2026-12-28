@@ -146,9 +146,8 @@ export const setTrackVolume = (track: number, volume: number): OutMessage => ({
   args: [{ int: track }, volume],
 });
 
-// Every track's name, in Live's order, which is the index every track address takes. AbletonOSC
-// answers on this address with one flat list of names (abletonosc/song.py). It holds group tracks and
-// the tracks inside them, never the returns or the master. The controller finds the CUES track in it.
+// Every track's name, in one flat list, for the same tracks in the same order as the track list above
+// (abletonosc/song.py). The controller finds the CUES track in it.
 export const TRACK_NAMES = '/live/song/get/track_names';
 
 export const getTrackNames = (): OutMessage => ({ address: TRACK_NAMES, args: [] });

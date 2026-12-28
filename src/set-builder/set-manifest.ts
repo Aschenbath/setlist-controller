@@ -30,10 +30,6 @@ export function buildManifest(songs: Pick<SongSummary, 'folder' | 'title' | 'met
   };
 }
 
-export async function writeSetManifest(path: string, manifest: SetManifest): Promise<void> {
-  await writeJsonAtomic(path, manifest);
-}
-
 // Writes `value` as JSON to `path`, replacing the file there, its folder made when missing. The text goes to a hidden
 // file in the same folder first, then takes the path's place in one rename, so a reader (the server, which watches the
 // set manifest; an edit, which reads the set recipe) reads the old file or the new one whole and never half of one.

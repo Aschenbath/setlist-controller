@@ -127,12 +127,12 @@ function Warnings({ set, cuesTrack, cueClips, guideMissing = false }: Pick<Snaps
   );
 }
 
-// Reads a laptop-only setup route again after each answer, so two reads are never in flight. A
-// refusal never changes for this machine, so it ends the reads; a failure does not, so the screen
-// recovers once a restarted server answers.
+// Reads a laptop-only setup route: once with no `ms`, or again `ms` after each answer, so two reads
+// are never in flight. A refusal never changes for this machine, so it ends the reads; a failure does
+// not, so the screen recovers once a restarted server answers.
 type SetupPoll<T> = { kind: 'loading' } | { kind: 'refused' } | { kind: 'failed' } | { kind: 'ready'; value: T };
 
-function useSetupPoll<T>(api: string, ms: number): SetupPoll<T> {
+function useSetupPoll<T>(api: string, ms?: number): SetupPoll<T> {
   const [state, setState] = useState<SetupPoll<T>>({ kind: 'loading' });
 
   useEffect(() => {
@@ -149,7 +149,7 @@ function useSetupPoll<T>(api: string, ms: number): SetupPoll<T> {
         .then((next) => {
           if (!current) return;
           setState(next);
-          if (next.kind !== 'refused') timer = setTimeout(read, ms);
+          if (ms !== undefined && next.kind !== 'refused') timer = setTimeout(read, ms);
         });
     };
     read();
@@ -242,28 +242,9 @@ function DevicesStatusPanel() {
   );
 }
 
-type JoinCodesState = { kind: 'loading' } | { kind: 'refused' } | { kind: 'failed' } | { kind: 'ready'; info: SetupInfo };
-
 // The codes come from the laptop's own server, with no network call beyond it.
 function JoinCodes() {
-  const [state, setState] = useState<JoinCodesState>({ kind: 'loading' });
-
-  useEffect(() => {
-    let current = true;
-    fetch(SETUP_API)
-      .then(async (response): Promise<JoinCodesState> => {
-        if (response.status === 403) return { kind: 'refused' };
-        if (!response.ok) return { kind: 'failed' };
-        return { kind: 'ready', info: (await response.json()) as SetupInfo };
-      })
-      .catch((): JoinCodesState => ({ kind: 'failed' }))
-      .then((next) => {
-        if (current) setState(next);
-      });
-    return () => {
-      current = false;
-    };
-  }, []);
+  const state = useSetupPoll<SetupInfo>(SETUP_API);
 
   return (
     <section className="setup-section" aria-labelledby="join">
@@ -273,9 +254,9 @@ function JoinCodes() {
       {state.kind === 'failed' && <p className="status">Could not load the QR codes. Reload the page to try again.</p>}
       {state.kind === 'ready' && (
         <div className="join-codes">
-          <JoinCode label="Leader (iPad)" link={state.info.leader} />
-          <JoinCode label="Producer (iPad)" link={state.info.producer} />
-          <JoinCode label="View only (band and FOH)" link={state.info.view} />
+          <JoinCode label="Leader (iPad)" link={state.value.leader} />
+          <JoinCode label="Producer (iPad)" link={state.value.producer} />
+          <JoinCode label="View only (band and FOH)" link={state.value.view} />
         </div>
       )}
     </section>

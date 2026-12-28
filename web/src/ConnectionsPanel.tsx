@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import type { PageCommand } from '../../src/shared/command.ts';
 import type { Connection, ConnectionLateness, ConnectionPick, PauseReason } from '../../src/shared/snapshot.ts';
 import { useHold } from './hold.ts';
@@ -361,10 +361,7 @@ function RowButton({ label, enabled, onClick }: { label: string; enabled: boolea
 // A target's button that runs only on press-and-hold, as the leader's Stop does, such as the ATEM's
 // Stop recording: a tap, or letting go early, sends nothing, and a bar fills over the hold.
 function HoldRowButton({ target, button, label, enabled, send }: { target: string; button: string; label: string; enabled: boolean; send(command: PageCommand): void }) {
-  const { holding, handlers } = useHold(
-    enabled,
-    useCallback(() => send({ kind: 'run-button', target, button }), [send, target, button]),
-  );
+  const { holding, handlers } = useHold(enabled, () => send({ kind: 'run-button', target, button }));
   return (
     <button
       type="button"

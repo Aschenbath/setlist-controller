@@ -1,4 +1,4 @@
-# Sourced by install-launcher.sh and uninstall-launcher.sh: the server job's label and paths, and the stop both run.
+# Sourced by the install and uninstall scripts: the server job's label and paths, and the stop the launcher's two run.
 # The launcher finds the same definitions through serverJobPath in src/install/server-job.ts.
 
 if [[ "$(uname -s)" != "Darwin" ]]; then

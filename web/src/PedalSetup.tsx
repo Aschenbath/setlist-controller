@@ -76,7 +76,7 @@ export function PedalSetup({ pedal }: { pedal: PedalStatus }) {
         <p className="status">Press a pedal switch to see its message.</p>
       ) : (
         <ul className="midi-monitor">
-          {pedal.monitor.toReversed().map((entry) => (
+          {[...pedal.monitor].reverse().map((entry) => (
             <li key={entry.id}>
               <span className="midi-source">{entry.source}</span> <code>{entry.message}</code> <span>{entry.description}</span>{' '}
               <MonitorLabel action={entry.action} heard={entry.source === pedal.source} />

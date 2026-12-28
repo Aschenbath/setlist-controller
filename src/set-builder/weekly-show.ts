@@ -11,7 +11,6 @@ import type { LightsConfig } from './lights-config.ts';
 
 const EXTENSION = '.esf3d';
 const SAVE_TIME = /^\d{4}-\d{2}-\d{2} \d{2}-\d{2}-\d{2}$/;
-const SAVE_TIME_LENGTH = 'YYYY-MM-DD HH-MM-SS'.length;
 
 // Makes the weekly show file for the set of `date` in `showFolder`, a byte-for-byte copy of the template show file, and
 // gives its path; or undefined, with nothing made, when the folder holds no template show file, or is not there, as on
@@ -93,14 +92,10 @@ async function newestShow(showFolder: string, showName: string): Promise<string 
 // The save time in a show file's name `<show name> <save time>.esf3d`, when its show name matches `wanted` (already
 // lower-cased) ignoring letter case, or undefined for any other file name.
 function saveTimeOf(name: string, wanted: string): string | undefined {
-  if (name.length <= 1 + SAVE_TIME_LENGTH + EXTENSION.length) return undefined;
-  if (name.slice(-EXTENSION.length).toLowerCase() !== EXTENSION) return undefined;
-  const beforeExt = name.slice(0, -EXTENSION.length);
-  const timeStart = beforeExt.length - SAVE_TIME_LENGTH;
-  if (beforeExt[timeStart - 1] !== ' ') return undefined;
-  const time = beforeExt.slice(timeStart);
-  if (!SAVE_TIME.test(time)) return undefined;
-  return beforeExt.slice(0, timeStart - 1).toLowerCase() === wanted ? time : undefined;
+  const lower = name.toLowerCase();
+  if (!lower.startsWith(`${wanted} `) || !lower.endsWith(EXTENSION)) return undefined;
+  const time = lower.slice(wanted.length + 1, -EXTENSION.length);
+  return SAVE_TIME.test(time) ? time : undefined;
 }
 
 // A time as Eos writes it in a show file's name: YYYY-MM-DD HH-MM-SS, in local time.

@@ -85,7 +85,6 @@ export function TimelineView({
       if (element.clientWidth > 0) setViewportWidth(element.clientWidth);
     };
     measure();
-    if (typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
@@ -118,20 +117,11 @@ export function TimelineView({
   // A drag that a start's wait cuts into goes nowhere, so its bar leaves the readout.
   if (startWaits && preview) setPreview(null);
 
-  const playingRef = useRef(playing);
-  useEffect(() => {
-    playingRef.current = playing;
-  }, [playing]);
-
-  const followingRef = useRef(following);
-  useEffect(() => {
-    followingRef.current = following;
-  }, [following]);
-
-  const updateFollowing = useCallback((next: boolean) => {
-    followingRef.current = next;
-    setFollowing(next);
-  }, []);
+  // The values the handlers and timers read when they fire, which may be after a render.
+  const latest = useRef({ playing, seeking, startWaits, position, set, songMeters, layout, send });
+  useLayoutEffect(() => {
+    latest.current = { playing, seeking, startWaits, position, set, songMeters, layout, send };
+  });
 
   const idleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -158,12 +148,12 @@ export function TimelineView({
 
   const scheduleAutoReturn = useCallback(() => {
     clearAutoReturn();
-    if (!playingRef.current) return;
+    if (!latest.current.playing) return;
     idleTimerRef.current = setTimeout(() => {
       idleTimerRef.current = null;
-      if (playingRef.current && !dragRef.current.active) updateFollowing(true);
+      if (latest.current.playing && !dragRef.current.active) setFollowing(true);
     }, PEEK_IDLE_MS);
-  }, [clearAutoReturn, updateFollowing]);
+  }, [clearAutoReturn]);
 
   const scrollToX = useCallback((x: number) => {
     const scroll = scrollRef.current;
@@ -178,12 +168,6 @@ export function TimelineView({
     if (!following || position === null || dragging || settleTimerRef.current !== null) return;
     scrollToX(layout.beatToX(position));
   }, [following, position, layout, viewportWidth, dragging, scrollToX]);
-
-  // The values the pointer and scroll handlers read when they fire, which may be after a render.
-  const latest = useRef({ seeking, startWaits, position, set, songMeters, layout, send });
-  useLayoutEffect(() => {
-    latest.current = { seeking, startWaits, position, set, songMeters, layout, send };
-  });
 
   // The bar line nearest the beat under the pinned playhead: the strip's scroll offset is that beat's
   // x on the track, since the canvas is padded by the playhead's offset.
@@ -238,32 +222,19 @@ export function TimelineView({
     }, SCROLL_SETTLE_MS);
   }, [settled]);
 
-  useEffect(() => {
-    const scroll = scrollRef.current;
-    if (!scroll) return;
-    const onScrollEnd = () => {
-      if (settleTimerRef.current === null || dragRef.current.active) return;
-      clearTimeout(settleTimerRef.current);
-      settleTimerRef.current = null;
-      settled();
-    };
-    scroll.addEventListener('scrollend', onScrollEnd);
-    return () => scroll.removeEventListener('scrollend', onScrollEnd);
-  }, [settled]);
-
   const resumeFollow = useCallback(() => {
     clearAutoReturn();
-    updateFollowing(true);
+    setFollowing(true);
     if (position !== null) scrollToX(layout.beatToX(position));
-  }, [clearAutoReturn, position, layout, scrollToX, updateFollowing]);
+  }, [clearAutoReturn, position, layout, scrollToX]);
 
   const peekSong = useCallback(
     (startBeat: number) => {
-      updateFollowing(false);
+      setFollowing(false);
       scrollToX(layout.beatToX(startBeat));
       scheduleAutoReturn();
     },
-    [layout, scheduleAutoReturn, scrollToX, updateFollowing],
+    [layout, scheduleAutoReturn, scrollToX],
   );
 
   const finishPointer = useCallback(
@@ -283,7 +254,7 @@ export function TimelineView({
         // A mouse drag of the stopped strip seeks once, on release, never during it.
         if (latest.current.seeking) seekUnderPlayhead();
       }
-      if (!followingRef.current) scheduleAutoReturn();
+      scheduleAutoReturn();
     },
     [scheduleAutoReturn, seekUnderPlayhead],
   );
@@ -306,7 +277,7 @@ export function TimelineView({
     if (dragRef.current.active) return;
     const scroll = scrollRef.current;
     if (!scroll) return;
-    if (!followingRef.current) clearAutoReturn();
+    clearAutoReturn();
     dragRef.current = {
       pointerId: event.pointerId,
       pointerType: event.pointerType,
@@ -332,7 +303,7 @@ export function TimelineView({
       drag.moved = true;
       setDragging(true);
       if (!latest.current.seeking && !latest.current.startWaits) {
-        updateFollowing(false);
+        setFollowing(false);
         clearAutoReturn();
       }
       try {
@@ -371,8 +342,15 @@ export function TimelineView({
       if (!drag.active || drag.pointerType !== 'mouse') scheduleSettle();
       return;
     }
-    updateFollowing(false);
+    setFollowing(false);
     if (!dragRef.current.active) scheduleAutoReturn();
+  };
+
+  const onScrollEnd = () => {
+    if (settleTimerRef.current === null || dragRef.current.active) return;
+    clearTimeout(settleTimerRef.current);
+    settleTimerRef.current = null;
+    settled();
   };
 
   const previewSong = preview && set.songs.find((song) => song.number === preview.address.song);
@@ -442,7 +420,7 @@ export function TimelineView({
                 // Stopped, a song tab parks Live on the song's first locator. In Edit mode it only brings the song into
                 // view, and lets go of the playhead as an Edit-mode drag does, so a snapshot does not snap the strip back.
                 if (editing) {
-                  updateFollowing(false);
+                  setFollowing(false);
                   scrollToX(layout.beatToX(song.startBeat));
                 } else if (seeking) seekTo({ beat: song.startBeat, address: { song: song.number, section: 0 }, bar: 1 });
                 else if (!startWaits) peekSong(song.startBeat);
@@ -479,6 +457,7 @@ export function TimelineView({
           onPointerCancel={onPointerEnd}
           onClickCapture={onClickCapture}
           onScroll={onScroll}
+          onScrollEnd={onScrollEnd}
         >
           <div
             className="timeline-canvas"
@@ -670,7 +649,7 @@ export function TimelineView({
             setEditMode(next);
             // A drag in Edit mode leaves the stopped strip where it was dragged; leaving it puts the strip back under
             // the playhead, as a stopped strip always is.
-            if (!next) updateFollowing(true);
+            if (!next) setFollowing(true);
           }}
         />
       </section>

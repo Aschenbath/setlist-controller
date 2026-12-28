@@ -1,7 +1,7 @@
 import type { FadePhase } from '../shared/snapshot.ts';
 import { CUES_TRACK } from '../shared/spoken-cues.ts';
 import type { Clock } from './clock.ts';
-import { PROBE_INTERVAL_MS, SILENT_BEFORE_LOST_MS, type LiveEvent } from './live-bridge.ts';
+import { PROBE_INTERVAL_MS, SILENT_BEFORE_LOST_MS, type LiveBridge, type LiveEvent } from './live-bridge.ts';
 
 // The leader's Fade out and Fade in. AbletonOSC has no master volume and no ramp, so the server fades
 // the music itself: it reads the track list and the volume of each top-level track it fades (a group or
@@ -49,13 +49,8 @@ const READ_TIMEOUT_MS = 1000;
 // that letter case, as the builder matches it.
 const KEEP_LEVEL: ReadonlySet<string> = new Set(['GUIDE', 'MT CLICK', CUES_TRACK]);
 
-export type FadeOutOptions = {
+export type FadeOutOptions = Pick<LiveBridge, 'requestTrackData' | 'requestTrackVolume' | 'setTrackVolume'> & {
   clock: Clock;
-  // Asks Live for its track list, which comes back as a track-data event.
-  requestTrackData(): void;
-  // Asks Live for a track's volume, which comes back as a track-volume event.
-  requestTrackVolume(track: number): void;
-  setTrackVolume(track: number, volume: number): void;
   // Called each time the fade's phase changes.
   onPhase(): void;
 };

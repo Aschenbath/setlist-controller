@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { useEffect, useEffectEvent, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 
 // A press that must be held to count, as the leader's Stop is, so a brush of the screen never
 // stops a song.
@@ -133,12 +133,12 @@ export function createHoldReleaseGuard(): HoldReleaseGuard {
 
 type ActiveHoldInput = { kind: 'pointer'; pointerId: number } | { kind: 'key'; key: string };
 
-// onComplete must keep its identity across renders, as a useCallback gives it: a new one rebuilds
-// the hold and drops a press under way.
+// A full hold calls the newest onComplete. A new one mid-press leaves the press under way.
 export function useHold(enabled: boolean, onComplete: () => void) {
   const [holding, setHolding] = useState(false);
   const hold = useRef<Hold | null>(null);
   const activeInput = useRef<ActiveHoldInput | null>(null);
+  const complete = useEffectEvent(onComplete);
   const [wasEnabled, setWasEnabled] = useState(enabled);
   if (wasEnabled !== enabled) {
     setWasEnabled(enabled);
@@ -150,7 +150,7 @@ export function useHold(enabled: boolean, onComplete: () => void) {
     const created = createHold(STOP_HOLD_MS, () => {
       activeInput.current = null;
       setHolding(false);
-      onComplete();
+      complete();
     });
     hold.current = created;
     const onWindowBlur = () => {
@@ -165,7 +165,7 @@ export function useHold(enabled: boolean, onComplete: () => void) {
       hold.current = null;
       activeInput.current = null;
     };
-  }, [enabled, onComplete]);
+  }, [enabled]);
 
   const press = (input: ActiveHoldInput) => {
     if (!enabled || activeInput.current !== null) return;

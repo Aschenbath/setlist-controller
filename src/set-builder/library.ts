@@ -2,15 +2,6 @@ import type { Dirent } from 'node:fs';
 import { readdir, stat } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 
-// Finding the songs in the library by short name. A short name matches a song folder when it is a case-insensitive
-// part of the folder's name, except that a short name that is one folder's whole name, in any letter case, matches that
-// folder alone, whatever longer folder names hold it, as a Finder duplicate's `<name> copy` does. The song folders are the folders directly in the library, or linked into it, except
-// _template, which holds the template, _pads, which holds the pad files, and _cues, which holds the recordings that
-// replace a spoken cue's section name, none ever a song, and the pads folder a build or a listing names, when it sits
-// directly in the library; a file, such as the .DS_Store Finder leaves, is no song folder. The four are matched by their whole name in any letter case, as the Mac's disk opens them and as pad file
-// names are matched, so _Pads is no song either. On a disk that minds letter case, the wider rule only hides a folder
-// named like a reserved one, which no song is.
-
 // The library's folder that holds the template, where the command looks for it by default.
 export const TEMPLATE_FOLDER = '_template';
 
@@ -35,8 +26,9 @@ export function padsFolder({ library, pads }: LibraryFolders): string {
 }
 
 // The library's song folders, sorted as the build matches and lists them; or undefined when the library cannot be
-// listed. `pads` is the pads folder a build or a listing names: directly in the library, it is never a song, whatever its
-// name. The reserved folders are left out by their whole name in any letter case, as the Mac's disk opens them.
+// listed. The reserved folders, and the `pads` folder a build or a listing names, are never songs: they are left out by
+// their whole name in any letter case, as the Mac's disk opens them. On a disk that minds letter case that only hides a
+// folder named like a reserved one, which no song is.
 export async function songFolders({ library, pads }: LibraryFolders): Promise<string[] | undefined> {
   const entries = await readdir(library, { withFileTypes: true }).catch(() => undefined);
   if (entries === undefined) return undefined;
@@ -52,15 +44,10 @@ export async function songFolders({ library, pads }: LibraryFolders): Promise<st
 // is; and otherwise those it is a part of, letter case ignored. Two folders whose whole name it is, which only a disk that
 // minds letter case can hold, are both parts it names, so a build still stops and lists them.
 export function foldersNamed(folders: string[], name: string): string[] {
-  const key = nameKey(name);
-  const whole = folders.filter((folder) => nameKey(folder) === key);
+  const key = name.toLowerCase();
+  const whole = folders.filter((folder) => folder.toLowerCase() === key);
   if (whole.length === 1) return whole;
-  return folders.filter((folder) => nameKey(folder).includes(key));
-}
-
-// A name as the matching compares it, letter case ignored: one rule for a whole name and a part alike.
-function nameKey(name: string): string {
-  return name.toLowerCase();
+  return folders.filter((folder) => folder.toLowerCase().includes(key));
 }
 
 // The problem a library that cannot be listed gives, once, in its songs' place.
