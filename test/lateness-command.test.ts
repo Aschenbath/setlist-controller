@@ -117,6 +117,7 @@ describe('pnpm lateness', () => {
     expect(numbers(stdout, '2026-10-18 Sunday', 'propresenter', 'loop')).toEqual({ count: 1, late: [50, 50, 50], acted: null });
     expect(numbers(stdout, '2026-10-18 Sunday', 'lights', 'all causes')).toEqual({ count: 5, late: [7, 100, 100], acted: null });
     expect(numbers(stdout, '2026-10-25 Sunday', 'lights', 'loop')).toEqual({ count: 10, late: [50, 90, 100], acted: null });
+    expect(stdout).not.toMatch(/malformed/);
   });
 
   it('refuses a flag it does not take, with the usage, and exits 2', async () => {

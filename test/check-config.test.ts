@@ -87,6 +87,12 @@ describe('pnpm check:config', () => {
     expect(result.stderr).toContain('"cueList"');
   });
 
+  it('fails a section for a kind of target the server does not know', async () => {
+    const result = await withTargets({ ...GOOD_CONNECTIONS.targets, smoke: { host: '10.0.0.9' } });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('"smoke"');
+  });
+
   it('fails a bad "midi" entry, and names the file', async () => {
     const result = check(await folder({ 'connections-dev.json': { ...GOOD_CONNECTIONS, midi: { pedal: '' } } }));
     expect(result.status).toBe(1);

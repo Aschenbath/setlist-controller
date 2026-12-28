@@ -134,6 +134,18 @@ describe('switch 2', () => {
   });
 });
 
+describe('switch 3', () => {
+  it("does nothing on the first song's first section, as the Timeline view's Previous", async () => {
+    const { rig } = await startPlaying(5);
+    const leader = await rig.connectLeader();
+
+    rig.midi.send(PEDAL, SWITCH_3);
+
+    await leaderBarrier(leader);
+    expect(controlMessages()).toEqual([jumpTo(CUES.bridge)]);
+  });
+});
+
 // The pedal steps by the Timeline view's rule, whichever view the leader has open (setlist-controller#95).
 describe('switches 2 and 3 at the edge of a song', () => {
   it("cross into the song beside it with Safe Mode off, and are refused with it on while Live plays", async () => {
