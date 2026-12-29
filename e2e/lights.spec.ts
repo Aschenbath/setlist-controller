@@ -24,7 +24,7 @@ async function lightsRow(page: Page) {
   return { fake, row };
 }
 
-test("a cue list of a few hundred cues scrolls inside the lights' row, which keeps its pre-service check and the rows after it on screen, and Go and Back reach Eos", async ({ page }) => {
+test("a cue list of a few hundred cues scrolls inside the lights' row, which keeps its pre-service check and the rows after it on screen, and Go and Back reach Eos with the lights armed", async ({ page }) => {
   const { fake, row } = await lightsRow(page);
   const list = row.locator('.connection-state-list');
   await expect(list.locator('li')).toHaveCount(300);
@@ -42,6 +42,8 @@ test("a cue list of a few hundred cues scrolls inside the lights' row, which kee
   await next.evaluate((element) => window.scrollBy(0, element.getBoundingClientRect().top - (window.innerHeight - 40)));
   await expect(row.locator('.check')).toBeInViewport();
 
+  await row.getByRole('button', { name: 'Arm', exact: true }).click();
+  await expect(row.locator('.connection-arm')).toHaveText('Armed');
   await row.getByRole('button', { name: 'Go', exact: true }).click();
   await row.getByRole('button', { name: 'Back', exact: true }).click();
   await expect.poll(() => fake.received.map(({ address }) => address).filter((address) => address.startsWith('/eos/cues/'))).toEqual(['/eos/cues/1/fire', '/eos/cues/1/stop']);
