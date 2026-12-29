@@ -63,7 +63,7 @@ test("stopped at a song's End, Previous goes back to its Ending and Next on to t
   expect(rig.received(CONTINUE)).toEqual([]);
 });
 
-test("Setlist view's Previous on a song's Intro goes back to the song's own Count Off", async ({ page }) => {
+test("while playing on a song's Intro, Setlist view's Previous goes back to the song's own Count Off and, with Safe Mode off, Timeline view's to the song before", async ({ page }) => {
   const e2e = await startE2eRig({ playing: true, position: 84 }, SET);
   const { rig } = e2e;
   const watcher = await rig.connectViewer();
@@ -75,4 +75,13 @@ test("Setlist view's Previous on a song's Intro goes back to the song's own Coun
   await expect(setlistPrevious).toBeEnabled();
   await setlistPrevious.click();
   await expect.poll(() => rig.received(JUMP).at(-1)?.args).toEqual([SONG_2_COUNT_OFF_CUE]);
+
+  await switchToTimeline(page);
+  const previous = page.getByRole('region', { name: 'Timeline transport' }).getByRole('button', { name: 'Previous' });
+  await expect(previous).toBeDisabled();
+  await page.getByRole('button', { name: /Safe Mode/ }).click();
+  await expect(previous).toBeEnabled();
+  await previous.click();
+  await expect.poll(() => rig.received(JUMP).map((message) => message.args)).toEqual([[SONG_2_COUNT_OFF_CUE], [SONG_1_ENDING_CUE]]);
+  await watcher.snapshot((snapshot) => snapshot.jump?.song === 1 && snapshot.jump.section === 3);
 });
