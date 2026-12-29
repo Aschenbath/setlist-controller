@@ -213,9 +213,9 @@ describe('auto-stop at End', () => {
     leader.send({ kind: 'set-end-toggle', song: 1, toggle: 'continue' });
     await viewer.snapshot((snapshot) => snapshot.endToggles[1] === 'continue');
 
-    // Across 1 - End at 32, through the gap, and into song 2's Intro at 36.
-    rig.live.advance(4 * BEAT_MS);
-    rig.live.advance(4 * BEAT_MS);
+    // Across 1 - End at 32, through the gap, and into song 2's Intro at 36, each step under a bar: a longer one is a
+    // move by hand, which no End stops.
+    for (const beats of [3, 3, 2]) rig.live.advance(beats * BEAT_MS);
 
     const after = await viewer.snapshot(at(38));
     expect(after.now).toMatchObject({ song: 2, section: 0 });
