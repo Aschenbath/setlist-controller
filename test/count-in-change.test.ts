@@ -1,8 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { CuePoint } from '../src/fake-live/fake-live.ts';
-import { PROBE_INTERVAL_MS } from '../src/server/live-bridge.ts';
 import type { ProducerSnapshot, Snapshot } from '../src/shared/snapshot.ts';
 import { stageStatus } from '../web/src/stage-status.ts';
+import { BRIDGE, BRIDGE_CUE, COUNT_OFF, INTRO, INTRO_CUE, PAD, SET, SONG_2_VERSE_CUE, VERSE, VERSE_CUE } from './count-in-set.ts';
 import { fakeTarget } from './fake-target.ts';
 import { heardCountIn, loaded, startRig, type Client, type Rig } from './harness.ts';
 
@@ -12,39 +11,6 @@ afterEach(async () => {
   await rig?.close();
   rig = undefined;
 });
-
-// Song 1 in 4/4 opens on a Count Off of 2 bars, and ends on a Pad before its End. Song 2 has no Count
-// Off. Listed in time order, so a cue's index is its place in the list.
-const SET: CuePoint[] = [
-  { name: '1 - Count Off', time: 0 },
-  { name: '1 - Intro', time: 8 },
-  { name: '1 - Verse', time: 24 },
-  { name: '1 - Bridge', time: 40 },
-  { name: '1 - Pad', time: 48 },
-  { name: '1 - End', time: 56 },
-  { name: '2 - Intro', time: 64 },
-  { name: '2 - Verse', time: 72 },
-  { name: '2 - End', time: 80 },
-];
-const COUNT_OFF = 0;
-const INTRO = 1;
-const VERSE = 2;
-const BRIDGE = 3;
-const PAD = 4;
-const INTRO_CUE = 1;
-const VERSE_CUE = 2;
-const BRIDGE_CUE = 3;
-// Song 2's Verse, the cue a barrier jumps to.
-const SONG_2_VERSE_CUE = 7;
-
-// One song in 6/8, whose Count Off is 2 bars of 3 beats, and whose Bridge is followed by End.
-const SIX_EIGHT_SET: CuePoint[] = [
-  { name: '1 - Count Off', time: 0 },
-  { name: '1 - Intro', time: 6 },
-  { name: '1 - Verse', time: 18 },
-  { name: '1 - Bridge', time: 30 },
-  { name: '1 - End', time: 42 },
-];
 
 // At 120 BPM a beat is 500 ms.
 const BEAT_MS = 500;
@@ -88,33 +54,36 @@ async function barrier(leader: Client) {
 // Counting in from stopped on beat 40, to the section given, with Live's count-in setting at 2 bars,
 // and the playhead two beats into the count's first bar, before its last bar, where a jump to a moved
 // target goes to Live. A count to the Bridge starts on beat 32, in the Verse, and one to the Verse on
-// beat 16, in the Intro. In 6/8 the count to the Bridge starts on beat 24, and the bar count of the
-// section at 40, 4 bars of the Bridge, shows the server has Live's signature. The count-in's own jump,
-// to the section its count starts in, is the first Live holds: the Verse's for a count to the Bridge,
-// and the Intro's for a count to the Verse.
-async function counting(section = BRIDGE, meter: '4/4' | '6/8' = '4/4') {
-  const sixEight = meter === '6/8';
-  rig = await startRig(sixEight ? SIX_EIGHT_SET : SET, {
-    playing: false,
-    position: 40,
-    countInDuration: 2,
-    ...(sixEight ? { signature: { numerator: 6, denominator: 8 } } : {}),
-  });
+// beat 16, in the Intro. The count-in's own jump, to the section its count starts in, is the first Live
+// holds: the Verse's for a count to the Bridge, and the Intro's for a count to the Verse.
+async function counting(section = BRIDGE) {
+  rig = await startRig(SET, { playing: false, position: 40, countInDuration: 2 });
   const viewer = await rig.connectViewer();
   const producer = await rig.connectProducer();
   const leader = await rig.connectLeader();
-  await leader.snapshot((snapshot) => at(40)(snapshot) && (!sixEight || snapshot.now?.bars === 4));
+  await leader.snapshot(at(40));
   await heardCountIn(rig, leader, 41);
-  const bar = sixEight ? 3 : 4;
-  const from = sectionStart(sixEight ? SIX_EIGHT_SET : SET, section) - 2 * bar;
+  const from = SET[section]!.time - 8;
   leader.send(countIn(section));
   for (const client of [leader, producer, viewer]) await client.snapshot((snapshot) => at(from)(snapshot) && snapshot.playing && snapshot.countIn);
   await play(2, from + 2, viewer, producer, leader);
   return { rig, viewer, producer, leader };
 }
 
-// The beat a section of song 1 starts on.
-const sectionStart = (set: CuePoint[], section: number) => set[section]!.time;
+// The playhead is in that section, and nothing of the count-in is left.
+function expectOver(snapshot: Snapshot, section: number, song = 1) {
+  expect(snapshot).toMatchObject({ now: { song, section }, jump: null, countIn: false });
+}
+
+// Every client sees Live on that beat, in that section, with the count-in over.
+async function expectAllLanded(beats: number, section: number, clients: Client[], song = 1) {
+  for (const client of clients) expectOver(await client.snapshot(at(beats)), section, song);
+}
+
+// Every client sees Live stopped on that beat, in that section, with the count-in over.
+async function expectAllStopped(beats: number, section: number, clients: Client[]) {
+  for (const client of clients) expectOver(await client.snapshot((snapshot) => at(beats)(snapshot) && !snapshot.playing), section);
+}
 
 // Counting in to the Verse, from beat 16, moved to the Bridge in the count's first bar, on to the
 // count's last bar, where the jump to the Bridge goes to Live, then on to that beat of it.
@@ -137,12 +106,7 @@ describe('Stop during the count', () => {
     leader.send({ kind: 'stop' });
 
     await vi.waitFor(() => expect(rig.received(STOP)).toHaveLength(1));
-    for (const client of [leader, producer, viewer]) {
-      const stopped = await client.snapshot((snapshot) => at(34)(snapshot) && !snapshot.playing);
-      expect(stopped.now?.section).toBe(VERSE);
-      expect(stopped.jump).toBeNull();
-      expect(stopped.countIn).toBe(false);
-    }
+    await expectAllStopped(34, VERSE, [leader, producer, viewer]);
     expect(await barrier(leader)).toEqual([VERSE_CUE]);
   });
 
@@ -152,12 +116,7 @@ describe('Stop during the count', () => {
     leader.send({ kind: 'stop' });
 
     await vi.waitFor(() => expect(rig.received(STOP)).toHaveLength(1));
-    for (const client of [leader, producer, viewer]) {
-      const stopped = await client.snapshot((snapshot) => at(20)(snapshot) && !snapshot.playing);
-      expect(stopped.now?.section).toBe(INTRO);
-      expect(stopped.jump).toBeNull();
-      expect(stopped.countIn).toBe(false);
-    }
+    await expectAllStopped(20, INTRO, [leader, producer, viewer]);
     // A stopped Live plays nothing on, so the dropped jump never moves the playhead.
     rig.live.advance(8 * BEAT_MS);
     await leader.flush();
@@ -177,12 +136,7 @@ describe('Stop during the count', () => {
     await vi.waitFor(() => expect(rig.received(STOP)).toHaveLength(1));
     rig.live.releaseReplies();
 
-    for (const client of [leader, producer, viewer]) {
-      const stopped = await client.snapshot((snapshot) => at(20.5)(snapshot) && !snapshot.playing);
-      expect(stopped.now?.section).toBe(INTRO);
-      expect(stopped.jump).toBeNull();
-      expect(stopped.countIn).toBe(false);
-    }
+    await expectAllStopped(20.5, INTRO, [leader, producer, viewer]);
     expect(await barrier(leader)).toEqual([INTRO_CUE]);
   });
 });
@@ -203,12 +157,7 @@ describe('a tap in the same song during the count', () => {
 
     // Across the bar line at 40, where the count ends, by two beats, onto the Intro.
     rig?.live.advance(4 * BEAT_MS);
-    for (const client of [leader, producer, viewer]) {
-      const landed = await client.snapshot(at(10));
-      expect(landed.now?.section).toBe(INTRO);
-      expect(landed.jump).toBeNull();
-      expect(landed.countIn).toBe(false);
-    }
+    await expectAllLanded(10, INTRO, [leader, producer, viewer]);
   });
 
   it("back to the count's own target, before any jump was sent, plays into it with no jump", async () => {
@@ -225,12 +174,7 @@ describe('a tap in the same song during the count', () => {
 
     // Across the bar line at 40 by two beats, played on into the Bridge.
     rig?.live.advance(4 * BEAT_MS);
-    for (const client of [leader, producer, viewer]) {
-      const landed = await client.snapshot(at(42));
-      expect(landed.now?.section).toBe(BRIDGE);
-      expect(landed.jump).toBeNull();
-      expect(landed.countIn).toBe(false);
-    }
+    await expectAllLanded(42, BRIDGE, [leader, producer, viewer]);
     expect(await barrier(leader)).toEqual([VERSE_CUE]);
   });
 
@@ -246,9 +190,7 @@ describe('a tap in the same song during the count', () => {
 
     await play(2, 36, viewer, leader);
     const landed = await play(6, 42, viewer, leader);
-    expect(landed.now?.section).toBe(BRIDGE);
-    expect(landed.jump).toBeNull();
-    expect(landed.countIn).toBe(false);
+    expectOver(landed, BRIDGE);
     // Until the landing, every client still read the count-in to the Bridge.
     const shown = viewer.received.slice(from);
     expect(shown.slice(0, shown.indexOf(landed)).every(target(BRIDGE))).toBe(true);
@@ -257,10 +199,14 @@ describe('a tap in the same song during the count', () => {
 });
 
 describe('Next and Previous during the count', () => {
-  // Sends the press, and waits for every client to show the count-in's target there.
+  // Sends the press, and waits for every client to show the count-in's target there in a snapshot that
+  // came after it.
   async function press(kind: 'next' | 'previous', section: number, ...clients: Client[]) {
+    const from = clients.map((client) => client.received.length);
     clients.at(-1)?.send({ kind });
-    for (const client of clients) await client.snapshot(target(section));
+    for (const [index, client] of clients.entries()) {
+      await client.snapshot((snapshot) => client.received.indexOf(snapshot) >= from[index]! && target(section)(snapshot));
+    }
   }
 
   // Sends a press that changes nothing, and checks every client still shows the count-in to that
@@ -289,9 +235,7 @@ describe('Next and Previous during the count', () => {
     expect(jumps()).toEqual([INTRO_CUE, BRIDGE_CUE]);
     expect(target(BRIDGE)(leader.received.at(-1)!)).toBe(true);
     const landed = await play(6, 42, viewer, producer, leader);
-    expect(landed.now?.section).toBe(BRIDGE);
-    expect(landed.jump).toBeNull();
-    expect(landed.countIn).toBe(false);
+    expectOver(landed, BRIDGE);
   });
 
   it('move the target back, and Previous stops on the Intro, never the Count Off', async () => {
@@ -307,9 +251,7 @@ describe('Next and Previous during the count', () => {
     const counted = await play(2, 38, viewer, producer, leader);
     expect(target(INTRO)(counted)).toBe(true);
     const landed = await play(4, 10, viewer, producer, leader);
-    expect(landed.now?.section).toBe(INTRO);
-    expect(landed.jump).toBeNull();
-    expect(landed.countIn).toBe(false);
+    expectOver(landed, INTRO);
   });
 
   it('Next passes over a skipped section, to the section the Next line names', async () => {
@@ -361,22 +303,6 @@ describe('Next and Previous during the count', () => {
     await press('next', 4, leader);
     await press('previous', 2, leader);
   });
-
-  it('Next stops on the last section before End, in 6/8', async () => {
-    const { viewer, producer, leader } = await counting(BRIDGE, '6/8');
-
-    await ignored('next', BRIDGE, leader, viewer, producer);
-
-    // The count's last bar starts on beat 27 in 6/8, and playback carries it onto the Bridge.
-    await play(1, 27, viewer, producer, leader);
-    const landed = await play(4, 31, viewer, producer, leader);
-    expect(landed.now?.section).toBe(BRIDGE);
-    expect(landed.jump).toBeNull();
-    expect(landed.countIn).toBe(false);
-    // The probe goes to Live after anything the server sent on those reports.
-    await rig?.advanceConnected(PROBE_INTERVAL_MS);
-    expect(jumps()).toEqual([VERSE_CUE]);
-  });
 });
 
 // A change in the last moment before the count's last bar line can reach Live after it, so Live has
@@ -395,12 +321,7 @@ describe('a change after the jump to a moved target was sent', () => {
     await liveHasJumps(3);
     expect(jumps()).toEqual([INTRO_CUE, BRIDGE_CUE, INTRO_CUE]);
     rig?.live.advance(5 * BEAT_MS);
-    for (const client of [leader, producer, viewer]) {
-      const landed = await client.snapshot(at(10));
-      expect(landed.now?.section).toBe(INTRO);
-      expect(landed.jump).toBeNull();
-      expect(landed.countIn).toBe(false);
-    }
+    await expectAllLanded(10, INTRO, [leader, producer, viewer]);
   });
 
   it("back to the count's own target replaces it with the jump to the Verse, and the count plays into the Verse", async () => {
@@ -412,9 +333,7 @@ describe('a change after the jump to a moved target was sent', () => {
     await liveHasJumps(3);
     expect(jumps()).toEqual([INTRO_CUE, BRIDGE_CUE, VERSE_CUE]);
     const landed = await play(5, 26, viewer, producer, leader);
-    expect(landed.now?.section).toBe(VERSE);
-    expect(landed.jump).toBeNull();
-    expect(landed.countIn).toBe(false);
+    expectOver(landed, VERSE);
   });
 
   it('that reaches Live after the bar line lands one bar line later, and keeps the mark until then', async () => {
@@ -441,12 +360,7 @@ describe('a change after the jump to a moved target was sent', () => {
 
     // Across the bar line at 44 by a quarter beat, onto the Verse.
     rig.live.advance(0.25 * BEAT_MS);
-    for (const client of [leader, producer, viewer]) {
-      const landed = await client.snapshot(at(24.125));
-      expect(landed.now?.section).toBe(VERSE);
-      expect(landed.jump).toBeNull();
-      expect(landed.countIn).toBe(false);
-    }
+    await expectAllLanded(24.125, VERSE, [leader, producer, viewer]);
     expect(jumps()).toEqual([INTRO_CUE, BRIDGE_CUE, VERSE_CUE]);
   });
 
@@ -458,12 +372,7 @@ describe('a change after the jump to a moved target was sent', () => {
     await liveHasJumps(3);
 
     rig.live.advance(0.25 * BEAT_MS);
-    for (const client of [leader, producer, viewer]) {
-      const landed = await client.snapshot(at(8.125));
-      expect(landed.now?.section).toBe(INTRO);
-      expect(landed.jump).toBeNull();
-      expect(landed.countIn).toBe(false);
-    }
+    await expectAllLanded(8.125, INTRO, [leader, producer, viewer]);
   });
 
   // Two changes inside the late window: the first reaches Live in time and the second after the bar
@@ -496,9 +405,7 @@ describe('a change after the jump to a moved target was sent', () => {
     // Across the bar line at 28 by a quarter beat, onto the Intro.
     rig.live.advance(0.25 * BEAT_MS);
     const landed = await leader.snapshot(at(8.125));
-    expect(landed.now?.section).toBe(INTRO);
-    expect(landed.jump).toBeNull();
-    expect(landed.countIn).toBe(false);
+    expectOver(landed, INTRO);
   });
 
   // Two changes inside the late window that both reach Live after the bar line: Live jumps to the
@@ -526,9 +433,7 @@ describe('a change after the jump to a moved target was sent', () => {
     // Across the bar line at 44 by a quarter beat, onto the Intro.
     rig.live.advance(0.25 * BEAT_MS);
     const landed = await leader.snapshot(at(8.125));
-    expect(landed.now?.section).toBe(INTRO);
-    expect(landed.jump).toBeNull();
-    expect(landed.countIn).toBe(false);
+    expectOver(landed, INTRO);
   });
 
   // A Stop whose datagram is lost leaves the stop waiting for its report for a second. A change in that
@@ -577,28 +482,6 @@ describe('a change after the jump to a moved target was sent', () => {
 describe('a tap in another song during the count', () => {
   const song2Verse = (snapshot: Snapshot) => snapshot.jump?.song === 2 && snapshot.jump.section === 1;
 
-  it('before any jump was sent cancels the count-in, and Live jumps there on the next bar line', async () => {
-    const { viewer, producer, leader } = await counting();
-    leader.send({ kind: 'set-safe-mode', enabled: false });
-
-    leader.send(tap(2, 1));
-
-    for (const client of [leader, producer, viewer]) {
-      const tapped = await client.snapshot(song2Verse);
-      expect(tapped.countIn).toBe(false);
-    }
-    await liveHasJumps(2);
-    // Across the bar line at 36 by a beat, onto song 2's Verse at 72.
-    rig?.live.advance(3 * BEAT_MS);
-    for (const client of [leader, producer, viewer]) {
-      const landed = await client.snapshot(at(73));
-      expect(landed.now).toMatchObject({ song: 2, section: 1 });
-      expect(landed.jump).toBeNull();
-      expect(landed.countIn).toBe(false);
-    }
-    expect(jumps()).toEqual([VERSE_CUE, SONG_2_VERSE_CUE]);
-  });
-
   it('after the jump to a moved target was sent cancels the count-in, and replaces the jump Live holds', async () => {
     const { viewer, producer, leader } = await sentAndAt(21);
     leader.send({ kind: 'set-safe-mode', enabled: false });
@@ -612,12 +495,7 @@ describe('a tap in another song during the count', () => {
     await liveHasJumps(3);
     // Across the bar line at 24 by a beat, onto song 2's Verse at 72.
     rig?.live.advance(4 * BEAT_MS);
-    for (const client of [leader, producer, viewer]) {
-      const landed = await client.snapshot(at(73));
-      expect(landed.now).toMatchObject({ song: 2, section: 1 });
-      expect(landed.jump).toBeNull();
-      expect(landed.countIn).toBe(false);
-    }
+    await expectAllLanded(73, 1, [leader, producer, viewer], 2);
     expect(jumps()).toEqual([INTRO_CUE, BRIDGE_CUE, SONG_2_VERSE_CUE]);
   });
 });

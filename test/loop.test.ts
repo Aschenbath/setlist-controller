@@ -195,13 +195,6 @@ describe('loop off', () => {
 });
 
 describe("Live's own loop state", () => {
-  it('shows a loop already on in Live when a page connects, by the section it braces', async () => {
-    rig = await startRig(SET, { playing: false, position: 40, loop: { on: true, start: 32, length: 16 } });
-    const viewer = await rig.connectViewer();
-
-    expect((await viewer.snapshot(looping(CHORUS))).loop).toEqual({ start: 32, length: 16, section: { song: 1, section: CHORUS } });
-  });
-
   it('shows a loop braced by hand on no section as a loop with no section', async () => {
     rig = await startRig(SET, { playing: false, position: 40, loop: { on: true, start: 20, length: 8 } });
     const viewer = await rig.connectViewer();

@@ -58,6 +58,9 @@ describe('the contract check, the tracks', () => {
       'set back to the volume read': 'yes',
     });
     expect(record.warnings).toEqual([]);
+    // The names the controller finds the CUES track by, and each spoken cue's clip on it.
+    expect(live?.received.filter((message) => message.address === TRACK_NAMES)).toEqual([{ address: TRACK_NAMES, args: [], types: '' }]);
+    expect(live?.received.filter((message) => message.address === CLIP_NAMES)).toEqual([{ address: CLIP_NAMES, args: [3], types: 'i' }]);
   }, 10_000);
 
   it("covers the guide's mute on the Single track, and leaves it unmuted", async () => {
@@ -94,27 +97,6 @@ describe('the contract check, the tracks', () => {
     expect(live?.received.some((message) => message.address === START)).toBe(false);
     await vi.waitFor(() => expect(live?.mutes()).toEqual([false, false, false, false]));
     expect(live?.received.filter((message) => message.address === SET_MUTE).at(-1)?.args).toEqual([2, 0]);
-  }, 10_000);
-
-  // Edit mode's skip and restore rename a locator (setlist-controller#61): the run renames the Verse with a +SKIP and
-  // back, and reads the locators after each, as setlist-controller-archive#619 section 3 found real Live does.
-
-  it('reads the track names the controller finds the CUES track by', async () => {
-    const { running, interrupt } = await interruptedRun();
-
-    interrupt();
-    await running;
-
-    expect(live?.received.filter((message) => message.address === TRACK_NAMES)).toEqual([{ address: TRACK_NAMES, args: [], types: '' }]);
-  }, 10_000);
-
-  it("reads the names of the CUES track's clips, by which the controller finds each spoken cue", async () => {
-    const { running, interrupt } = await interruptedRun();
-
-    interrupt();
-    await running;
-
-    expect(live?.received.filter((message) => message.address === CLIP_NAMES)).toEqual([{ address: CLIP_NAMES, args: [3], types: 'i' }]);
   }, 10_000);
 
   it("warns when the set's tracks are not the test set's, naming both lists", async () => {

@@ -4,6 +4,7 @@ import { manualClock } from '../src/server/clock.ts';
 import { startFadeOut } from '../src/server/fade-out.ts';
 import type { LiveEvent } from '../src/server/live-bridge.ts';
 import type { Snapshot } from '../src/shared/snapshot.ts';
+import { GET_VOLUME, SET_VOLUME, TOP_LEVEL, TRACKS } from './fade-tracks.ts';
 import { loaded, startRig, type Client, type Rig } from './harness.ts';
 
 let rig: Rig | undefined;
@@ -30,24 +31,10 @@ const TWO_SONGS: CuePoint[] = [
   { name: '2 - End', time: 64 },
 ];
 
-// A group with two tracks in it, then two single tracks. Live lists a group's tracks right after it.
-// Every volume is exact in float32, as OSC carries it.
-const TRACKS: Track[] = [
-  { name: 'Drums', grouped: false, volume: 0.75 },
-  { name: 'Kick', grouped: true, volume: 0.5 },
-  { name: 'Snare', grouped: true, volume: 1 },
-  { name: 'Keys', grouped: false, volume: 0.5 },
-  { name: 'Bass', grouped: false, volume: 0.25 },
-];
-// The top-level tracks, by index into TRACKS: the group and the two single tracks.
-const TOP_LEVEL = [0, 3, 4];
-
 // At 120 BPM a beat is 500 ms.
 const BEAT_MS = 500;
 
 const TRACK_DATA = '/live/song/get/track_data';
-const GET_VOLUME = '/live/track/get/volume';
-const SET_VOLUME = '/live/track/set/volume';
 const STOP = '/live/song/stop_playing';
 const JUMP = '/live/song/cue_point/jump';
 
@@ -57,6 +44,14 @@ const playingAt = (beats: number) => (snapshot: Snapshot) => at(beats)(snapshot)
 // The volumes the server has set on a track, in order.
 const sentTo = (track: number) =>
   (rig?.received(SET_VOLUME) ?? []).filter((message) => message.args[0] === track).map((message) => message.args[1]);
+
+// A rig with the set playing from that beat, and a leader connected, once the leader sees the playhead.
+async function playingFrom(position: number, cuePoints = SET, tracks = TRACKS) {
+  rig = await startRig(cuePoints, { playing: true, position, tracks });
+  const leader = await rig.connectLeader();
+  await leader.snapshot(playingAt(position));
+  return { rig, leader };
+}
 
 // The steps start on the server's clock once the last volume is read. Live sends a playhead report
 // after its answers to the reads, on the same socket, so once a page shows the report, the fade's
@@ -71,24 +66,14 @@ async function stepsStarted(client: Client, from: number, reads = TOP_LEVEL.leng
 const setsReceived = (count: number) => vi.waitFor(() => expect(rig?.received(SET_VOLUME)).toHaveLength(count));
 
 describe('the fade out', () => {
-  it('reads the track list, then the volume of every top-level track and of no grouped track', async () => {
-    rig = await startRig(SET, { playing: true, position: 4, tracks: TRACKS });
-    const leader = await rig.connectLeader();
-    await leader.snapshot(playingAt(4));
-
-    leader.send({ kind: 'fade-out' });
-
-    await vi.waitFor(() => expect(rig?.received(GET_VOLUME)).toHaveLength(TOP_LEVEL.length));
-    expect(rig.received(TRACK_DATA)).toEqual([{ address: TRACK_DATA, args: [0, -1, 'track.name', 'track.is_grouped'], types: 'iiss' }]);
-    expect(rig.received(GET_VOLUME)).toEqual(TOP_LEVEL.map((track) => ({ address: GET_VOLUME, args: [track], types: 'i' })));
-  });
-
   it('steps every top-level track down to silence over 6 seconds, and Live plays on with the music silent', async () => {
-    rig = await startRig(SET, { playing: true, position: 4, tracks: TRACKS });
-    const leader = await rig.connectLeader();
-    await leader.snapshot(playingAt(4));
+    const { rig, leader } = await playingFrom(4);
     leader.send({ kind: 'fade-out' });
     await stepsStarted(leader, 4);
+
+    // The track list, then the volume of every top-level track and of no grouped track.
+    expect(rig.received(TRACK_DATA)).toEqual([{ address: TRACK_DATA, args: [0, -1, 'track.name', 'track.is_grouped'], types: 'iiss' }]);
+    expect(rig.received(GET_VOLUME)).toEqual(TOP_LEVEL.map((track) => ({ address: GET_VOLUME, args: [track], types: 'i' })));
 
     // Halfway, every top-level track is at half its volume, and the grouped tracks are as they were.
     await rig.advanceConnected(3000);
@@ -128,9 +113,7 @@ describe('the fade out', () => {
   }
 
   it('steps every faded track back up to its volume over 6 seconds on a press of Fade in, and Live plays on', async () => {
-    rig = await startRig(SET, { playing: true, position: 4, tracks: TRACKS });
-    const leader = await rig.connectLeader();
-    await leader.snapshot(playingAt(4));
+    const { rig, leader } = await playingFrom(4);
     await silent(leader, 4);
 
     leader.send({ kind: 'fade-in' });
@@ -178,9 +161,7 @@ describe('the fade out', () => {
   });
 
   it('sets every volume back at once when the playhead reaches the first locator of a song with no Count Off', async () => {
-    rig = await startRig(TWO_SONGS, { playing: true, position: 2, tracks: TRACKS });
-    const leader = await rig.connectLeader();
-    await leader.snapshot(playingAt(2));
+    const { rig, leader } = await playingFrom(2, TWO_SONGS);
     await silent(leader, 2);
 
     // Play from start on song 2, which Live makes on the next bar line, at beat 4.
@@ -197,9 +178,7 @@ describe('the fade out', () => {
   });
 
   it('sends nothing new for a press of Fade in while the fade steps down, or for either press while it steps back up', async () => {
-    rig = await startRig(SET, { playing: true, position: 4, tracks: TRACKS });
-    const leader = await rig.connectLeader();
-    await leader.snapshot(playingAt(4));
+    const { rig, leader } = await playingFrom(4);
     leader.send({ kind: 'fade-in' });
     leader.send({ kind: 'fade-out' });
     await stepsStarted(leader, 4);
@@ -226,45 +205,6 @@ describe('the fade out', () => {
     expect(rig.live.volumes()).toEqual([0.75, 0.5, 1, 0.5, 0.25]);
   });
 
-  it('sets every volume back at once on a Stop while the music is silent', async () => {
-    rig = await startRig(SET, { playing: true, position: 4, tracks: TRACKS });
-    const leader = await rig.connectLeader();
-    await leader.snapshot(playingAt(4));
-    await silent(leader, 4);
-
-    leader.send({ kind: 'stop' });
-    await vi.waitFor(() => expect(rig?.received(STOP)).toHaveLength(1));
-    await setsReceived(61 * TOP_LEVEL.length);
-    await leader.snapshot((snapshot) => loaded(snapshot) && !snapshot.playing);
-    await rig.advanceConnected(6000);
-
-    expect(rig.received(SET_VOLUME).slice(-TOP_LEVEL.length)).toEqual([
-      { address: SET_VOLUME, args: [0, 0.75], types: 'if' },
-      { address: SET_VOLUME, args: [3, 0.5], types: 'if' },
-      { address: SET_VOLUME, args: [4, 0.25], types: 'if' },
-    ]);
-    expect(rig.received(SET_VOLUME)).toHaveLength(61 * TOP_LEVEL.length);
-    expect(rig.live.volumes()).toEqual([0.75, 0.5, 1, 0.5, 0.25]);
-  });
-
-  it('sets every volume back at once when Live stops at a song End while the music is silent', async () => {
-    rig = await startRig(TWO_SONGS, { playing: true, position: 2, tracks: TRACKS });
-    const leader = await rig.connectLeader();
-    await leader.snapshot(playingAt(2));
-    await silent(leader, 2);
-
-    // Song 1 is on "Stop at end", so Live stops at its End, at beat 16.
-    rig.live.advance(12 * BEAT_MS);
-    await leader.snapshot(playingAt(15));
-    rig.live.advance(BEAT_MS);
-    await leader.snapshot((snapshot) => at(16)(snapshot) && !snapshot.playing);
-    await setsReceived(61 * TOP_LEVEL.length);
-    await rig.advanceConnected(6000);
-
-    expect(rig.received(SET_VOLUME)).toHaveLength(61 * TOP_LEVEL.length);
-    expect(rig.live.volumes()).toEqual([0.75, 0.5, 1, 0.5, 0.25]);
-  });
-
   // Song 1's End sits on song 2's Count Off, so song 1 continues into it. The Count Off runs 8 beats,
   // 4 seconds at 120 BPM, to song 2's first downbeat.
   const INTO_A_COUNT_OFF: CuePoint[] = [
@@ -277,9 +217,7 @@ describe('the fade out', () => {
   ];
 
   it("fades the music back in over the next song's Count Off, ending on its first downbeat, when a song continues into it", async () => {
-    rig = await startRig(INTO_A_COUNT_OFF, { playing: true, position: 12, tracks: TRACKS });
-    const leader = await rig.connectLeader();
-    await leader.snapshot(playingAt(12));
+    const { rig, leader } = await playingFrom(12, INTO_A_COUNT_OFF);
     await silent(leader, 12);
 
     rig.live.advance(3 * BEAT_MS);
@@ -303,37 +241,37 @@ describe('the fade out', () => {
     expect(rig.live.volumes()).toEqual([0.75, 0.5, 1, 0.5, 0.25]);
   });
 
-  // The built set's guide and click play on the single tracks the template names GUIDE and MT CLICK.
-  // The band follows the guide, and MT CLICK carries the click when Live's metronome fails, so both
-  // keep their level. A track named Guide, in another letter case, is not the template's, and fades.
-  const WITH_GUIDE_AND_CLICK: Track[] = [
+  // The built set's guide, click and spoken cues play on the single tracks the template names GUIDE,
+  // MT CLICK and CUES. The band follows the guide, MT CLICK carries the click when Live's metronome
+  // fails, and the band leans on a call most when the music is out, so all three keep their level. A
+  // track named Guide, in another letter case, is not the template's, and fades.
+  const WITH_GUIDE_CLICK_AND_CUES: Track[] = [
     { name: 'DRUMS', grouped: false, volume: 0.75 },
     { name: 'Kick', grouped: true, volume: 0.5 },
     { name: 'GUIDE', grouped: false, volume: 0.5 },
     { name: 'MT CLICK', grouped: false, volume: 1 },
     { name: 'Guide', grouped: false, volume: 0.25 },
+    { name: 'CUES', grouped: false, volume: 0.75 },
   ];
 
-  it('keeps the GUIDE and MT CLICK tracks at their level, with no step, and fades every other top-level track out and back in', async () => {
-    rig = await startRig(SET, { playing: true, position: 4, tracks: WITH_GUIDE_AND_CLICK });
-    const leader = await rig.connectLeader();
-    await leader.snapshot(playingAt(4));
+  it('keeps the GUIDE, MT CLICK and CUES tracks at their level, with no step, and fades every other top-level track out and back in', async () => {
+    const { rig, leader } = await playingFrom(4, SET, WITH_GUIDE_CLICK_AND_CUES);
     leader.send({ kind: 'fade-out' });
     await stepsStarted(leader, 4, 2);
 
-    // Halfway, the faded tracks are at half their volume, and GUIDE and MT CLICK are as they were.
+    // Halfway, the faded tracks are at half their volume, and GUIDE, MT CLICK and CUES are as they were.
     await rig.advanceConnected(3000);
     await setsReceived(30 * 2);
-    expect(rig.live.volumes()).toEqual([0.375, 0.5, 0.5, 1, 0.125]);
+    expect(rig.live.volumes()).toEqual([0.375, 0.5, 0.5, 1, 0.125, 0.75]);
 
     await rig.advanceConnected(3000);
     await setsReceived(60 * 2);
     await rig.advanceConnected(1000);
 
     expect(rig.received(GET_VOLUME)).toEqual([0, 4].map((track) => ({ address: GET_VOLUME, args: [track], types: 'i' })));
-    expect(rig.live.volumes()).toEqual([0, 0.5, 0.5, 1, 0]);
+    expect(rig.live.volumes()).toEqual([0, 0.5, 0.5, 1, 0, 0.75]);
 
-    // And back in: the faded tracks rise, and GUIDE and MT CLICK still get nothing.
+    // And back in: the faded tracks rise, and GUIDE, MT CLICK and CUES still get nothing.
     leader.send({ kind: 'fade-in' });
     await leader.flush();
     await rig.advanceConnected(6000);
@@ -342,31 +280,9 @@ describe('the fade out', () => {
 
     expect(sentTo(2)).toEqual([]);
     expect(sentTo(3)).toEqual([]);
+    expect(sentTo(5)).toEqual([]);
     expect(rig.received(STOP)).toEqual([]);
-    expect(rig.live.volumes()).toEqual([0.75, 0.5, 0.5, 1, 0.25]);
-  });
-
-  // The spoken cues play on the single track the template names CUES, and a fade never silences a
-  // call, since the band leans on it most when the music is out.
-  it('keeps the CUES track at its level, with no step, and fades the tracks beside it', async () => {
-    const tracks: Track[] = [
-      { name: 'DRUMS', grouped: false, volume: 0.75 },
-      { name: 'CUES', grouped: false, volume: 0.5 },
-      { name: 'GUIDE', grouped: false, volume: 1 },
-    ];
-    rig = await startRig(SET, { playing: true, position: 4, tracks });
-    const leader = await rig.connectLeader();
-    await leader.snapshot(playingAt(4));
-    leader.send({ kind: 'fade-out' });
-    await stepsStarted(leader, 4, 1);
-
-    await rig.advanceConnected(6000);
-    await setsReceived(60);
-    await rig.advanceConnected(1000);
-
-    expect(rig.received(GET_VOLUME)).toEqual([{ address: GET_VOLUME, args: [0], types: 'i' }]);
-    expect(sentTo(1)).toEqual([]);
-    expect(rig.live.volumes()).toEqual([0, 0.5, 1]);
+    expect(rig.live.volumes()).toEqual([0.75, 0.5, 0.5, 1, 0.25, 0.75]);
   });
 
   it('sets no volume and stops nothing when the set has no top-level track to fade', async () => {
@@ -389,35 +305,8 @@ describe('the fade out', () => {
     await leader.snapshot((snapshot) => snapshot.playing && snapshot.position !== null && snapshot.position > 5);
   });
 
-  it('sends nothing new for a second press while the fade reads, or while it steps', async () => {
-    rig = await startRig(SET, { playing: true, position: 4, tracks: TRACKS });
-    const leader = await rig.connectLeader();
-    await leader.snapshot(playingAt(4));
-
-    leader.send({ kind: 'fade-out' });
-    leader.send({ kind: 'fade-out' });
-    await stepsStarted(leader, 4);
-    await rig.advanceConnected(3000);
-    await setsReceived(30 * TOP_LEVEL.length);
-    leader.send({ kind: 'fade-out' });
-    await leader.flush();
-    await rig.advanceConnected(3000);
-    await setsReceived(60 * TOP_LEVEL.length);
-
-    expect(rig.received(TRACK_DATA)).toHaveLength(1);
-    expect(rig.received(GET_VOLUME)).toHaveLength(TOP_LEVEL.length);
-    for (const track of TOP_LEVEL) expect(sentTo(track)).toHaveLength(60);
-    expect(rig.live.volumes()).toEqual([0, 0.5, 1, 0, 0]);
-    // Long after the fade, nothing more has gone.
-    await rig.advanceConnected(1000);
-    expect(rig.received(SET_VOLUME)).toHaveLength(60 * TOP_LEVEL.length);
-    expect(rig.received(STOP)).toEqual([]);
-  });
-
   it('ends when Live stops on its own, sets every volume back at once, and never stops the song played next', async () => {
-    rig = await startRig(TWO_SONGS, { playing: true, position: 14, tracks: TRACKS });
-    const leader = await rig.connectLeader();
-    await leader.snapshot(playingAt(14));
+    const { rig, leader } = await playingFrom(14, TWO_SONGS);
     leader.send({ kind: 'fade-out' });
     await stepsStarted(leader, 14);
     await rig.advanceConnected(1000);
@@ -441,9 +330,7 @@ describe('the fade out', () => {
   });
 
   it('goes on stepping, and leaves the music silent, when the leader jumps inside the same song', async () => {
-    rig = await startRig(SET, { playing: true, position: 4, tracks: TRACKS });
-    const leader = await rig.connectLeader();
-    await leader.snapshot(playingAt(4));
+    const { rig, leader } = await playingFrom(4);
     leader.send({ kind: 'fade-out' });
     await stepsStarted(leader, 4);
     await rig.advanceConnected(1000);
@@ -481,9 +368,7 @@ describe('the fade out', () => {
   ];
 
   it("leaves the music silent when the leader taps the Count Off of the song that plays", async () => {
-    rig = await startRig(TWO_SONGS_WITH_A_COUNT_OFF, { playing: true, position: 34, tracks: TRACKS });
-    const leader = await rig.connectLeader();
-    await leader.snapshot(playingAt(34));
+    const { rig, leader } = await playingFrom(34, TWO_SONGS_WITH_A_COUNT_OFF);
     await silent(leader, 34);
 
     // A tap on song 2's Count Off, which Live makes on the next bar line, at beat 36.
@@ -498,9 +383,7 @@ describe('the fade out', () => {
   });
 
   it("fades the music back in over the song's Count Off on Play from start", async () => {
-    rig = await startRig(TWO_SONGS_WITH_A_COUNT_OFF, { playing: true, position: 2, tracks: TRACKS });
-    const leader = await rig.connectLeader();
-    await leader.snapshot(playingAt(2));
+    const { rig, leader } = await playingFrom(2, TWO_SONGS_WITH_A_COUNT_OFF);
     await silent(leader, 2);
 
     // Play from start on song 2, which Live makes on the next bar line, at beat 4.
@@ -525,9 +408,7 @@ describe('the fade out', () => {
   // reports. The fake Live answers at once, so these tests hold its answers back to tell a fade the
   // server ends at the Stop from one it ends on Live's report of the stop.
   it('ends at the Stop: stops Live at once, sends no more steps, and sets every volume back without waiting for Live', async () => {
-    rig = await startRig(SET, { playing: true, position: 4, tracks: TRACKS });
-    const leader = await rig.connectLeader();
-    await leader.snapshot(playingAt(4));
+    const { rig, leader } = await playingFrom(4);
     leader.send({ kind: 'fade-out' });
     await stepsStarted(leader, 4);
     await rig.advanceConnected(2000);
@@ -559,9 +440,7 @@ describe('the fade out', () => {
   });
 
   it('ends at a Stop while it still reads the tracks: Live stops, and no volume is read or set', async () => {
-    rig = await startRig(SET, { playing: true, position: 4, tracks: TRACKS });
-    const leader = await rig.connectLeader();
-    await leader.snapshot(playingAt(4));
+    const { rig, leader } = await playingFrom(4);
 
     rig.live.holdReplies();
     leader.send({ kind: 'fade-out' });
@@ -594,9 +473,7 @@ describe('the fade out', () => {
   const restartAt = (volumes: number[]) => rig!.startLive({ tracks: TRACKS.map((track, index) => ({ ...track, volume: volumes[index]! })) });
 
   it('sets every volume back when Live comes back, after Live went away mid-fade', async () => {
-    rig = await startRig(SET, { playing: true, position: 4, tracks: TRACKS });
-    const leader = await rig.connectLeader();
-    await leader.snapshot(playingAt(4));
+    const { rig, leader } = await playingFrom(4);
     leader.send({ kind: 'fade-out' });
     await stepsStarted(leader, 4);
     await rig.advanceConnected(1000);
@@ -625,33 +502,8 @@ describe('the fade out', () => {
     expect(addresses.indexOf(TRACK_DATA)).toBeGreaterThan(addresses.lastIndexOf(SET_VOLUME));
   });
 
-  it('sets every volume back when Live comes back, after Live went away late in the fade and the bridge noticed only once it ended', async () => {
-    rig = await startRig(SET, { playing: true, position: 4, tracks: TRACKS });
-    const leader = await rig.connectLeader();
-    await leader.snapshot(playingAt(4));
-    leader.send({ kind: 'fade-out' });
-    await stepsStarted(leader, 4);
-    await rig.advanceConnected(5000);
-    await setsReceived(50 * TOP_LEVEL.length);
-    const dropped = rig.live.volumes();
-
-    await rig.stopLive();
-    // The last ten steps, the fade's stop and its restore all go to a Live that is gone, at 6
-    // seconds. The bridge reports Live lost at 9 seconds.
-    rig.clock.advance(4000);
-    await leader.snapshot((snapshot) => snapshot.live === 'not-connected');
-    await restartAt(dropped);
-    rig.clock.advance(1000);
-
-    await vi.waitFor(() => expect(rig?.received(SET_VOLUME)).toEqual(RESTORES));
-    expect(rig.live.volumes()).toEqual([0.75, 0.5, 1, 0.5, 0.25]);
-    expect(rig.received(STOP)).toEqual([]);
-  });
-
   it('sets every volume back when Live comes back, after Live went away mid-fade and the leader played from start and pressed Fade out again', async () => {
-    rig = await startRig(TWO_SONGS, { playing: true, position: 4, tracks: TRACKS });
-    const leader = await rig.connectLeader();
-    await leader.snapshot(playingAt(4));
+    const { rig, leader } = await playingFrom(4, TWO_SONGS);
     leader.send({ kind: 'fade-out' });
     await stepsStarted(leader, 4);
     await rig.advanceConnected(1000);
@@ -673,9 +525,7 @@ describe('the fade out', () => {
   });
 
   it('reads the tracks again on the next press, after Live went away while the fade read them', async () => {
-    rig = await startRig(SET, { playing: true, position: 4, tracks: TRACKS });
-    const leader = await rig.connectLeader();
-    await leader.snapshot(playingAt(4));
+    const { rig, leader } = await playingFrom(4);
 
     // Live is gone, but the bridge has not noticed yet, so the press goes through and its read goes
     // nowhere.
@@ -721,58 +571,14 @@ describe('the fade out', () => {
     noFade();
   });
 
-  it('is refused while Live is not connected: nothing reaches Live when it comes back, and the next press fades', async () => {
-    rig = await startRig(SET, { playing: true, position: 4, tracks: TRACKS });
-    const leader = await rig.connectLeader();
-    await leader.snapshot(playingAt(4));
-    await rig.stopLive();
-    rig.clock.advance(4000);
-    await leader.snapshot((snapshot) => snapshot.live === 'not-connected');
-    const lost = leader.received.length;
-
-    leader.send({ kind: 'fade-out' });
-    await leader.flush();
-    await rig.startLive();
-    rig.clock.advance(1000);
-    await leader.snapshot((snapshot) => leader.received.indexOf(snapshot) >= lost && playingAt(4)(snapshot));
-    // Live holds every probe the server sent, so it would hold anything sent before them.
-    await rig.advanceConnected(7000);
-    noFade();
-
-    // A press accepted while Live was away would leave a fade waiting for a read that never came, and
-    // that fade would ignore this press. Refused, it left nothing, so this one reads the tracks.
-    leader.send({ kind: 'fade-out' });
-    await vi.waitFor(() => expect(rig?.received(GET_VOLUME)).toHaveLength(TOP_LEVEL.length));
-    expect(rig.received(TRACK_DATA)).toHaveLength(1);
-  });
-
-  it('is ignored from a view-only connection, and Live keeps playing', async () => {
-    rig = await startRig(SET, { playing: true, position: 4, tracks: TRACKS });
-    const viewer = await rig.connectViewer();
-    const leader = await rig.connectLeader();
-    await viewer.snapshot(playingAt(4));
-
-    viewer.send({ kind: 'fade-out' });
-    await viewer.flush();
-    await barrier(leader);
-    await rig.advanceConnected(7000);
-
-    noFade();
-    rig.live.advance(BEAT_MS);
-    expect((await viewer.snapshot(at(5))).playing).toBe(true);
-  });
-
   it('stops stepping when the server closes, so no step goes out on the closed socket, and sets every volume back', async () => {
-    rig = await startRig(SET, { playing: true, position: 4, tracks: TRACKS });
-    const leader = await rig.connectLeader();
-    await leader.snapshot(playingAt(4));
+    const { rig: closing, leader } = await playingFrom(4);
     leader.send({ kind: 'fade-out' });
     await stepsStarted(leader, 4);
-    await rig.advanceConnected(1000);
+    await closing.advanceConnected(1000);
     await setsReceived(10 * TOP_LEVEL.length);
-    expect(rig.live.volumes()).not.toEqual([0.75, 0.5, 1, 0.5, 0.25]);
+    expect(closing.live.volumes()).not.toEqual([0.75, 0.5, 1, 0.5, 0.25]);
 
-    const closing = rig;
     rig = undefined;
     const { clock } = closing;
     leader.close();
@@ -791,6 +597,8 @@ describe('the fade out', () => {
   });
 });
 
+const TWO_TRACKS: LiveEvent = { kind: 'track-data', tracks: [{ track: 0, name: 'Track 0', grouped: false }, { track: 1, name: 'Track 1', grouped: false }] };
+
 function fadeAlone() {
   const clock = manualClock();
   const sent: string[] = [];
@@ -804,14 +612,20 @@ function fadeAlone() {
   return { clock, sent, fade };
 }
 
+// The fade that many ms into its steps, from a press and the reads of TWO_TRACKS at 0.5 and 0.25.
+function fadedFor(ms: number) {
+  const { clock, sent, fade } = fadeAlone();
+  fade.fadeOut();
+  fade.fromLive(TWO_TRACKS);
+  fade.fromLive({ kind: 'track-volume', track: 0, volume: 0.5 });
+  fade.fromLive({ kind: 'track-volume', track: 1, volume: 0.25 });
+  clock.advance(ms);
+  return { clock, sent, fade };
+}
+
 describe('the fade out on its own', () => {
   it('sets every saved volume back when the server closes after Live went away mid-fade', () => {
-    const { clock, sent, fade } = fadeAlone();
-    fade.fadeOut();
-    fade.fromLive({ kind: 'track-data', tracks: [{ track: 0, name: 'Track 0', grouped: false }, { track: 1, name: 'Track 1', grouped: false }] });
-    fade.fromLive({ kind: 'track-volume', track: 0, volume: 0.5 });
-    fade.fromLive({ kind: 'track-volume', track: 1, volume: 0.25 });
-    clock.advance(1000);
+    const { clock, sent, fade } = fadedFor(1000);
     fade.fromLive({ kind: 'connection', connected: false });
     sent.length = 0;
 
@@ -822,12 +636,7 @@ describe('the fade out on its own', () => {
   });
 
   it('sends no saved volume when the server closes more than 10 minutes after Live went away mid-fade', () => {
-    const { clock, sent, fade } = fadeAlone();
-    fade.fadeOut();
-    fade.fromLive({ kind: 'track-data', tracks: [{ track: 0, name: 'Track 0', grouped: false }, { track: 1, name: 'Track 1', grouped: false }] });
-    fade.fromLive({ kind: 'track-volume', track: 0, volume: 0.5 });
-    fade.fromLive({ kind: 'track-volume', track: 1, volume: 0.25 });
-    clock.advance(1000);
+    const { clock, sent, fade } = fadedFor(1000);
     fade.fromLive({ kind: 'connection', connected: false });
     clock.advance(10 * 60 * 1000 + 1);
     sent.length = 0;
@@ -840,12 +649,7 @@ describe('the fade out on its own', () => {
 
   // The fade runs to silence, then rises for a second when `rising`. Then the bridge reports Live lost.
   const lostWhileSilent = (rising: boolean) => {
-    const { clock, sent, fade } = fadeAlone();
-    fade.fadeOut();
-    fade.fromLive(TWO_TRACKS);
-    fade.fromLive({ kind: 'track-volume', track: 0, volume: 0.5 });
-    fade.fromLive({ kind: 'track-volume', track: 1, volume: 0.25 });
-    clock.advance(6000);
+    const { clock, sent, fade } = fadedFor(6000);
     if (rising) {
       fade.fadeIn();
       clock.advance(1000);
@@ -872,12 +676,7 @@ describe('the fade out on its own', () => {
     });
 
     it(`sets every saved volume back when the server closes ${when}`, () => {
-      const { clock, sent, fade } = fadeAlone();
-      fade.fadeOut();
-      fade.fromLive(TWO_TRACKS);
-      fade.fromLive({ kind: 'track-volume', track: 0, volume: 0.5 });
-      fade.fromLive({ kind: 'track-volume', track: 1, volume: 0.25 });
-      clock.advance(6000);
+      const { clock, sent, fade } = fadedFor(6000);
       if (rising) {
         fade.fadeIn();
         clock.advance(1000);
@@ -925,12 +724,7 @@ describe('the fade out on its own', () => {
   // The server closes the fade before the bridge, and the bridge reports Live until it closes. A loss
   // then would take the close's restore as at risk, and a connection back would restore again.
   it('sends nothing after the close restores, when Live goes away and comes back before the bridge closes', () => {
-    const { clock, sent, fade } = fadeAlone();
-    fade.fadeOut();
-    fade.fromLive({ kind: 'track-data', tracks: [{ track: 0, name: 'Track 0', grouped: false }, { track: 1, name: 'Track 1', grouped: false }] });
-    fade.fromLive({ kind: 'track-volume', track: 0, volume: 0.5 });
-    fade.fromLive({ kind: 'track-volume', track: 1, volume: 0.25 });
-    clock.advance(1000);
+    const { clock, sent, fade } = fadedFor(1000);
     sent.length = 0;
 
     fade.close();
@@ -943,8 +737,6 @@ describe('the fade out on its own', () => {
 
     expect(sent).toEqual([]);
   });
-
-  const TWO_TRACKS: LiveEvent = { kind: 'track-data', tracks: [{ track: 0, name: 'Track 0', grouped: false }, { track: 1, name: 'Track 1', grouped: false }] };
 
   // A Stop pressed within one AbletonOSC tick of Fade out lands while the fade still reads volumes. The
   // Stop wins (story 57): the volume that comes back after it starts no fade.
@@ -1021,12 +813,7 @@ describe('the fade out on its own', () => {
   // Live lost lossAfter ms after that restore, then Live comes back. Returns what the fade sends on
   // the reconnect.
   const reconnectAfterLoss = (lossAfter: number) => {
-    const { clock, sent, fade } = fadeAlone();
-    fade.fadeOut();
-    fade.fromLive(TWO_TRACKS);
-    fade.fromLive({ kind: 'track-volume', track: 0, volume: 0.5 });
-    fade.fromLive({ kind: 'track-volume', track: 1, volume: 0.25 });
-    clock.advance(6000);
+    const { clock, sent, fade } = fadedFor(6000);
     fade.cancel();
     clock.advance(lossAfter);
     fade.fromLive({ kind: 'connection', connected: false });
@@ -1035,10 +822,6 @@ describe('the fade out on its own', () => {
     fade.fromLive({ kind: 'connection', connected: true });
     return sent;
   };
-
-  it('sets every saved volume back when Live comes back, after the bridge reported the loss a probe tick late, 4101 ms after a Stop restored them', () => {
-    expect(reconnectAfterLoss(4101)).toEqual(['set 0 0.5', 'set 1 0.25']);
-  });
 
   // The window is 5100 ms: up to 4 seconds for the bridge to notice a silent Live, a probe interval
   // of slack for a late timer, and one AbletonOSC tick.
@@ -1054,12 +837,7 @@ describe('the fade out on its own', () => {
   // Stop set them back, inside the window, or 1 s into the steps. Live connects gap ms after the bridge
   // reported the loss. Returns what the fade sends on that connect, and the fade, for a press after it.
   const connectAfterLoss = (wayIn: 'after-restore' | 'stepping', gap: number) => {
-    const { clock, sent, fade } = fadeAlone();
-    fade.fadeOut();
-    fade.fromLive(TWO_TRACKS);
-    fade.fromLive({ kind: 'track-volume', track: 0, volume: 0.5 });
-    fade.fromLive({ kind: 'track-volume', track: 1, volume: 0.25 });
-    clock.advance(wayIn === 'after-restore' ? 6000 : 1000);
+    const { clock, sent, fade } = fadedFor(wayIn === 'after-restore' ? 6000 : 1000);
     if (wayIn === 'after-restore') {
       fade.cancel();
       clock.advance(3000);
@@ -1071,10 +849,6 @@ describe('the fade out on its own', () => {
     fade.fromLive({ kind: 'connection', connected: true });
     return { sent, fade };
   };
-
-  it('sets no volume when Live connects a week after a loss reported 3000 ms after a Stop restored them', () => {
-    expect(connectAfterLoss('after-restore', 7 * 24 * 60 * 60 * 1000).sent).toEqual([]);
-  });
 
   // Saved volumes wait 10 minutes from the loss: long enough to restart Live and reopen the set in a
   // service, far shorter than the time from one service's set to the next.

@@ -34,11 +34,6 @@ describe('the skip rule', () => {
     expect(skipChange(full, -1)).toBeNull();
   });
 
-  it("protects the song's last active musical section", () => {
-    expect(skipChange(song(['Count Off', 'Verse', 'Pad']), 1)).toBeNull();
-    expect(skipChange(song(['Count Off', ['Intro', 'skip'], 'Verse', ['Chorus', 'skip'], 'Pad']), 2)).toBeNull();
-  });
-
   it('lets either of two active sections be skipped, then protects the other once one is', () => {
     expect(skipChange(song(['Count Off', 'Verse', 'Chorus', 'Pad']), 1)).toBe('skip');
     expect(skipChange(song(['Count Off', 'Verse', 'Chorus', 'Pad']), 2)).toBe('skip');

@@ -40,7 +40,6 @@
   "test/durations.test.ts": 0.0,
   "test/end-toggle-default.test.ts": 0.3,
   "test/eos.test.ts": 22.1,
-  "test/fade-brace-end-gap.test.ts": 0.3,
   "test/fade-brace-end.test.ts": 0.8,
   "test/fade-out.test.ts": 3.9,
   "test/fake-eos.test.ts": 3.2,

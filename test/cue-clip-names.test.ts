@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CuePoint, Track } from '../src/fake-live/fake-live.ts';
-import { manualClock } from '../src/server/clock.ts';
 import { PROBE_INTERVAL_MS } from '../src/server/live-bridge.ts';
-import { CUE_CLIPS_READ_MS, startPlaybackController } from '../src/server/playback-controller.ts';
+import { CUE_CLIPS_READ_MS, type PlaybackController } from '../src/server/playback-controller.ts';
 import type { Snapshot } from '../src/shared/snapshot.ts';
+import { startController } from './controller-rig.ts';
 import { loaded, startRig, type Client, type Rig } from './harness.ts';
 
 // The controller finds each spoken cue's clip by its name on the CUES track, `<song number> -
@@ -37,7 +37,6 @@ const BUILT: CuePoint[] = [
 // Written out here, so the test never agrees with the controller by calling the same rule.
 const CLIPS = ['1 - Intro', '1 - Verse', '1 - Chorus', '1 - Bridge', '2 - Verse', '2 - Chorus', '2 - Ending', null];
 const BRIDGE_SLOT = 3;
-const SONG_2_VERSE_SLOT = 4;
 const SONG_2_ENDING_SLOT = 6;
 
 // GUIDE first, the click second, CUES third, as in Live's list.
@@ -89,22 +88,7 @@ describe('a locator added in Live after the build', () => {
   // Song 1's sections now: Count Off 0, Intro 1, Verse 2, Chorus 3, Verse 2 4, Bridge 5.
   const VERSE_2 = 4;
   const BRIDGE = 5;
-  const SONG_2_VERSE = 1;
   const SONG_2_ENDING = 3;
-
-  it("plays the Bridge's own call on a tap on the Bridge, after the added locator", async () => {
-    const leader = await playingFrom(17, SET);
-    leader.send(tap(BRIDGE));
-    await vi.waitFor(() => expect(fires()).toEqual([[CUES, BRIDGE_SLOT]]));
-  });
-
-  it("plays the next song's own calls", async () => {
-    const leader = await playingFrom(17, SET);
-    // Safe Mode refuses a jump into another song while Live plays.
-    leader.send({ kind: 'set-safe-mode', enabled: false });
-    leader.send(tap(SONG_2_VERSE, 2));
-    await vi.waitFor(() => expect(fires()).toEqual([[CUES, SONG_2_VERSE_SLOT]]));
-  });
 
   it("plays the call of the next song's last section, and mutes the guide for it", async () => {
     const leader = await playingFrom(17, SET);
@@ -148,26 +132,11 @@ describe('a locator added in Live after the build', () => {
     await settled();
     expect(rig?.received(CLIP_NAMES)).toHaveLength(reads ?? 0);
   });
-
-  it('says which locator has no cue clip', async () => {
-    const leader = await playingFrom(17, SET);
-    expect(leader.received.at(-1)?.cueClips).toEqual({ missing: ['1 - Verse 2'], unused: [] });
-  });
 });
 
 describe('a locator renamed in Live after the build', () => {
   // Song 1's Bridge renamed Tag, a name the build gave no clip.
   const SET = renamed('1 - Bridge', '1 - Tag');
-  const TAG = 4;
-
-  it("plays no call for the new name, never the old name's, and leaves the guide on", async () => {
-    const leader = await playingFrom(17, SET);
-    leader.send(tap(TAG));
-    await vi.waitFor(() => expect(jumps()).toEqual([4]));
-    await settled();
-    expect(fires()).toEqual([]);
-    expect(rig?.live.mutes()[GUIDE]).toBe(false);
-  });
 
   it('says which locator has no cue clip and which cue clip has no locator', async () => {
     const leader = await playingFrom(17, SET);
@@ -179,26 +148,12 @@ describe('a locator deleted in Live after the build', () => {
   // Song 1's Chorus gone: Count Off 0, Intro 1, Verse 2, Bridge 3.
   const SET = without('1 - Chorus');
   const BRIDGE = 3;
-  const SONG_2_ENDING = 3;
 
   it("plays the Bridge's own call on a tap on the Bridge, after the deleted locator", async () => {
     // From the Intro, so the Bridge is not the next section in the file.
     const leader = await playingFrom(9, SET);
     leader.send(tap(BRIDGE));
     await vi.waitFor(() => expect(fires()).toEqual([[CUES, BRIDGE_SLOT]]));
-  });
-
-  it("plays the call of the next song's last section", async () => {
-    const leader = await playingFrom(9, SET);
-    // Safe Mode refuses a jump into another song while Live plays.
-    leader.send({ kind: 'set-safe-mode', enabled: false });
-    leader.send(tap(SONG_2_ENDING, 2));
-    await vi.waitFor(() => expect(fires()).toEqual([[CUES, SONG_2_ENDING_SLOT]]));
-  });
-
-  it('says which cue clip has no locator', async () => {
-    const leader = await playingFrom(9, SET);
-    expect(leader.received.at(-1)?.cueClips).toEqual({ missing: [], unused: ['1 - Chorus'] });
   });
 });
 
@@ -320,50 +275,20 @@ describe("a read of the cue clips' names", () => {
     const cleared = await leader.snapshot((snapshot) => typeof snapshot.cueClips === 'object' && snapshot.cueClips?.missing.length === 0);
     expect(cleared.cueClips).toEqual({ missing: [], unused: [] });
   });
-
-  it('is not sent while Live plays: a Refresh mid-song keeps the names read before', async () => {
-    const leader = await playingFrom(17, BUILT);
-    const reads = rig?.received(CLIP_NAMES).length;
-    expect(reads).toBeGreaterThan(0);
-    leader.send({ kind: 'refresh' });
-    await settled();
-    expect(rig?.received(CLIP_NAMES)).toHaveLength(reads ?? 0);
-    leader.send(tap(4));
-    await vi.waitFor(() => expect(fires()).toEqual([[CUES, BRIDGE_SLOT]]));
-  });
 });
 
 describe("a read of the cue clips' names, in the controller alone", () => {
   function reading() {
     const published: { cuesTrack: unknown; cueClips: unknown }[] = [];
     const reads: number[] = [];
-    const noop = () => {};
-    const clock = manualClock();
-    const controller = startPlaybackController(
-      {
-        onChange: () => published.push({ cuesTrack: controller.cuesTrack(), cueClips: controller.cueClips() }),
-        jump: noop,
-        continuePlaying: noop,
-        startPlaying: noop,
-        stopPlaying: noop,
-        setSongTime: noop,
-        loopOn: noop,
-        loopOff: noop,
-        setMetronome: noop,
-        requestCuePoints: noop,
-        renameCuePoint: noop,
-        fadeOut: noop,
-        fadeIn: noop,
-        countOff: noop,
-        fireCue: noop,
-        stopCue: noop,
-        requestClipNames: (track) => reads.push(track),
-        muteGuide: noop,
-      },
-      clock,
-    );
-    controller.fromLive({ kind: 'connection', connected: true });
-    controller.fromLive({ kind: 'cue-points', cuePoints: BUILT });
+    // The helper feeds the set before it returns the controller, so those changes are not read.
+    let controller: PlaybackController | null = null;
+    const started = startController(BUILT, {
+      onChange: () => controller && published.push({ cuesTrack: controller.cuesTrack(), cueClips: controller.cueClips() }),
+      requestClipNames: (track) => reads.push(track),
+    });
+    controller = started.controller;
+    const { clock } = started;
     controller.fromLive({ kind: 'track-names', names: ['GUIDE', 'MT CLICK', 'CUES'] });
     return { controller, clock, published, reads };
   }

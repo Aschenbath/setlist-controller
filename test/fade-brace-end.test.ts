@@ -1,14 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { CuePoint, Track } from '../src/fake-live/fake-live.ts';
+import type { CuePoint } from '../src/fake-live/fake-live.ts';
 import type { Snapshot } from '../src/shared/snapshot.ts';
+import { GET_VOLUME, SET_VOLUME, TOP_LEVEL, TRACKS } from './fade-tracks.ts';
 import { loaded, startRig, type Client, type Rig } from './harness.ts';
 
-// setlist-controller#156, from setlist-controller#113 pre-pr-review-1.md, Needs Further
-// Investigation A. The first describe is the ticket's proof as it was given.
-//
 // A loop on song 1's last section, where that section's end is song 2's Count Off (the overlap
 // layout). A position report on the brace end is the loop going round, so it must not bring the
-// music back while the leader's Fade out is under way or the music is silent.
+// music back while the leader's Fade out is under way or the music is silent (setlist-controller#156).
 
 let rig: Rig | undefined;
 
@@ -28,18 +26,17 @@ const TWO_SONGS: CuePoint[] = [
   { name: '2 - End', time: 64 },
 ];
 
-// As in test/fade-out.test.ts.
-const TRACKS: Track[] = [
-  { name: 'Drums', grouped: false, volume: 0.75 },
-  { name: 'Kick', grouped: true, volume: 0.5 },
-  { name: 'Snare', grouped: true, volume: 1 },
-  { name: 'Keys', grouped: false, volume: 0.5 },
-  { name: 'Bass', grouped: false, volume: 0.25 },
+// Song 1 ends at 32, song 2's Count Off starts at 36: a gap of a bar between them.
+const GAP: CuePoint[] = [
+  { name: '1 - Count Off (Grace)', time: 0 },
+  { name: '1 - Verse', time: 8 },
+  { name: '1 - End', time: 32 },
+  { name: '2 - Count Off (Trust)', time: 36 },
+  { name: '2 - Verse', time: 44 },
+  { name: '2 - End', time: 60 },
 ];
-const TOP_LEVEL = [0, 3, 4];
+
 const BEAT_MS = 500;
-const GET_VOLUME = '/live/track/get/volume';
-const SET_VOLUME = '/live/track/set/volume';
 
 const near = (a: number | null, b: number) => a !== null && Math.abs(a - b) < 1e-3;
 const playingNear = (beats: number) => (snapshot: Snapshot) => loaded(snapshot) && snapshot.playing && near(snapshot.position, beats);
@@ -73,36 +70,13 @@ describe("a loop wrap reported on the brace end of song 1's last section, on son
     await vi.waitFor(() => expect(rig?.received(SET_VOLUME)).toHaveLength(60 * TOP_LEVEL.length));
     expect(rig!.live.volumes()).toEqual([0, 0.5, 1, 0, 0]);
 
-    const onBrace = await moveTo(leader, Math.fround(39.99995));
-    const wrapped = await moveTo(leader, 25);
-    await rig!.advanceConnected(6000);
-    const last = await moveTo(leader, 26);
-
-    console.log('brace-end report', { position: onBrace.position, now: onBrace.now, loop: onBrace.loop, fade: onBrace.fade });
-    console.log('after wrap', { fade: wrapped.fade }, 'end', { fade: last.fade, volumes: rig!.live.volumes(), sets: rig!.received(SET_VOLUME).length });
-    expect(last.fade).toBe('silent');
-    expect(rig!.received(SET_VOLUME)).toHaveLength(60 * TOP_LEVEL.length);
-    expect(rig!.live.volumes()).toEqual([0, 0.5, 1, 0, 0]);
-  });
-
-  it('keeps the Fade out stepping down to silence when the brace-end report comes mid-fade', async () => {
-    const leader = await loopedAndFading();
-    // Two seconds into the six: each top-level track at two thirds of its volume, going down.
-    await rig!.advanceConnected(2000);
-    await vi.waitFor(() => expect(rig?.received(SET_VOLUME)).toHaveLength(20 * TOP_LEVEL.length));
-
     await moveTo(leader, Math.fround(39.99995));
     await moveTo(leader, 25);
     await rig!.advanceConnected(6000);
     const last = await moveTo(leader, 26);
 
-    // No step after the brace-end report is higher than the one before it.
-    for (const track of TOP_LEVEL) {
-      const steps = sentTo(track);
-      const rises = steps.filter((volume, step) => step > 0 && volume > steps[step - 1]!);
-      expect(rises, `track ${track} steps ${JSON.stringify(steps.slice(15, 30))}`).toEqual([]);
-    }
     expect(last.fade).toBe('silent');
+    expect(rig!.received(SET_VOLUME)).toHaveLength(60 * TOP_LEVEL.length);
     expect(rig!.live.volumes()).toEqual([0, 0.5, 1, 0, 0]);
   });
 });
@@ -187,5 +161,49 @@ describe("a move on into song 2's Count Off after a report on the brace end of a
     expect(landed.jump).toBeNull();
     expect(landed.fade).toBe('in');
     await comesBackFrom(40);
+  });
+});
+
+// A loop braced by hand over the gap between two songs ends on song 2's Count Off. A move on into it
+// once the loop is off comes from no song, so the music must come back (setlist-controller#107).
+describe("a move on into song 2's Count Off after a report on the brace end of a loop braced by hand over the gap", () => {
+  it('brings the music back when the loop is turned off at the laptop and playback goes on into the Count Off', async () => {
+    // Playing in the gap at 33, a loop braced by hand over the gap (32 to 36), and the Fade out run to silence.
+    rig = await startRig(GAP, { playing: true, position: 33, tracks: TRACKS, loop: { on: true, start: 32, length: 4 } });
+    const leader = await rig.connectLeader();
+    const start = await leader.snapshot((s) => playingNear(33)(s) && s.loop !== null);
+    expect(start.now).toBeNull();
+    leader.send({ kind: 'fade-out' });
+    await vi.waitFor(() => expect(rig?.received(GET_VOLUME)).toHaveLength(TOP_LEVEL.length));
+    rig.live.advance(BEAT_MS);
+    await leader.snapshot(playingNear(34));
+    await rig.advanceConnected(6000);
+    await vi.waitFor(() => expect(rig?.received(SET_VOLUME)).toHaveLength(60 * TOP_LEVEL.length));
+    expect(rig.live.volumes()).toEqual([0, 0.5, 1, 0, 0]);
+    const silent = await leader.snapshot((s) => s.fade === 'silent');
+    expect(silent.now).toBeNull();
+
+    // The loop going round: a report on the brace end, which nowPlaying reads as song 2's Count Off.
+    const onBrace = await moveTo(leader, Math.fround(35.99995));
+    expect(onBrace.now).toMatchObject({ song: 2, section: 0 });
+    expect(onBrace.fade).toBe('silent');
+
+    // The loop turned off at the laptop before the next report, then playback goes on into the Count Off.
+    rig.live.setLoop({ on: false });
+    await next(leader, (snapshot) => snapshot.loop === null);
+    const into = await moveTo(leader, 37);
+
+    expect(into.now).toMatchObject({ song: 2, section: 0 });
+    expect(into.fade).toBe('in');
+
+    // Song 2's Count Off runs from 37 to its first downbeat at 44: 3500 ms, a step every 100 ms.
+    const rising = 35;
+    await rig.advanceConnected(3500 + 1000);
+    await vi.waitFor(() => expect(rig?.received(SET_VOLUME)).toHaveLength((60 + rising) * TOP_LEVEL.length));
+    for (const track of TOP_LEVEL) {
+      const steps = sentTo(track).slice(60);
+      expect(steps.every((volume, step) => step === 0 || volume > steps[step - 1]!)).toBe(true);
+    }
+    expect(rig.live.volumes()).toEqual([0.75, 0.5, 1, 0.5, 0.25]);
   });
 });

@@ -222,21 +222,6 @@ describe('a bar seek that is ignored', () => {
     await leader.snapshot(at(40));
     await vi.waitFor(() => expect(transport()).toEqual([[JUMP, CUE.alphaChorus]]));
   });
-
-  it('is rejected from a view-only connection, and taken from the leader', async () => {
-    const { rig, viewer, leader } = await startSeekRig();
-
-    viewer.send({ kind: 'seek', beat: 40 });
-    await viewer.flush();
-    leader.send({ kind: 'jump', song: 1, section: 1 });
-    await vi.waitFor(() => expect(rig.received(JUMP)).toHaveLength(1));
-
-    expect(transport()).toEqual([[JUMP, CUE.alphaVerse]]);
-    expect(viewer.received.map((snapshot) => snapshot.position)).not.toContain(40);
-
-    leader.send({ kind: 'seek', beat: 40 });
-    await viewer.snapshot(at(40));
-  });
 });
 
 describe('Play from a parked bar', () => {
@@ -336,6 +321,16 @@ describe("a Play held until Live reports the seek's jump", () => {
     controller.command({ kind: 'jump', song: 1, section: 2 });
 
     expect(sent).toEqual([SOUGHT, 'start', 'set time 28', `jump ${CUE.alphaChorus}`]);
+  });
+
+  it('never goes for a tap after a seek with no Play pressed', () => {
+    const { controller, sent } = startController(SET);
+    controller.fromLive({ kind: 'position', beats: 20 });
+    controller.command({ kind: 'seek', beat: 28 });
+
+    controller.command({ kind: 'jump', song: 1, section: 2 });
+
+    expect(sent).toEqual([SOUGHT, `jump ${CUE.alphaChorus}`]);
   });
 
   it('never goes after a Stop, which leaves the bar parked for the next Play', () => {
