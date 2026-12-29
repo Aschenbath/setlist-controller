@@ -88,6 +88,25 @@ describe('the pause by hand', () => {
     expect(await row((row) => row.arm === 'paused')).toMatchObject({ arm: 'paused', pause: 'by-hand' });
   });
 
+  // After the producer's Next slide brings Verse 1 slide 2, that slide alone is expected: a press by
+  // hand of a slide with no words, or back onto the Chorus slide the trigger brought, pauses.
+  it.each([
+    { pressed: 'a slide with no words', frame: PRESSED_BLANK },
+    { pressed: "the triggered Chorus's first slide", frame: CHORUS },
+  ])("pauses on a press by hand of $pressed after the producer's Next slide brings a verse slide", async ({ frame }) => {
+    const { producer, row, clock } = await playedInto(32, 6);
+    clock.advance(PAST_WINDOW_MS);
+    await press(producer, 'next');
+    clock.advance(364);
+    await pro!.send(PRESSED_VERSE_1_SLIDE_2);
+    expect(await row((row) => row.state.some((line) => line.includes('Verse 1 / slide 2')))).toMatchObject({ arm: 'armed', pause: null });
+
+    clock.advance(5000);
+    await pro!.send(frame);
+
+    expect(await row((row) => row.arm === 'paused')).toMatchObject({ arm: 'paused', pause: 'by-hand' });
+  });
+
   it("stays armed through the Chorus's first slide long after Previous slide brought a slide with no words, which leaves that slide expected", async () => {
     const { producer, latest, clock } = await playedInto(32, 6);
     clock.advance(PAST_WINDOW_MS);
@@ -350,6 +369,19 @@ describe('the pause by hand', () => {
     // The clear expects no slide, so Verse 1 slide 1 showing past the window is a press by hand.
     clock.advance(PAST_WINDOW_MS);
     await pro!.sendSlide(ANCIENT_GATES, 1);
+
+    expect(await row((row) => row.arm === 'paused')).toMatchObject({ arm: 'paused', pause: 'by-hand' });
+  });
+
+  it('leaves no window open after a trigger that brings no frame, as the recorded Pre Chorus trigger did, so a press by hand long after pauses', async () => {
+    const { row, latest, clock } = await playedInto(16, 5);
+    clock.advance(8000);
+    await pro!.heartbeat();
+    clock.advance(8000);
+    await pro!.heartbeat();
+    expect(await latest()).toMatchObject({ connection: 'online', arm: 'armed', pause: null });
+
+    await pro!.send(PRESSED_VERSE_1_SLIDE_2);
 
     expect(await row((row) => row.arm === 'paused')).toMatchObject({ arm: 'paused', pause: 'by-hand' });
   });

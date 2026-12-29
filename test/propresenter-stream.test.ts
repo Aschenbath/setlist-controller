@@ -253,7 +253,7 @@ describe('the status stream', () => {
     pro!.hang();
     const offline = next((snapshot) => proRow(snapshot)?.connection === 'offline');
     clock.advance(10_000);
-    expect(proRow(await offline)!.state).toEqual([]);
+    expect(proRow(await offline)).toMatchObject({ problems: [`ProPresenter could not be reached at 127.0.0.1:${pro!.port}: no answer within 1 s.`], state: [] });
     pro!.answer();
   });
 
