@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { expect, type Page } from '@playwright/test';
 import type { CuePoint } from '../src/fake-live/fake-live.ts';
 import { SILENT_BEFORE_LOST_MS } from '../src/server/live-bridge.ts';
+import { SET_MANIFEST_CHECK_MS } from '../src/server/set-manifest.ts';
 import { SOCKET_PATHS } from '../src/shared/routes.ts';
 import type { SetManifest } from '../src/shared/set-manifest.ts';
 import { loaded, writeManifestFile } from '../test/harness.ts';
@@ -277,6 +278,7 @@ test('a changed manifest reaches the open page, with no reload', async ({ page }
   const song = manifest.songs[0]!;
   song.chartText = song.chartText!.replace('[C]Sing it [G]twice, a [D]second sound', '[Am]A changed [F]chorus line');
   await writeFile(path, JSON.stringify(manifest));
+  e2e.rig.clock.advance(SET_MANIFEST_CHECK_MS);
 
   await expect(lines(page, SECOND_CHORUS)).toHaveText(['AmA changed Fchorus line']);
   await expect(lines(page, LAST_CHORUS)).toHaveText(['AmA changed Fchorus line']);
