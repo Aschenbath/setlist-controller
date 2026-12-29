@@ -254,3 +254,16 @@ None.
 ## Verdict
 
 **Not ready to open a PR.** Fix Finding 1 (MEDIUM) before opening the PR so the browser suite keeps verifying that `.connection.offline` turns red and `.timeline-section.unavailable` dims in WebKit and Chromium rather than checking DOM class names alone. Finding 2 (LOW) can be fixed in the same remediation pass or tracked as a follow-up.
+
+## Remediation: 2026-12-29
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `2f3f403b` | with the two style rules renamed, both tests fail in WebKit and in Chromium. With the stylesheet as it is, the 16 tests of the two files pass | 0 | proved by execution |
+| 2 (LOW) | not fixed | | | deferred |
+
+`pnpm test` has 3741 tests passed and 6 skipped. Lint and the type check pass.
+
+## Approach decisions
+
+- A browser test that shows how a state looks reads the computed style, not the class name.
