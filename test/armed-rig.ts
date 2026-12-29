@@ -10,6 +10,8 @@ export const BEAT_MS = 500;
 // Live reports the playhead as float32, so a position is compared within a hair.
 export const near = (a: number | null, b: number) => a !== null && Math.abs(a - b) < 1e-3;
 
+export const rowOf = (snapshot: ProducerSnapshot, name: string): Connection | undefined => snapshot.connections.find((row) => row.name === name);
+
 // The rig armedRig started last.
 export let rig: Rig | undefined;
 
@@ -45,7 +47,6 @@ export async function armedRig(
     const start = producer.received.length;
     return producer.snapshot((snapshot) => producer.received.indexOf(snapshot) >= start && matches(snapshot));
   };
-  const rowOf = (snapshot: ProducerSnapshot, name: string): Connection | undefined => snapshot.connections.find((row) => row.name === name);
   // Resolves once the producer sees the target's row in that arm state, with that reason.
   const sees = (name: string, arm: Connection['arm'], pause: Connection['pause'] = null) =>
     next((snapshot) => rowOf(snapshot, name)?.arm === arm && rowOf(snapshot, name)?.pause === pause);

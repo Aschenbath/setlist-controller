@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { createSocket, type Socket } from 'node:dgram';
 import { subscribe, unsubscribe } from 'node:diagnostics_channel';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { request } from 'node:http';
 import { join, resolve } from 'node:path';
 import WebSocket from 'ws';
@@ -534,3 +534,35 @@ export async function writeManifestFile(songs: ManifestSong[]): Promise<string> 
 export async function removeManifestFiles(): Promise<void> {
   await Promise.all(manifestFolders.splice(0).map((folder) => rm(folder, { recursive: true, force: true })));
 }
+
+const logFolders: string[] = [];
+
+// A new, empty folder for a test's lateness log, under dist/, never the OS temp folder.
+export async function newLogDir(): Promise<string> {
+  const dist = resolve(import.meta.dirname, '../dist');
+  await mkdir(dist, { recursive: true });
+  const folder = await mkdtemp(join(dist, 'lateness-'));
+  logFolders.push(folder);
+  return folder;
+}
+
+// Removes every folder newLogDir made, for a test's clean-up. Call it once the rig has closed, since an open rig still writes.
+export async function removeLogDirs(): Promise<void> {
+  await Promise.all(logFolders.splice(0).map((folder) => rm(folder, { recursive: true, force: true })));
+}
+
+// The options of a vi.waitFor on the lateness log: the server moves and writes the file, which a busy Mac holds up for longer
+// than Vitest's default of 1 s.
+export const LOG_WAIT = { timeout: WAIT_TIMEOUT_MS };
+
+// The lateness log's lines, each parsed, or none while there is no file.
+export async function linesOf(path: string): Promise<Record<string, unknown>[]> {
+  const text = await readFile(path, 'utf8').catch(() => '');
+  return text
+    .split('\n')
+    .filter((line) => line !== '')
+    .map((line) => JSON.parse(line) as Record<string, unknown>);
+}
+
+// The log's lines but for each one's wall-clock time.
+export const withoutTime = (lines: Record<string, unknown>[]) => lines.map((line) => Object.fromEntries(Object.entries(line).filter(([key]) => key !== 'time')));

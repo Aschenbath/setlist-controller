@@ -8,9 +8,10 @@ import { eosKind } from '../src/server/eos.ts';
 import { frame } from '../src/server/osc-tcp.ts';
 import { encode } from '../src/shared/osc.ts';
 import type { Connection, ProducerSnapshot } from '../src/shared/snapshot.ts';
+import { near, rowOf } from './armed-rig.ts';
 import { connectionsConfigs, RECORDED_FOLLOW_CHAIN, RECORDED_FOLLOW_SHOW, RECORDED_RACING_FIRES, RECORDED_SHOW, SONG_SHOW, startFakeEos, type FakeEos, type FakeEosCue } from './fake-eos.ts';
 import { fakeKind, fakeTarget } from './fake-target.ts';
-import { loaded, startRig, type Rig } from './harness.ts';
+import { linesOf, loaded, newLogDir, removeLogDirs, startRig, withoutTime, type Rig } from './harness.ts';
 
 // The lights: the Eos target, through the real server against the fake Live, talking OSC over TCP to
 // the fake Eos (fake-eos.ts) on a port the OS assigns. No test reaches a real Eos, nor connects to
@@ -21,8 +22,6 @@ let rig: Rig | undefined;
 let eos: FakeEos | undefined;
 let peer: RawPeer | undefined;
 const configs = connectionsConfigs();
-// The folder a test's lateness log goes in, inside the worktree's dist, never the OS temp folder.
-let logDir: string | undefined;
 
 afterEach(async () => {
   await rig?.close();
@@ -32,34 +31,12 @@ afterEach(async () => {
   await peer?.close();
   peer = undefined;
   await configs.remove();
-  if (logDir) await rm(logDir, { recursive: true, force: true });
-  logDir = undefined;
+  await removeLogDirs();
 });
 
 const REPO_ROOT = resolve(import.meta.dirname, '..');
 
-// A new, empty folder for a test's lateness log, removed after the test.
-async function newLogDir(): Promise<string> {
-  await mkdir(join(REPO_ROOT, 'dist'), { recursive: true });
-  logDir = await mkdtemp(join(REPO_ROOT, 'dist/lateness-'));
-  return logDir;
-}
-
-// The log's lines, each parsed, or none while there is no file.
-async function linesOf(path: string): Promise<Record<string, unknown>[]> {
-  const text = await readFile(path, 'utf8').catch(() => '');
-  return text
-    .split('\n')
-    .filter((line) => line !== '')
-    .map((line) => JSON.parse(line) as Record<string, unknown>);
-}
-
-// The log's lines but for each one's wall-clock time.
-const withoutTime = (lines: Record<string, unknown>[]) => lines.map((line) => Object.fromEntries(Object.entries(line).filter(([key]) => key !== 'time')));
-
 const fixture = (name: string) => resolve(import.meta.dirname, 'fixtures/connections', name);
-
-const rowOf = (snapshot: ProducerSnapshot, name: string): Connection | undefined => snapshot.connections.find((row) => row.name === name);
 
 // The two songs of the recorded show (test/fixtures/eos/README.md), whose labels each name a section,
 // and of the one-cue-per-song show (SONG_SHOW), whose labels each name a song.
@@ -123,8 +100,6 @@ const READ_TIMEOUT_MS = 10000;
 // At 120 BPM in 4/4 a beat is 500 ms and a bar is 4 beats.
 const BEAT_MS = 500;
 const JUMP = '/live/song/cue_point/jump';
-// Live reports the playhead as float32, so a position is compared within a hair.
-const near = (a: number | null, b: number) => a !== null && Math.abs(a - b) < 1e-3;
 
 // A rig with Live playing `set` (SET by default), or stopped when not `playing`, at beat `position`, by default in song 1's Intro, with the lights on the fake Eos
 // (refusing at first when `refusing`, silent from the start when `silent`, with the recorded show unless `show` gives another), on cue

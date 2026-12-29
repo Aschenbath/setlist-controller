@@ -1,4 +1,3 @@
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CuePoint } from '../src/fake-live/fake-live.ts';
@@ -6,42 +5,21 @@ import { atemKind, type SwitcherRecording } from '../src/server/atem.ts';
 import { manualClock, type Clock } from '../src/server/clock.ts';
 import type { Connection, ProducerSnapshot } from '../src/shared/snapshot.ts';
 import { ATEM_MINI_SOURCES, PRO_ISO_RECORDING, fakeSwitcher, type FakeSwitcher } from './fake-switcher.ts';
-import { loaded, startRig, type Rig } from './harness.ts';
+import { linesOf, loaded, LOG_WAIT, newLogDir, removeLogDirs, startRig, withoutTime, type Rig } from './harness.ts';
 
 // The ATEM target, through the real server against the fake Live, with a fake switcher client in
 // place of the one built on the ATEM library. A test checks only what the fake was told and what the
 // producer's row shows.
 
 let rig: Rig | undefined;
-// The folder a test's lateness log goes in, inside the worktree's dist, never the OS temp folder.
-let logDir: string | undefined;
 
 afterEach(async () => {
   await rig?.close();
   rig = undefined;
   vi.restoreAllMocks();
   vi.useRealTimers();
-  if (logDir) await rm(logDir, { recursive: true, force: true });
-  logDir = undefined;
+  await removeLogDirs();
 });
-
-const REPO_ROOT = resolve(import.meta.dirname, '..');
-
-// A new, empty folder for a test's lateness log, removed after the test.
-async function newLogDir(): Promise<string> {
-  await mkdir(join(REPO_ROOT, 'dist'), { recursive: true });
-  logDir = await mkdtemp(join(REPO_ROOT, 'dist/lateness-'));
-  return logDir;
-}
-
-// The log's lines, each parsed, or none while there is no file.
-async function linesOf(path: string): Promise<Record<string, unknown>[]> {
-  const text = await readFile(path, 'utf8').catch(() => '');
-  return text
-    .split('\n')
-    .filter((line) => line !== '')
-    .map((line) => JSON.parse(line) as Record<string, unknown>);
-}
 
 const fixture = (name: string) => resolve(import.meta.dirname, 'fixtures/connections', name);
 // The ATEM's section: host 192.168.10.240, Pro on input 1, Camera on input 2.
@@ -714,7 +692,6 @@ describe('how late the ATEM gets and acts on a cue', () => {
 
   // The ATEM's line in the log for song 2's Count Off, but for its wall-clock time.
   const countOffLine = (lateMs: number, actedMs: number | null) => ({ target: 'atem', song: 2, title: 'Trust', section: 'Count Off', cause: 'played-into', lateMs, actedMs });
-  const withoutTime = (lines: Record<string, unknown>[]) => lines.map((line) => Object.fromEntries(Object.entries(line).filter(([key]) => key !== 'time')));
 
   it("acts on a Count Off when the switcher reports its cut to Camera, as its row's acted-on time and the line's actedMs, the End before it in the same move unmeasured", async () => {
     const path = join(await newLogDir(), 'cue-lateness.log');
@@ -745,7 +722,7 @@ describe('how late the ATEM gets and acts on a cue', () => {
     await play(28.25, 40.25);
     expect(await lateness()).toEqual({ last: 125, median: 125, acted: 125, actedMedian: 125 });
 
-    await vi.waitFor(async () => expect(withoutTime(await linesOf(path))).toEqual([countOffLine(125, 125)]));
+    await vi.waitFor(async () => expect(withoutTime(await linesOf(path))).toEqual([countOffLine(125, 125)]), LOG_WAIT);
   });
 
   it("never acts on a cut the producer's Pro or Camera button makes, nor writes a line for it", async () => {
@@ -782,7 +759,7 @@ describe('how late the ATEM gets and acts on a cue', () => {
     expect(await lateness()).toEqual({ last: 125, median: 125, acted: null, actedMedian: null });
 
     await drop();
-    await vi.waitFor(async () => expect(withoutTime(await linesOf(path))).toEqual([countOffLine(125, null)]));
+    await vi.waitFor(async () => expect(withoutTime(await linesOf(path))).toEqual([countOffLine(125, null)]), LOG_WAIT);
   });
 
   it('never acts on a cut made at the ATEM, which still pauses it, and the Count Off waiting on its report goes out with null', async () => {
@@ -798,7 +775,7 @@ describe('how late the ATEM gets and acts on a cue', () => {
     expect(await lateness()).toEqual({ last: 125, median: 125, acted: null, actedMedian: null });
 
     await drop();
-    await vi.waitFor(async () => expect(withoutTime(await linesOf(path))).toEqual([countOffLine(125, null)]));
+    await vi.waitFor(async () => expect(withoutTime(await linesOf(path))).toEqual([countOffLine(125, null)]), LOG_WAIT);
   });
 
   it("never acts on a Count Off whose cut the switcher client refuses, whose line goes out with null", async () => {
@@ -813,7 +790,7 @@ describe('how late the ATEM gets and acts on a cue', () => {
     expect(await lateness()).toEqual({ last: 125, median: 125, acted: null, actedMedian: null });
 
     await drop();
-    await vi.waitFor(async () => expect(withoutTime(await linesOf(path))).toEqual([countOffLine(125, null)]));
+    await vi.waitFor(async () => expect(withoutTime(await linesOf(path))).toEqual([countOffLine(125, null)]), LOG_WAIT);
   });
 
   it('never acts on a Count Off whose report comes more than 2 seconds after its cut, which pauses it as a change by hand', async () => {
@@ -833,7 +810,7 @@ describe('how late the ATEM gets and acts on a cue', () => {
     const offline = sees('offline');
     switcher.goOffline();
     await offline;
-    await vi.waitFor(async () => expect(withoutTime(await linesOf(path))).toEqual([countOffLine(125, null)]));
+    await vi.waitFor(async () => expect(withoutTime(await linesOf(path))).toEqual([countOffLine(125, null)]), LOG_WAIT);
   });
 
   it("keeps a Count Off waiting on its report when song 2's Verse is handed over, and acts on it when the report comes", async () => {
