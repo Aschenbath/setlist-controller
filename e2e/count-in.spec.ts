@@ -24,6 +24,7 @@ const GOODNESS_OPENING_CUE = 5;
 
 const JUMP = '/live/song/cue_point/jump';
 const START = '/live/song/start_playing';
+const CONTINUE = '/live/song/continue_playing';
 const SET_TIME = '/live/song/set/current_song_time';
 
 // The song's own heading, and its Count in button, whose name carries its reason when it has one.
@@ -225,4 +226,44 @@ test('Previous song and Next song move the playhead to the first section of anot
   await watcher.snapshot((snapshot) => !snapshot.playing && snapshot.position === 56 && snapshot.now === null);
   await expect(previousSong(page)).toBeDisabled();
   await expect(nextSong(page)).toBeDisabled();
+});
+
+test("Click, a heading's Count in, the top Play from start and Play reach Live, and Play does on the producer page too", async ({ page }) => {
+  const e2e = await startE2eRig({ playing: false, position: 40 }, SET);
+  const { rig } = e2e;
+  const watcher = await rig.connectViewer();
+  await watcher.snapshot((snapshot) => loaded(snapshot) && snapshot.position === 40);
+  await page.goto(e2e.leaderUrl);
+
+  await page.getByRole('button', { name: 'Click: Off' }).click();
+  await expect(page.getByRole('button', { name: 'Click: On' })).toBeVisible();
+  expect(rig.live.metronome()).toBe(true);
+
+  await countIn(page, 'Build My Life').click();
+  await expect.poll(() => rig.received(SET_TIME).map((message) => message.args)).toEqual([[36]]);
+  const counting = await watcher.snapshot((snapshot) => snapshot.countIn);
+  expect(counting.jump).toEqual({ song: 1, section: BRIDGE });
+  await expect(page.locator('.now-jump')).toHaveText('Count in to Bridge.');
+
+  rig.live.setPlaying(false);
+  rig.live.setPosition(72);
+  await watcher.snapshot((snapshot) => !snapshot.playing && snapshot.position === 72);
+  const jumps = rig.received(JUMP).length;
+  await topPlayFromStart(page).click();
+  await expect.poll(() => rig.received(JUMP).slice(jumps).map((message) => message.args)).toEqual([[GOODNESS_OPENING_CUE]]);
+  await expect.poll(() => rig.received(START).length).toBe(2);
+
+  for (const [url, resumes] of [
+    [e2e.leaderUrl, 1],
+    [e2e.producerUrl, 2],
+  ] as const) {
+    const play = page.locator('section.transport button.play');
+    await page.goto(url);
+    await expect(play).toBeDisabled();
+    rig.live.setPlaying(false);
+    await play.click();
+    await expect.poll(() => rig.received(CONTINUE).length).toBe(resumes);
+    await expect(play).toBeDisabled();
+  }
+  expect(rig.received(START)).toHaveLength(2);
 });

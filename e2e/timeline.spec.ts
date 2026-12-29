@@ -247,7 +247,7 @@ test('releasing an uncaptured pointer outside the timeline while peeking still r
   await expect(page.getByRole('button', { name: 'Follow' })).toBeVisible();
 });
 
-test('MD transport bar: single-tap Pause stops Live (while Setlist Stop still holds), Loop/Prev/Next/Fade/Count in work with no song-end toggles', async ({ page }) => {
+test('MD transport bar: single-tap Pause stops Live (while Setlist Stop still holds), Click/Loop/Prev/Next/Fade/Count in work with no song-end toggles', async ({ page }) => {
   const e2e = await startE2eRig({ playing: true, position: 24, tracks: TRACKS }, MIXED_SET);
   const { rig } = e2e;
   const watcher = await rig.connectViewer();
@@ -261,6 +261,11 @@ test('MD transport bar: single-tap Pause stops Live (while Setlist Stop still ho
   await expect(transport.getByRole('button', { name: 'Edit' })).toBeDisabled();
   await expect(page.getByRole('button', { name: 'Stop at end' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Continue into next song' })).toHaveCount(0);
+
+  await transport.getByRole('button', { name: 'Click: Off' }).click();
+  await expect(transport.getByRole('button', { name: 'Click: On' })).toBeVisible();
+  expect(rig.live.metronome()).toBe(true);
+  expect(rig.received(STOP)).toEqual([]);
 
   // Loop toggles an indefinite section loop on and off.
   const loopButton = transport.getByRole('button', { name: 'Loop' });

@@ -4,11 +4,24 @@ import { startE2eRig, test } from './rig.ts';
 
 const STOP = '/live/song/stop_playing';
 
-test('a short press on Stop sends nothing, and a full hold stops Live', async ({ page }) => {
-  const e2e = await startE2eRig({ playing: true, position: 0 });
+test('Fade out and Fade in reach Live, a short press on Stop sends nothing, and a full hold stops Live', async ({ page }) => {
+  const e2e = await startE2eRig({ playing: true, position: 0, tracks: [{ name: 'Drums', grouped: false, volume: 0.75 }] });
   const watcher = await e2e.rig.connectViewer();
   await watcher.snapshot((snapshot) => loaded(snapshot) && snapshot.playing);
   await page.goto(e2e.leaderUrl);
+
+  await page.getByRole('button', { name: 'Fade out' }).tap();
+  await expect.poll(() => e2e.rig.received('/live/track/get/volume').length).toBe(1);
+  // Live answers the read ahead of a playhead report sent after it, so once that is seen the steps run.
+  e2e.rig.live.advance(500);
+  await watcher.snapshot((snapshot) => snapshot.position === 1);
+  await e2e.rig.advanceConnected(6000);
+  await watcher.snapshot((snapshot) => snapshot.fade === 'silent' && snapshot.playing);
+  await page.getByRole('button', { name: 'Fade in' }).tap();
+  await watcher.snapshot((snapshot) => snapshot.fade === 'in');
+  await e2e.rig.advanceConnected(6000);
+  await expect.poll(() => e2e.rig.live.volumes()).toEqual([0.75]);
+
   const stop = page.getByRole('button', { name: 'Stop Hold to stop' });
   await stop.hover();
 

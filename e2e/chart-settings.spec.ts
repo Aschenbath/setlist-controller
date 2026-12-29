@@ -118,8 +118,11 @@ test('a changed font size grows the chart text, and the device keeps it across a
   expect(await size('.chart-block-name')).toBeCloseTo(medium * 0.85, 1);
 });
 
-test('the Auto-Lock tip shows on the first open of the view-only page and not after a reload', async ({ page }) => {
+test('the Auto-Lock tip shows on the first open of the view-only page, a visit to the leader page before it aside, and not after a reload', async ({ page }) => {
   const e2e = await startE2eRig({ position: 10 }, SET);
+  await page.goto(e2e.leaderUrl);
+  await expect(page.locator('.song')).toHaveCount(3);
+  await expect(tip(page)).toHaveCount(0);
   await page.goto(e2e.viewerUrl);
 
   await expect(tip(page)).toBeVisible();

@@ -134,11 +134,11 @@ test('a producer page that reloads shows the active message again', async ({ bro
   await expect(deviceRow(producer, 'Keys phone')).toContainText('Message: Watch leader');
 });
 
-test("a Dismiss on a phone shows as dismissed on that phone's row alone at once, stays across its reload, and goes with a newer message or Clear", async ({ browser }) => {
+test("a Dismiss on a phone shows as dismissed on that phone's row alone at once, stays across its reload, and goes with a newer message or Clear, which takes the banner off the other phone", async ({ browser }) => {
   const e2e = await startE2eRig();
   const producer = await device(browser, e2e.producerUrl);
   const keys = await device(browser, e2e.viewerUrl, 'Keys phone');
-  await device(browser, e2e.viewerUrl, 'Bass phone');
+  const bass = await device(browser, e2e.viewerUrl, 'Bass phone');
   await expect(deviceRow(producer, 'Bass phone')).toBeVisible();
   await sendMessage(producer, 'All devices', 'Hold after this song');
   await expect(banner(keys)).toContainText('Hold after this song');
@@ -160,8 +160,10 @@ test("a Dismiss on a phone shows as dismissed on that phone's row alone at once,
 
   await banner(keys).getByRole('button', { name: 'Dismiss' }).click();
   await expect(deviceRow(producer, 'Keys phone')).toContainText('Message: Repeat chorus, dismissed');
+  await expect(banner(bass)).toContainText('Repeat chorus');
   await panel(producer).getByRole('button', { name: 'Clear messages' }).click();
   await expect(deviceRow(producer, 'Keys phone')).not.toContainText('Message:');
+  await expect(banner(bass)).toHaveCount(0);
 });
 
 test('a Dismiss tapped while the phone is reconnecting reaches the producer once the phone is back', async ({ page }) => {
