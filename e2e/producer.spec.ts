@@ -2,7 +2,7 @@ import { expect } from '@playwright/test';
 import { fakeTarget } from '../test/fake-target.ts';
 import { SET, startE2eRig, test } from './rig.ts';
 
-test('the producer arms and disarms a target on its row, and an offline target is marked offline', async ({ page }) => {
+test('the producer arms and disarms a target on its row, and an offline target turns red', async ({ page }) => {
   const target = fakeTarget({ name: 'propresenter', label: 'ProPresenter' });
   const e2e = await startE2eRig({}, SET, { targets: [target] });
 
@@ -20,10 +20,10 @@ test('the producer arms and disarms a target on its row, and an offline target i
   await expect(row).toContainText('Disarmed');
   await expect(row.getByRole('button', { name: 'Disarm', exact: true })).toBeDisabled();
 
-  await expect(row).not.toHaveClass(/\boffline\b/);
+  await expect(row).not.toHaveCSS('border-top-color', 'rgb(229, 72, 77)');
   target.goOffline();
   await expect(row).toContainText('Offline');
-  await expect(row).toHaveClass(/\boffline\b/);
+  await expect(row).toHaveCSS('border-top-color', 'rgb(229, 72, 77)');
 });
 
 test("a target's own buttons show on its row, and pressing one reaches the target", async ({ page }) => {

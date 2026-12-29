@@ -98,15 +98,17 @@ test("every Skip shows disabled while a skip waits for Live's read, and takes a 
   await edit.click();
   const skip = (name: string) => page.getByRole('button', { name: `Skip ${name}, Build My Life` });
   await expect(skip('Bridge')).toBeEnabled();
+  await expect(skip('Bridge')).toHaveCSS('opacity', '1');
 
   rig.live.holdReplies();
   await skip('Verse').click();
   await expect(skip('Bridge')).toBeDisabled();
-  await expect(skip('Bridge')).toHaveClass(/\bunavailable\b/);
+  await expect(skip('Bridge')).toHaveCSS('opacity', '0.45');
 
   rig.live.releaseReplies();
   await expect(block(page, 1, 1)).toHaveClass(/skipped/);
   await expect(skip('Bridge')).toBeEnabled();
+  await expect(skip('Bridge')).toHaveCSS('opacity', '1');
   await skip('Bridge').click();
   await expect(block(page, 1, 3)).toHaveClass(/skipped/);
 });
