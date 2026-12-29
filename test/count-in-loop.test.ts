@@ -179,9 +179,11 @@ describe('Loop during the count', () => {
 
 describe('a brace on another section', () => {
   // The Verse's brace, around the count, is the one a controller that kept every brace would leave
-  // on, and Live would wrap back to the Verse's start where the count should land.
+  // on, and Live would wrap back to the Verse's start where the count should land. The Count Off's is
+  // the song's own count, from beat 0.
   it.each([
     { what: 'the Verse, which the count plays in', loop: { start: 24, length: 16 }, section: { song: 1, section: 2 } },
+    { what: 'the Count Off', loop: { start: 0, length: 8 }, section: { song: 1, section: 0 } },
   ])("is turned off at the press, before the move to the count's start, on $what", async ({ loop, section }) => {
     rig = await startRig(SET, { playing: false, position: 40, loop: { on: true, ...loop } });
     const viewer = await rig.connectViewer();

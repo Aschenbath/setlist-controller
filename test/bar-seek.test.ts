@@ -323,6 +323,16 @@ describe("a Play held until Live reports the seek's jump", () => {
     expect(sent).toEqual([SOUGHT, 'start', 'set time 28', `jump ${CUE.alphaChorus}`]);
   });
 
+  it('never goes for a tap after a seek with no Play pressed', () => {
+    const { controller, sent } = startController(SET);
+    controller.fromLive({ kind: 'position', beats: 20 });
+    controller.command({ kind: 'seek', beat: 28 });
+
+    controller.command({ kind: 'jump', song: 1, section: 2 });
+
+    expect(sent).toEqual([SOUGHT, `jump ${CUE.alphaChorus}`]);
+  });
+
   it('never goes after a Stop, which leaves the bar parked for the next Play', () => {
     const { controller, sent, clock } = heldPlay();
 

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CuePoint } from '../src/fake-live/fake-live.ts';
 import { LOOP_REPORT_MS } from '../src/server/playback-controller.ts';
 import type { Snapshot } from '../src/shared/snapshot.ts';
+import { startController } from './controller-rig.ts';
 import { loaded, removeManifestFiles, startRig, writeManifestFile, type Rig } from './harness.ts';
 
 // Edit mode's skip and restore (setlist-controller#61): the leader's set-skip renames the section's locator in Live
@@ -339,6 +340,19 @@ describe('a set-skip that is refused', () => {
     await leader.snapshot((snapshot) => !snapshot.countIn && !snapshot.playing);
     leader.send({ kind: 'set-skip', song: 1, section: 1, skip: true });
     await leader.snapshot(skipped(1, 1));
+  });
+
+  it('takes a skip again once Live is back, after Live was lost with one still waiting for its read', () => {
+    let reads = 0;
+    const { controller } = startController(SET, { requestCuePoints: () => (reads += 1) });
+    const skip = { kind: 'set-skip', song: 1, section: 1, skip: true } as const;
+    controller.command(skip);
+    controller.fromLive({ kind: 'connection', connected: false });
+    controller.fromLive({ kind: 'connection', connected: true });
+
+    controller.command(skip);
+
+    expect(reads).toBe(2);
   });
 
   it("refuses the Count Off, the Pad, the Pad Out and a song's last active section", async () => {

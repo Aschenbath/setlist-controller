@@ -85,8 +85,16 @@ describe('tap to jump', () => {
     leader.send({ kind: 'set-end-toggle', song: 1, toggle: 'continue' });
 
     const after = await leader.snapshot((snapshot) => snapshot.endToggles[1] === 'continue');
-    expect(leader.received.some((snapshot) => snapshot.jump !== null)).toBe(false);
     expect(after.jump).toBeNull();
+
+    // The same on the Bridge, away from beat 0.
+    rig.live.setPosition(48);
+    await leader.snapshot(at(48));
+    leader.send(jumpTo(BRIDGE));
+    await liveHasJumps(2);
+    leader.send({ kind: 'set-end-toggle', song: 1, toggle: 'stop' });
+    await leader.snapshot((snapshot) => at(48)(snapshot) && snapshot.endToggles[1] === 'stop');
+    expect(leader.received.some((snapshot) => snapshot.jump !== null)).toBe(false);
   });
 
   it('replaces a waiting jump with a second one, and lands on the second target', async () => {

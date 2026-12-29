@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CuePoint } from '../src/fake-live/fake-live.ts';
 import type { Snapshot } from '../src/shared/snapshot.ts';
+import { startController } from './controller-rig.ts';
 import { EVERY_START_LISTEN, loaded, type Rig, startRig } from './harness.ts';
 
 let rig: Rig | undefined;
@@ -124,5 +125,19 @@ describe('the Live connection', () => {
     await rig.advanceConnected(1000);
     expect(startListens()).toEqual(EVERY_START_LISTEN);
     expect(received('/live/song/get/cue_points')).toHaveLength(1);
+  });
+
+  it.each([{ kind: 'play' }, { kind: 'jump', song: 1, section: 1 }] as const)('sends Live nothing for a $kind while Live is not connected, and nothing waits when it comes back', (command) => {
+    const { controller, sent } = startController(SET);
+    controller.fromLive({ kind: 'position', beats: 4 });
+    controller.fromLive({ kind: 'connection', connected: false });
+
+    controller.command(command);
+    controller.fromLive({ kind: 'connection', connected: true });
+    controller.fromLive({ kind: 'cue-points', cuePoints: SET });
+    controller.fromLive({ kind: 'position', beats: 4 });
+
+    expect(sent).toEqual([]);
+    expect(controller.snapshot().jump).toBeNull();
   });
 });

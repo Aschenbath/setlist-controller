@@ -151,10 +151,11 @@ it('leaves a hidden page whose socket goes silent to the wake', () => {
 });
 
 it('keeps trying under 2 seconds apart for a whole minute while every try fails', () => {
-  openPage();
+  const { statuses } = openPage();
 
   const droppedAt = Date.now();
   FakeSocket.all[0]!.closed();
+  expect(statuses).toEqual([true, false]);
   const starts = [droppedAt];
   let seen = FakeSocket.all.length;
   for (let elapsed = 0; elapsed < 60_000; elapsed += 10) {
@@ -166,6 +167,8 @@ it('keeps trying under 2 seconds apart for a whole minute while every try fails'
     }
     seen = FakeSocket.all.length;
   }
+  // No try follows a failed one at once.
+  for (let i = 1; i < starts.length; i++) expect(starts[i]! - starts[i - 1]!).toBeGreaterThanOrEqual(250);
   starts.push(Date.now());
 
   // A client that gave up after any number of tries leaves a gap of over 2 seconds at the end.

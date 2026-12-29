@@ -15,6 +15,18 @@ const SET: CuePoint[] = [
   { name: '2 - End', time: 64 },
 ];
 
+it("plays from the locator when a start's report lands between a Stop and the press", () => {
+  const { controller, sent } = startController(SET);
+  controller.fromLive({ kind: 'position', beats: 8 });
+
+  controller.command({ kind: 'play-from-start', song: 1 });
+  controller.command({ kind: 'stop' });
+  controller.fromLive({ kind: 'playing', playing: true });
+  controller.command({ kind: 'play-from-start', song: 2 });
+
+  expect(sent).toEqual(['jump 0', 'start', 'stop', 'jump 3', 'start']);
+});
+
 it('waits for the bar line on a second press once Live reports the start the first press sent', () => {
   const { controller, sent } = startController(SET);
   controller.fromLive({ kind: 'playing', playing: true });

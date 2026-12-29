@@ -446,6 +446,26 @@ describe('the landing', () => {
   });
 });
 
+describe('a count-in the playhead is moved out of', () => {
+  it('ends once the playhead is moved into another song during the count', async () => {
+    rig = await startRig(SET, { playing: false, position: 48 });
+    const viewer = await rig.connectViewer();
+    const leader = await rig.connectLeader();
+    await leader.snapshot(at(48));
+
+    leader.send(countIn(BRIDGE));
+    await viewer.snapshot((snapshot) => at(36)(snapshot) && snapshot.playing && snapshot.countIn);
+    rig.live.advance(2 * BEAT_MS);
+    await viewer.snapshot(at(38));
+    rig.live.setPosition(72);
+    const moved = await viewer.snapshot(at(72));
+    await rig.advanceConnected(PROBE_INTERVAL_MS);
+
+    expect(moved).toMatchObject({ countIn: false, jump: null });
+    expect(rig.received(JUMP).map((message) => message.args)).toEqual([[VERSE_CUE]]);
+  });
+});
+
 // A target the leader moves the count-in to needs a jump, which goes to Live in the count's last bar.
 // The #101 spec: a jump sent too late lands on the following bar line, as a late tap does.
 describe("the jump to a target the leader moved the count-in to", () => {
