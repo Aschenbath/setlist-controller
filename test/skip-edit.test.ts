@@ -236,13 +236,18 @@ describe('a set-skip aimed at the locators Live holds now', () => {
     expect(rig.live.cuePoints()).toEqual(SET);
   });
 
-  it('shows the wait on the snapshot until the read after the rename, and until a read that finds no locator to rename', async () => {
+  it('shows the wait on the snapshot, and ignores a second set-skip, until the read after the rename, and shows it until a read that finds no locator to rename', async () => {
     const { rig, leader } = await startSkipRig();
     rig.live.holdReplies();
     leader.send({ kind: 'set-skip', song: 1, section: 1, skip: true });
     expect((await leader.snapshot((snapshot) => snapshot.renaming === true)).set?.songs[0]?.sections[1]?.skip).toBeUndefined();
+    leader.send({ kind: 'set-skip', song: 1, section: 2, skip: true });
+    await settle(leader);
     rig.live.releaseReplies();
-    expect((await leader.snapshot(skipped(1, 1))).renaming).toBeUndefined();
+    const marked = await leader.snapshot(skipped(1, 1));
+    expect(marked.renaming).toBeUndefined();
+    expect(section(marked, 1, 2)?.skip).toBeUndefined();
+    expect(renames()).toEqual([[CUE.alphaVerse, '1 - Verse +SKIP']]);
 
     // The Chorus's locator with a space before its name reads as the same set, but is not the one the tap saw.
     rig.live.holdReplies();
