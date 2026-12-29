@@ -1,15 +1,8 @@
-import { expect, test } from '@playwright/test';
-import { startE2eRig, type E2eRig } from './rig.ts';
-
-let e2e: E2eRig | undefined;
-
-test.afterEach(async () => {
-  await e2e?.close();
-  e2e = undefined;
-});
+import { expect } from '@playwright/test';
+import { startE2eRig, test } from './rig.ts';
 
 test("the leader's Click turns Live's metronome off and on from both views, and Live plays on", async ({ page }) => {
-  e2e = await startE2eRig({ playing: true, position: 0, metronome: true });
+  const e2e = await startE2eRig({ playing: true, position: 0, metronome: true });
   await page.goto(e2e.leaderUrl);
 
   const click = page.getByRole('button', { name: /^Click:/ });

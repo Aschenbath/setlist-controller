@@ -1,15 +1,11 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import type { CuePoint } from '../src/fake-live/fake-live.ts';
-import { SET_MANIFEST_FILE, type ManifestSong } from '../src/shared/set-manifest.ts';
-import { loaded } from '../test/harness.ts';
-import { startE2eRig, type E2eRig } from './rig.ts';
+import type { ManifestSong } from '../src/shared/set-manifest.ts';
+import { loaded, writeManifestFile } from '../test/harness.ts';
+import { scrollLeft, startE2eRig, switchToTimeline, test } from './rig.ts';
 
 // Edit mode on the Timeline view (setlist-controller#61): with Live stopped, the leader turns Edit on, and each section
 // is a Skip or Restore tap target that renames its locator in Live, never a seek. Protected sections take no tap.
-
-const REPO_ROOT = resolve(import.meta.dirname, '..');
 
 // Build My Life has a Count Off, two sections, one Planning Center skipped, a Pad and a Pad Out. Goodness of God has
 // one musical section, which is its last active one.
@@ -35,30 +31,15 @@ const MANIFEST: ManifestSong[] = [
 const JUMP = '/live/song/cue_point/jump';
 const SET_NAME = '/live/song/cue_point/set/name';
 
-let e2e: E2eRig | undefined;
-let folder: string | undefined;
-
-test.afterEach(async () => {
-  await e2e?.close();
-  e2e = undefined;
-  if (folder) await rm(folder, { recursive: true, force: true });
-  folder = undefined;
-});
-
 async function openTimeline(page: Page, playing = false, cuePoints = EDIT_SET) {
-  await mkdir(join(REPO_ROOT, 'dist'), { recursive: true });
-  folder = await mkdtemp(join(REPO_ROOT, 'dist/e2e-timeline-edit-'));
-  const manifest = join(folder, SET_MANIFEST_FILE);
-  await writeFile(manifest, JSON.stringify({ songs: MANIFEST }));
-  e2e = await startE2eRig({ playing, position: 4 }, cuePoints, { setManifest: manifest });
+  const e2e = await startE2eRig({ playing, position: 4 }, cuePoints, { setManifest: await writeManifestFile(MANIFEST) });
   const watcher = await e2e.rig.connectViewer();
   await watcher.snapshot((snapshot) => loaded(snapshot) && snapshot.position === 4 && snapshot.playing === playing);
 
   await page.goto(e2e.leaderUrl);
-  await page.getByRole('group', { name: 'Leader view' }).getByRole('button', { name: 'Timeline' }).click();
-  await expect(page.locator('.timeline-view')).toBeVisible();
+  await switchToTimeline(page);
   const transport = page.getByRole('region', { name: 'Timeline transport' });
-  return { rig: e2e.rig, watcher, transport, edit: transport.getByRole('button', { name: 'Edit' }) };
+  return { e2e, rig: e2e.rig, watcher, transport, edit: transport.getByRole('button', { name: 'Edit' }) };
 }
 
 const block = (page: Page, song: number, section: number) => page.locator(`.timeline-section[data-song="${song}"][data-section="${section}"]`);
@@ -88,9 +69,9 @@ test('Edit is off while Live plays, and Play from Edit mode leaves it', async ({
 });
 
 test('a Skip tap renames the locator in Live, and the leader and a view-only page show the section grey', async ({ page, context }) => {
-  const { rig, edit } = await openTimeline(page);
+  const { e2e, rig, edit } = await openTimeline(page);
   const viewer = await context.newPage();
-  await viewer.goto(e2e!.viewerUrl);
+  await viewer.goto(e2e.viewerUrl);
   const viewerVerse = viewer.locator('section.song').first().locator('ol.sections > li').nth(1);
   await expect(viewerVerse).toHaveText('Verse');
   await expect(viewerVerse).not.toHaveClass(/skipped/);
@@ -177,14 +158,13 @@ test('in Edit mode a drag scrolls the strip and a song tab brings its song into 
   const box = (await page.locator('.timeline-scroll').boundingBox())!;
   const y = box.y + box.height / 2;
   const startX = box.x + box.width * 0.8;
-  const scrollLeft = () => page.locator('.timeline-scroll').evaluate((el) => el.scrollLeft);
-  const before = await scrollLeft();
+  const before = await scrollLeft(page);
 
   await page.mouse.move(startX, y);
   await page.mouse.down();
   await page.mouse.move(startX - 150, y, { steps: 8 });
   await page.mouse.up();
-  await expect.poll(scrollLeft).toBeGreaterThan(before + 100);
+  await expect.poll(() => scrollLeft(page)).toBeGreaterThan(before + 100);
 
   await page.getByRole('navigation', { name: 'Songs' }).getByRole('button', { name: /Goodness of God/ }).click();
   await page.waitForTimeout(500);
@@ -196,23 +176,22 @@ test('in Edit mode a drag scrolls the strip and a song tab brings its song into 
 
 test('a song tab in Edit mode leaves the strip on its song through a Skip, and Edit off puts the strip back under the playhead', async ({ page }) => {
   const { rig, edit } = await openTimeline(page);
-  const scrollLeft = () => page.locator('.timeline-scroll').evaluate((el) => el.scrollLeft);
   const songTab = page.getByRole('navigation', { name: 'Songs' }).getByRole('button', { name: /Goodness of God/ });
-  const underPlayhead = await scrollLeft();
+  const underPlayhead = await scrollLeft(page);
 
   await edit.click();
   await songTab.click();
-  await expect.poll(scrollLeft).toBeGreaterThan(underPlayhead + 100);
+  await expect.poll(() => scrollLeft(page)).toBeGreaterThan(underPlayhead + 100);
   await edit.click();
-  await expect.poll(scrollLeft).toBe(underPlayhead);
+  await expect.poll(() => scrollLeft(page)).toBe(underPlayhead);
 
   await edit.click();
   await songTab.click();
-  await expect.poll(scrollLeft).toBeGreaterThan(underPlayhead + 100);
-  const onSong = await scrollLeft();
+  await expect.poll(() => scrollLeft(page)).toBeGreaterThan(underPlayhead + 100);
+  const onSong = await scrollLeft(page);
   // A click event, not a pointer tap, so the browser does not scroll the Chorus into view first.
   await page.getByRole('button', { name: 'Skip Chorus, Build My Life' }).dispatchEvent('click');
   await expect(page.getByRole('button', { name: 'Restore Chorus, Build My Life' })).toBeAttached();
-  expect(await scrollLeft()).toBe(onSong);
+  expect(await scrollLeft(page)).toBe(onSong);
   expect(rig.received(JUMP)).toEqual([]);
 });

@@ -1,16 +1,9 @@
-import { expect, test } from '@playwright/test';
+import { expect } from '@playwright/test';
 import { fakeTarget } from '../test/fake-target.ts';
-import { SET, startE2eRig, type E2eRig } from './rig.ts';
-
-let e2e: E2eRig | undefined;
-
-test.afterEach(async () => {
-  await e2e?.close();
-  e2e = undefined;
-});
+import { SET, startE2eRig, test } from './rig.ts';
 
 test('the producer page shows the Connections panel, and the leader page does not', async ({ page }) => {
-  e2e = await startE2eRig();
+  const e2e = await startE2eRig();
 
   await page.goto(e2e.producerUrl);
   const panel = page.getByRole('region', { name: 'Connections' });
@@ -27,7 +20,7 @@ test('the producer page shows the Connections panel, and the leader page does no
 
 test('the producer arms and disarms a target on its row, and an offline target turns red', async ({ page }) => {
   const target = fakeTarget({ name: 'propresenter', label: 'ProPresenter' });
-  e2e = await startE2eRig({}, SET, { targets: [target] });
+  const e2e = await startE2eRig({}, SET, { targets: [target] });
 
   await page.goto(e2e.producerUrl);
   const row = page.getByRole('region', { name: 'Connections' }).getByRole('listitem', { name: 'ProPresenter' });
@@ -52,7 +45,7 @@ test('the producer arms and disarms a target on its row, and an offline target t
 test("a target's row shows the songs and sections it cannot match", async ({ page }) => {
   const target = fakeTarget({ name: 'propresenter', label: 'ProPresenter' });
   target.setUnmatched(['Chorus', 'Bridge']);
-  e2e = await startE2eRig({}, SET, { targets: [target] });
+  const e2e = await startE2eRig({}, SET, { targets: [target] });
 
   await page.goto(e2e.producerUrl);
   const row = page.getByRole('region', { name: 'Connections' }).getByRole('listitem', { name: 'ProPresenter' });
@@ -62,7 +55,7 @@ test("a target's row shows the songs and sections it cannot match", async ({ pag
 
 test('a change by hand pauses an armed target, and the producer arms it again on its row', async ({ page }) => {
   const target = fakeTarget({ name: 'propresenter', label: 'ProPresenter' });
-  e2e = await startE2eRig({}, SET, { targets: [target] });
+  const e2e = await startE2eRig({}, SET, { targets: [target] });
 
   await page.goto(e2e.producerUrl);
   const row = page.getByRole('region', { name: 'Connections' }).getByRole('listitem', { name: 'ProPresenter' });
@@ -90,7 +83,7 @@ test("a target's own buttons show on its row, and pressing one reaches the targe
       { id: 'logo', label: 'Show logo' },
     ],
   });
-  e2e = await startE2eRig({}, SET, { targets: [target] });
+  const e2e = await startE2eRig({}, SET, { targets: [target] });
 
   await page.goto(e2e.producerUrl);
   const row = page.getByRole('region', { name: 'Connections' }).getByRole('listitem', { name: 'ProPresenter' });

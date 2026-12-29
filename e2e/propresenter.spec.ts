@@ -1,39 +1,28 @@
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import { join } from 'node:path';
+import { expect, type Page } from '@playwright/test';
 import { manualClock } from '../src/server/clock.ts';
 import { proPresenterKind } from '../src/server/propresenter.ts';
-import { startFakeProPresenter, writeProPresenterConfig, type FakeProPresenter } from '../test/fake-propresenter.ts';
-import { SET, startE2eRig, type E2eRig } from './rig.ts';
+import { startFakeProPresenter, writeProPresenterConfig } from '../test/fake-propresenter.ts';
+import { closeAfterTest, newFolder, SET, startE2eRig, test } from './rig.ts';
 
 // ProPresenter's row on the producer page, from a written connections config naming the fake
 // ProPresenter (test/fake-propresenter.ts), which answers from the Phase 0 recordings. The config and
 // the picks file go in a folder inside the worktree's dist, removed after the test.
 
-const REPO_ROOT = resolve(import.meta.dirname, '..');
 const OCTOBER_25 = { id: '49F3C197-E743-45AB-8670-C53959B82BDC', name: 'Series One - October 25, 2026' };
 const LAST_LISTED = 'Series One - August 23, 2026';
 
-let e2e: E2eRig | undefined;
-let pro: FakeProPresenter | undefined;
-let folder: string | undefined;
-
-test.afterEach(async () => {
-  await e2e?.close();
-  e2e = undefined;
-  await pro?.close();
-  pro = undefined;
-  if (folder) await rm(folder, { recursive: true, force: true });
-  folder = undefined;
-});
-
-test("the producer page lists ProPresenter's playlists on its row, and picking one shows it and reads it", async ({ page }) => {
-  pro = await startFakeProPresenter();
-  await mkdir(join(REPO_ROOT, 'dist'), { recursive: true });
-  folder = await mkdtemp(join(REPO_ROOT, 'dist/e2e-propresenter-'));
+async function rigWithProPresenter() {
+  const pro = closeAfterTest('the fake ProPresenter', await startFakeProPresenter());
+  const folder = await newFolder();
   const config = await writeProPresenterConfig(folder, pro.port);
   const kind = proPresenterKind({ statePath: join(folder, 'propresenter-picks.json'), clock: manualClock() });
-  e2e = await startE2eRig({}, SET, { connectionsConfig: config, targetKinds: { propresenter: kind } });
+  const e2e = await startE2eRig({}, SET, { connectionsConfig: config, targetKinds: { propresenter: kind } });
+  return { pro, e2e };
+}
+
+test("the producer page lists ProPresenter's playlists on its row, and picking one shows it and reads it", async ({ page }) => {
+  const { pro, e2e } = await rigWithProPresenter();
 
   await page.goto(e2e.producerUrl);
   const row = page.getByRole('region', { name: 'Connections' }).getByRole('listitem', { name: 'ProPresenter' });
@@ -48,20 +37,14 @@ test("the producer page lists ProPresenter's playlists on its row, and picking o
 
   await expect(row).toContainText(`Playlist: ${OCTOBER_25.name}`);
   await expect(playlist).toHaveValue(OCTOBER_25.id);
-  await expect.poll(() => pro?.requests.some(({ path }) => path === `/v1/playlist/${OCTOBER_25.id}`)).toBe(true);
+  await expect.poll(() => pro.requests.some(({ path }) => path === `/v1/playlist/${OCTOBER_25.id}`)).toBe(true);
 });
 
 // ProPresenter's row on the producer page with its Playlist menu in use, and the same row on a second page.
 async function playlistOnTwoPages(page: Page) {
-  pro = await startFakeProPresenter();
-  await mkdir(join(REPO_ROOT, 'dist'), { recursive: true });
-  folder = await mkdtemp(join(REPO_ROOT, 'dist/e2e-propresenter-'));
-  const config = await writeProPresenterConfig(folder, pro.port);
-  const kind = proPresenterKind({ statePath: join(folder, 'propresenter-picks.json'), clock: manualClock() });
-  const rig = await startE2eRig({}, SET, { connectionsConfig: config, targetKinds: { propresenter: kind } });
-  e2e = rig;
+  const { e2e } = await rigWithProPresenter();
   const open = async (on: Page) => {
-    await on.goto(rig.producerUrl);
+    await on.goto(e2e.producerUrl);
     const row = on.getByRole('region', { name: 'Connections' }).getByRole('listitem', { name: 'ProPresenter' });
     const playlist = row.getByRole('combobox', { name: 'Playlist' });
     await expect(playlist).toBeEnabled();
@@ -69,7 +52,7 @@ async function playlistOnTwoPages(page: Page) {
   };
   const other = await open(await page.context().newPage());
   await page.bringToFront();
-  return { ...(await open(page)), other, live: rig.rig.live };
+  return { ...(await open(page)), other, live: e2e.rig.live };
 }
 
 // The picks here are made with keys on the menu as it stands: selectOption sets the value and sends the change
@@ -140,12 +123,7 @@ for (const playing of [false, true]) {
 }
 
 test("the producer page shows ProPresenter's current and next slide text on its row", async ({ page }) => {
-  pro = await startFakeProPresenter();
-  await mkdir(join(REPO_ROOT, 'dist'), { recursive: true });
-  folder = await mkdtemp(join(REPO_ROOT, 'dist/e2e-propresenter-'));
-  const config = await writeProPresenterConfig(folder, pro.port);
-  const kind = proPresenterKind({ statePath: join(folder, 'propresenter-picks.json'), clock: manualClock() });
-  e2e = await startE2eRig({}, SET, { connectionsConfig: config, targetKinds: { propresenter: kind } });
+  const { pro, e2e } = await rigWithProPresenter();
 
   await page.goto(e2e.producerUrl);
   const row = page.getByRole('region', { name: 'Connections' }).getByRole('listitem', { name: 'ProPresenter' });
@@ -161,13 +139,8 @@ test("the producer page shows ProPresenter's current and next slide text on its 
 });
 
 test("the producer page shows ProPresenter's slide buttons on its row, and a press reaches ProPresenter", async ({ page }) => {
-  pro = await startFakeProPresenter();
-  await mkdir(join(REPO_ROOT, 'dist'), { recursive: true });
-  folder = await mkdtemp(join(REPO_ROOT, 'dist/e2e-propresenter-'));
-  const config = await writeProPresenterConfig(folder, pro.port);
-  const kind = proPresenterKind({ statePath: join(folder, 'propresenter-picks.json'), clock: manualClock() });
-  e2e = await startE2eRig({}, SET, { connectionsConfig: config, targetKinds: { propresenter: kind } });
-  const sent = (path: string) => pro?.requests.filter((request) => request.path === path).length;
+  const { pro, e2e } = await rigWithProPresenter();
+  const sent = (path: string) => pro.requests.filter((request) => request.path === path).length;
 
   await page.goto(e2e.producerUrl);
   const row = page.getByRole('region', { name: 'Connections' }).getByRole('listitem', { name: 'ProPresenter' });

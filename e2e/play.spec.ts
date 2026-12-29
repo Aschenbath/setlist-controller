@@ -1,15 +1,8 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import { PROBE_INTERVAL_MS, SILENT_BEFORE_LOST_MS } from '../src/server/live-bridge.ts';
 import { SOCKET_PATHS } from '../src/shared/routes.ts';
 import { loaded } from '../test/harness.ts';
-import { startE2eRig, type E2eRig } from './rig.ts';
-
-let e2e: E2eRig | undefined;
-
-test.afterEach(async () => {
-  await e2e?.close();
-  e2e = undefined;
-});
+import { startE2eRig, test } from './rig.ts';
 
 const CONTINUE = '/live/song/continue_playing';
 const START = '/live/song/start_playing';
@@ -18,7 +11,7 @@ const JUMP = '/live/song/cue_point/jump';
 const playButton = (page: Page) => page.locator('section.transport button.play');
 
 test('Play resumes Live where it stopped, and is disabled while playing or disconnected', async ({ page }) => {
-  e2e = await startE2eRig({ playing: true, position: 20 });
+  const e2e = await startE2eRig({ playing: true, position: 20 });
   const watcher = await e2e.rig.connectViewer();
   await watcher.snapshot((snapshot) => loaded(snapshot) && snapshot.playing && snapshot.position === 20);
   await page.goto(e2e.leaderUrl);
@@ -36,7 +29,7 @@ test('Play resumes Live where it stopped, and is disabled while playing or disco
   // disables Play again while Live plays.
   const from = watcher.received.length;
   await playButton(page).click();
-  await expect.poll(() => e2e?.rig.received(CONTINUE).length).toBe(1);
+  await expect.poll(() => e2e.rig.received(CONTINUE).length).toBe(1);
   expect(e2e.rig.received(START)).toEqual([]);
   expect(e2e.rig.received(JUMP)).toEqual([]);
   const resumed = await watcher.snapshot((snapshot) => snapshot.playing && watcher.received.indexOf(snapshot) >= from);
@@ -61,7 +54,7 @@ test('Play resumes Live where it stopped, and is disabled while playing or disco
 });
 
 test('Play works on the producer page, and is absent and rejected on the view-only page', async ({ context }) => {
-  e2e = await startE2eRig({ playing: false, position: 20 });
+  const e2e = await startE2eRig({ playing: false, position: 20 });
   const watcher = await e2e.rig.connectViewer();
   await watcher.snapshot((snapshot) => loaded(snapshot) && !snapshot.playing && snapshot.position === 20);
 
@@ -86,7 +79,7 @@ test('Play works on the producer page, and is absent and rejected on the view-on
   await expect(playButton(producer)).toBeEnabled();
   await playButton(producer).click();
 
-  await expect.poll(() => e2e?.rig.received(CONTINUE).length).toBe(1);
+  await expect.poll(() => e2e.rig.received(CONTINUE).length).toBe(1);
   expect(e2e.rig.received(START)).toEqual([]);
   await watcher.snapshot((snapshot) => snapshot.playing && snapshot.position === 20);
   await expect(playButton(producer)).toBeDisabled();

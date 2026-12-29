@@ -1,20 +1,13 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import { manualPowerSource } from '../src/server/power.ts';
-import { SET, startE2eRig, type E2eRig } from './rig.ts';
-
-let e2e: E2eRig | undefined;
-
-test.afterEach(async () => {
-  await e2e?.close();
-  e2e = undefined;
-});
+import { SET, startE2eRig, test, type E2eRig } from './rig.ts';
 
 // The banner on a page at each step of the power: nothing on mains power, amber at 80% on battery,
 // nothing at 95%, red at 30%, and nothing back on mains power. The 95% step follows a banner that
 // showed, so its going proves the page drew the 95% snapshot and not only that it had none yet.
 async function walksThePowerSteps(page: Page, url: (rig: E2eRig) => string) {
   const power = manualPowerSource({ source: 'ac', percent: 100 });
-  e2e = await startE2eRig({}, SET, { power });
+  const e2e = await startE2eRig({}, SET, { power });
   await page.goto(url(e2e));
   const banner = page.locator('.power-warning');
   await expect(page.getByText('Intro').first()).toBeVisible();
@@ -49,7 +42,7 @@ test('the setup screen warns of the playback Mac on battery at 80% and at 30%, a
 
 test("the Playback Mac row's pre-service check fails on battery at 95% and passes on mains power", async ({ page }) => {
   const power = manualPowerSource({ source: 'ac', percent: 100 });
-  e2e = await startE2eRig({}, SET, { power });
+  const e2e = await startE2eRig({}, SET, { power });
 
   await page.goto(e2e.producerUrl);
   const row = page.getByRole('region', { name: 'Connections' }).getByRole('listitem', { name: 'Playback Mac' });
@@ -72,7 +65,7 @@ test("the Playback Mac row's pre-service check fails on battery at 95% and passe
 
 test("Dismiss takes the setup screen's battery warning off the top of the screen, and the Playback Mac row still reports the battery", async ({ page }) => {
   const power = manualPowerSource({ source: 'battery', percent: 80 });
-  e2e = await startE2eRig({}, SET, { power });
+  const e2e = await startE2eRig({}, SET, { power });
   await page.goto(e2e.setupUrl);
   const warning = page.locator('.power-warning');
   await expect(warning).toHaveClass(/\blow\b/);
@@ -86,7 +79,7 @@ test("Dismiss takes the setup screen's battery warning off the top of the screen
 
 test("the band's view-only page never shows the battery warning", async ({ page }) => {
   const power = manualPowerSource({ source: 'battery', percent: 10 });
-  e2e = await startE2eRig({}, SET, { power });
+  const e2e = await startE2eRig({}, SET, { power });
   await page.goto(e2e.viewerUrl);
   await expect(page.getByText('Intro').first()).toBeVisible();
   await expect(page.locator('.power-warning')).toHaveCount(0);

@@ -1,41 +1,20 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import { eosKind } from '../src/server/eos.ts';
-import { startFakeEos, type FakeEos, type FakeEosCue } from '../test/fake-eos.ts';
-import { SET, startE2eRig, type E2eRig } from './rig.ts';
+import { startFakeEos, type FakeEosCue } from '../test/fake-eos.ts';
+import { closeAfterTest, SET, startE2eRig, test, writeConnections } from './rig.ts';
 
 // The lights' row on the producer page, against the fake Eos (test/fake-eos.ts) on a port the OS
 // assigns, never Eos's default 3032. The connections config is written at test time, inside the
 // worktree's dist, with the fake's port, and removed after.
 
-const REPO_ROOT = resolve(import.meta.dirname, '..');
-
-let e2e: E2eRig | undefined;
-let eos: FakeEos | undefined;
-let configDir: string | undefined;
-
-test.afterEach(async () => {
-  await e2e?.close();
-  e2e = undefined;
-  await eos?.close();
-  eos = undefined;
-  if (configDir) await rm(configDir, { recursive: true, force: true });
-  configDir = undefined;
-});
-
 // Starts the fake Eos, holding that show when one is given and the recorded show otherwise, and
 // the rig with the lights following it, then opens the producer page. Resolves with the fake and the
 // lights' row.
 async function lightsRow(page: Page, show?: FakeEosCue[]) {
-  const fake = await startFakeEos();
-  eos = fake;
+  const fake = closeAfterTest('the fake Eos', await startFakeEos());
   if (show) fake.setShow(show);
-  await mkdir(join(REPO_ROOT, 'dist'), { recursive: true });
-  configDir = await mkdtemp(join(REPO_ROOT, 'dist/eos-e2e-'));
-  const connectionsConfig = join(configDir, 'connections.json');
-  await writeFile(connectionsConfig, JSON.stringify({ targets: { eos: { host: '127.0.0.1', port: fake.port, cueList: 1 } } }));
-  e2e = await startE2eRig({}, SET, { connectionsConfig, targetKinds: { eos: eosKind() } });
+  const connectionsConfig = await writeConnections({ eos: { host: '127.0.0.1', port: fake.port, cueList: 1 } });
+  const e2e = await startE2eRig({}, SET, { connectionsConfig, targetKinds: { eos: eosKind() } });
 
   await page.goto(e2e.producerUrl);
   const row = page.getByRole('region', { name: 'Connections' }).getByRole('listitem', { name: 'Lights' });

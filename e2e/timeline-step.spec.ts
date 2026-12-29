@@ -1,7 +1,7 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect } from '@playwright/test';
 import type { CuePoint } from '../src/fake-live/fake-live.ts';
 import { loaded } from '../test/harness.ts';
-import { startE2eRig, type E2eRig } from './rig.ts';
+import { startE2eRig, switchToTimeline, test } from './rig.ts';
 
 // Timeline view's Previous and Next cross into the neighbouring song, and show disabled where the
 // press would be refused or has nowhere to go (setlist-controller#53). One page load per test, for
@@ -32,20 +32,8 @@ const JUMP = '/live/song/cue_point/jump';
 const START = '/live/song/start_playing';
 const CONTINUE = '/live/song/continue_playing';
 
-let e2e: E2eRig | undefined;
-
-test.afterEach(async () => {
-  await e2e?.close();
-  e2e = undefined;
-});
-
-async function switchToTimeline(page: Page) {
-  await page.getByRole('group', { name: 'Leader view' }).getByRole('button', { name: 'Timeline' }).click();
-  await expect(page.locator('.timeline-view')).toBeVisible();
-}
-
 test("stopped at a song's End, Previous goes back to its Ending and Next on to the next song's Intro, where Play starts Live", async ({ page }) => {
-  e2e = await startE2eRig({ playing: false, position: 66 }, SET);
+  const e2e = await startE2eRig({ playing: false, position: 66 }, SET);
   const { rig } = e2e;
   const watcher = await rig.connectViewer();
   await watcher.snapshot((snapshot) => loaded(snapshot) && snapshot.position === 66 && snapshot.now === null);
@@ -77,7 +65,7 @@ test("stopped at a song's End, Previous goes back to its Ending and Next on to t
 });
 
 test("playing with Safe Mode on, Timeline view's Previous on a song's Intro shows disabled until Safe Mode is off, while Setlist view's stays in the song", async ({ page }) => {
-  e2e = await startE2eRig({ playing: true, position: 84 }, SET);
+  const e2e = await startE2eRig({ playing: true, position: 84 }, SET);
   const { rig } = e2e;
   const watcher = await rig.connectViewer();
   await watcher.snapshot((snapshot) => loaded(snapshot) && snapshot.playing && snapshot.position === 84);
@@ -105,7 +93,7 @@ test("playing with Safe Mode on, Timeline view's Previous on a song's Intro show
 });
 
 test("Previous shows disabled on the first song's first section, and Next after the last song's End", async ({ page }) => {
-  e2e = await startE2eRig({ playing: false, position: 10 }, SET);
+  const e2e = await startE2eRig({ playing: false, position: 10 }, SET);
   const { rig } = e2e;
   const watcher = await rig.connectViewer();
   await watcher.snapshot((snapshot) => loaded(snapshot) && snapshot.position === 10);

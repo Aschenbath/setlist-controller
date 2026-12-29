@@ -1,14 +1,7 @@
-import { expect, test } from '@playwright/test';
+import { expect } from '@playwright/test';
 import type { Track } from '../src/fake-live/fake-live.ts';
 import { loaded } from '../test/harness.ts';
-import { startE2eRig, type E2eRig } from './rig.ts';
-
-let e2e: E2eRig | undefined;
-
-test.afterEach(async () => {
-  await e2e?.close();
-  e2e = undefined;
-});
+import { startE2eRig, test } from './rig.ts';
 
 // A group with two tracks in it, then two single tracks. Every volume is exact in float32.
 const TRACKS: Track[] = [
@@ -28,7 +21,7 @@ const SET_VOLUME = '/live/track/set/volume';
 const STOP = '/live/song/stop_playing';
 
 test('a tap on Fade out fades the music to silence over 6 seconds with Live playing on, and a tap on Fade in brings it back', async ({ page }) => {
-  e2e = await startE2eRig({ playing: true, position: 0, tracks: TRACKS });
+  const e2e = await startE2eRig({ playing: true, position: 0, tracks: TRACKS });
   const { rig } = e2e;
   const watcher = await rig.connectViewer();
   await watcher.snapshot((snapshot) => loaded(snapshot) && snapshot.playing);

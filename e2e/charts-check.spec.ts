@@ -1,25 +1,14 @@
-import { copyFile, mkdir, mkdtemp, rm } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { expect, type Locator, type Page } from '@playwright/test';
 import type { CuePoint } from '../src/fake-live/fake-live.ts';
-import { SET_MANIFEST_FILE } from '../src/shared/set-manifest.ts';
-import { startE2eRig, type E2eRig } from './rig.ts';
+import type { SetManifest } from '../src/shared/set-manifest.ts';
+import { writeManifestFile } from '../test/harness.ts';
+import { startE2eRig, test, type E2eRig } from './rig.ts';
 
 // The Charts connection target's pre-service check, as the producer's Connections panel and the
 // setup screen show it, and as no band page does. Every chart text in the fixture is made up.
 
-let e2e: E2eRig | undefined;
-// The folder a test's set manifest goes in, inside the worktree's dist, never the home folder.
-let folder: string | undefined;
-
-test.afterEach(async () => {
-  await e2e?.close();
-  e2e = undefined;
-  if (folder) await rm(folder, { recursive: true, force: true });
-  folder = undefined;
-});
-
-const REPO_ROOT = resolve(import.meta.dirname, '..');
 const FIXTURE = resolve(import.meta.dirname, '../test/fixtures/set-manifest/charts-check.json');
 
 // Song 3 is a title the manifest does not hold, and song 5 has no title.
@@ -58,11 +47,8 @@ const NOTES = [
 ];
 
 async function startChartsRig(): Promise<E2eRig> {
-  await mkdir(join(REPO_ROOT, 'dist'), { recursive: true });
-  folder = await mkdtemp(join(REPO_ROOT, 'dist/charts-check-e2e-'));
-  const path = join(folder, SET_MANIFEST_FILE);
-  await copyFile(FIXTURE, path);
-  return startE2eRig({}, SET, { setManifest: path });
+  const { songs } = JSON.parse(await readFile(FIXTURE, 'utf8')) as SetManifest;
+  return startE2eRig({}, SET, { setManifest: await writeManifestFile(songs) });
 }
 
 const chartsRow = (page: Page) => page.getByRole('region', { name: 'Connections' }).getByRole('listitem', { name: 'Charts' });
@@ -77,7 +63,7 @@ async function expectCheck(row: Locator) {
 }
 
 test("the producer page's Connections panel shows the Charts row's check", async ({ page }) => {
-  e2e = await startChartsRig();
+  const e2e = await startChartsRig();
   await page.goto(e2e.producerUrl);
 
   await expectCheck(chartsRow(page));
@@ -86,14 +72,14 @@ test("the producer page's Connections panel shows the Charts row's check", async
 });
 
 test("the setup screen shows the Charts row's check", async ({ page }) => {
-  e2e = await startChartsRig();
+  const e2e = await startChartsRig();
   await page.goto(e2e.setupUrl);
 
   await expectCheck(chartsRow(page));
 });
 
 test("a band page shows no Charts row and none of its check, with or without a part picked", async ({ page }) => {
-  e2e = await startChartsRig();
+  const e2e = await startChartsRig();
   await page.goto(e2e.viewerUrl);
   // The set has loaded, so a row would have had its snapshot to draw from.
   await expect(page.getByText('Made Up Song').first()).toBeVisible();

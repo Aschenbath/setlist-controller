@@ -1,19 +1,12 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import type { CuePoint } from '../src/fake-live/fake-live.ts';
 import { loaded } from '../test/harness.ts';
-import { startE2eRig, startProxiedE2eRig, type E2eRig } from './rig.ts';
+import { startE2eRig, startProxiedE2eRig, test } from './rig.ts';
 
 // The chart view's pinned strip on a band member's device: the next section and the bars until it
 // starts, counting down as Live plays, "Loop" with no countdown while the leader's loop is on, the
 // next song's title and first section in a song's last section, and no countdown in the last section
 // of a last song with no End. And the highlight moving at once on the leader's jump.
-
-let e2e: E2eRig | undefined;
-
-test.afterEach(async () => {
-  await e2e?.close();
-  e2e = undefined;
-});
 
 // Two titled songs in 4/4. Song 1's Verse and Chorus are 8 bars each, its Bridge 4. Listed in time
 // order, so a cue's index is its place, and section indexes into song 1 are its cue indexes.
@@ -61,7 +54,7 @@ async function pickKeys(page: Page, song: string) {
 }
 
 test('the strip names the next section and counts down bar by bar as Live plays, pinned to the top of the screen', async ({ page }) => {
-  e2e = await startE2eRig({ playing: true, position: VERSE_START }, SET);
+  const e2e = await startE2eRig({ playing: true, position: VERSE_START }, SET);
   const { rig } = e2e;
   const watcher = await rig.connectViewer();
   await watcher.snapshot((snapshot) => loaded(snapshot) && snapshot.playing);
@@ -101,7 +94,7 @@ test('the strip names the next section and counts down bar by bar as Live plays,
 });
 
 test('the leader turns the loop on, and the strip says Loop with no countdown, then names the next section again once it is off', async ({ page }) => {
-  e2e = await startE2eRig({ playing: true, position: CHORUS_START + 2 * BEATS_IN_A_BAR }, SET);
+  const e2e = await startE2eRig({ playing: true, position: CHORUS_START + 2 * BEATS_IN_A_BAR }, SET);
   const { rig } = e2e;
   const watcher = await rig.connectViewer();
   await watcher.snapshot((snapshot) => loaded(snapshot) && snapshot.playing);
@@ -129,7 +122,7 @@ test('the leader turns the loop on, and the strip says Loop with no countdown, t
 });
 
 test("in a song's last section the strip names the next song's title and first section, and the page changes song when it starts", async ({ page }) => {
-  e2e = await startE2eRig({ playing: false, position: BRIDGE_START }, SET);
+  const e2e = await startE2eRig({ playing: false, position: BRIDGE_START }, SET);
   const { rig } = e2e;
   const watcher = await rig.connectViewer();
   await watcher.snapshot(loaded);
@@ -152,7 +145,7 @@ test("in a song's last section the strip names the next song's title and first s
 });
 
 test("the leader's jump moves the highlight at once, stopped and on the bar line while playing", async ({ page }) => {
-  e2e = await startE2eRig({ playing: false, position: VERSE_START }, SET);
+  const e2e = await startE2eRig({ playing: false, position: VERSE_START }, SET);
   const { rig } = e2e;
   const watcher = await rig.connectViewer();
   await watcher.snapshot(loaded);
@@ -188,7 +181,7 @@ test("the leader's jump moves the highlight at once, stopped and on the bar line
 });
 
 test("in the last section of a last song with no End, the strip says Last section with no countdown", async ({ page }) => {
-  e2e = await startE2eRig({ playing: false, position: 50 }, OPEN_ENDED_SET);
+  const e2e = await startE2eRig({ playing: false, position: 50 }, OPEN_ENDED_SET);
   const watcher = await e2e.rig.connectViewer();
   await watcher.snapshot(loaded);
   await page.goto(e2e.viewerUrl);
@@ -203,7 +196,6 @@ test("in the last section of a last song with no End, the strip says Last sectio
 
 test('the Reconnecting banner shows over the strip when the server drops with the chart view scrolled down', async ({ page }) => {
   const proxied = await startProxiedE2eRig({ playing: false, position: CHORUS_START }, SET);
-  e2e = proxied;
   const watcher = await proxied.rig.connectViewer();
   await watcher.snapshot(loaded);
   await page.goto(proxied.viewerUrl);

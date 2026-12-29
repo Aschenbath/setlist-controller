@@ -1,17 +1,10 @@
-import { expect, test } from '@playwright/test';
-import { startE2eRig, type E2eRig } from './rig.ts';
-
-let e2e: E2eRig | undefined;
-
-test.afterEach(async () => {
-  await e2e?.close();
-  e2e = undefined;
-});
+import { expect } from '@playwright/test';
+import { startE2eRig, test } from './rig.ts';
 
 // The pedal's status reaches the setup screen on its own route, which the page reads again and
 // again, not in the snapshot. Only a browser shows that the screen keeps up as switches are pressed.
 test("the setup screen's MIDI monitor lists each message with its source as a switch is pressed, newest first", async ({ page }) => {
-  e2e = await startE2eRig();
+  const e2e = await startE2eRig();
   await page.goto(e2e.setupUrl);
 
   const pedal = page.locator('section[aria-labelledby="pedal"]');

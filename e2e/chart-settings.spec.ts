@@ -1,18 +1,11 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import type { CuePoint } from '../src/fake-live/fake-live.ts';
 import { loaded } from '../test/harness.ts';
-import { startE2eRig, type E2eRig } from './rig.ts';
+import { startE2eRig, test, underStrip } from './rig.ts';
 
 // What a band member's device sets for itself on the chart view, and keeps across a reload: the
 // whole-set view, every song one after the next under the one strip with the same highlight; the
 // font size of the chart's text; and the Auto-Lock tip, shown on the first open and not after.
-
-let e2e: E2eRig | undefined;
-
-test.afterEach(async () => {
-  await e2e?.close();
-  e2e = undefined;
-});
 
 // Three songs in 4/4, song 1 and song 2 each with a repeated section. In the whole-set view the
 // blocks run on from song to song, so a block's index counts from song 1's Count Off.
@@ -45,13 +38,6 @@ const fontSizeSelect = (page: Page) => page.getByLabel('Font size');
 const blocks = (page: Page) => page.locator('.chart-block');
 const tip = (page: Page) => page.locator('.auto-lock-tip');
 
-// How far a block's top sits from the pinned strip's bottom edge, which the current block scrolls to.
-async function underStrip(page: Page, block: number) {
-  const strip = await page.locator('.chart-strip').boundingBox();
-  const top = (await blocks(page).nth(block).boundingBox())?.y;
-  return strip && top !== undefined ? Math.abs(top - (strip.y + strip.height)) : Infinity;
-}
-
 // The page with Keys picked, its chart view drawn for song 1.
 async function pickKeys(page: Page) {
   await partSelect(page).selectOption('Keys');
@@ -59,7 +45,7 @@ async function pickKeys(page: Page) {
 }
 
 test('the whole-set view shows every song in set order, with the highlight on the current block, and the device keeps it', async ({ page }) => {
-  e2e = await startE2eRig({ position: 58 }, SET);
+  const e2e = await startE2eRig({ position: 58 }, SET);
   const watcher = await e2e.rig.connectViewer();
   await watcher.snapshot(loaded);
   await page.goto(e2e.viewerUrl);
@@ -104,7 +90,7 @@ test('the whole-set view shows every song in set order, with the highlight on th
 });
 
 test('a changed font size grows the chart text, and the device keeps it across a reload', async ({ page }) => {
-  e2e = await startE2eRig({ position: 10 }, SET);
+  const e2e = await startE2eRig({ position: 10 }, SET);
   await page.goto(e2e.viewerUrl);
   await pickKeys(page);
   await expect(fontSizeSelect(page)).toHaveValue('medium');
@@ -133,7 +119,7 @@ test('a changed font size grows the chart text, and the device keeps it across a
 });
 
 test('the Auto-Lock tip shows on the first open of the view-only page and not after a reload', async ({ page }) => {
-  e2e = await startE2eRig({ position: 10 }, SET);
+  const e2e = await startE2eRig({ position: 10 }, SET);
   await page.goto(e2e.viewerUrl);
 
   await expect(tip(page)).toBeVisible();
@@ -157,7 +143,7 @@ test('the Auto-Lock tip shows on the first open of the view-only page and not af
 });
 
 test('the Auto-Lock tip shows on the first open of a device whose part is already kept, and not after a reload', async ({ page }) => {
-  e2e = await startE2eRig({ position: 10 }, SET);
+  const e2e = await startE2eRig({ position: 10 }, SET);
   // A device that kept its part from before the tip, so its first open is the chart view.
   await page.addInitScript(() => localStorage.setItem('setlist-controller.part', 'Keys'));
   await page.goto(e2e.viewerUrl);
@@ -172,7 +158,7 @@ test('the Auto-Lock tip shows on the first open of a device whose part is alread
 });
 
 test('the Auto-Lock tip is not on the leader page', async ({ page }) => {
-  e2e = await startE2eRig({ position: 10 }, SET);
+  const e2e = await startE2eRig({ position: 10 }, SET);
   await page.goto(e2e.leaderUrl);
   await expect(page.locator('.song')).toHaveCount(3);
   await expect(tip(page)).toHaveCount(0);

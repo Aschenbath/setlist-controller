@@ -1,18 +1,11 @@
-import { expect, test } from '@playwright/test';
+import { expect } from '@playwright/test';
 import { loaded } from '../test/harness.ts';
-import { startE2eRig, type E2eRig } from './rig.ts';
-
-let e2e: E2eRig | undefined;
-
-test.afterEach(async () => {
-  await e2e?.close();
-  e2e = undefined;
-});
+import { startE2eRig, test } from './rig.ts';
 
 const STOP = '/live/song/stop_playing';
 
 test('a short press on Stop sends nothing, and a full hold stops Live', async ({ page }) => {
-  e2e = await startE2eRig({ playing: true, position: 0 });
+  const e2e = await startE2eRig({ playing: true, position: 0 });
   const watcher = await e2e.rig.connectViewer();
   await watcher.snapshot((snapshot) => loaded(snapshot) && snapshot.playing);
   await page.goto(e2e.leaderUrl);
@@ -34,13 +27,13 @@ test('a short press on Stop sends nothing, and a full hold stops Live', async ({
   await page.waitForTimeout(1200);
   await page.mouse.up();
 
-  await expect.poll(() => e2e?.rig.received(STOP).length).toBe(1);
+  await expect.poll(() => e2e.rig.received(STOP).length).toBe(1);
   await watcher.snapshot((snapshot) => !snapshot.playing);
 });
 
 // Each snapshot draws the button again, with a new callback for its hold.
 test('a hold on Stop goes on when a snapshot arrives during it', async ({ page }) => {
-  e2e = await startE2eRig({ playing: true, position: 0 });
+  const e2e = await startE2eRig({ playing: true, position: 0 });
   const watcher = await e2e.rig.connectViewer();
   await watcher.snapshot((snapshot) => loaded(snapshot) && snapshot.playing);
   await page.goto(e2e.leaderUrl);
@@ -54,14 +47,14 @@ test('a hold on Stop goes on when a snapshot arrives during it', async ({ page }
   await expect(page.getByText('bar 2 of 4')).toBeVisible();
   expect(e2e.rig.received(STOP)).toEqual([]);
 
-  await expect.poll(() => e2e?.rig.received(STOP).length).toBe(1);
+  await expect.poll(() => e2e.rig.received(STOP).length).toBe(1);
   await page.mouse.up();
 });
 
 // Playwright's touchscreen only taps, so a held finger is sent as the touch pointer events the
 // iPad fires. A touch the browser takes back (a scroll, a callout) cancels the hold.
 test('a touch on Stop that the browser cancels sends nothing, and a full touch hold stops Live', async ({ page }) => {
-  e2e = await startE2eRig({ playing: true, position: 0 });
+  const e2e = await startE2eRig({ playing: true, position: 0 });
   const watcher = await e2e.rig.connectViewer();
   await watcher.snapshot((snapshot) => loaded(snapshot) && snapshot.playing);
   await page.goto(e2e.leaderUrl);
@@ -84,6 +77,6 @@ test('a touch on Stop that the browser cancels sends nothing, and a full touch h
   await page.waitForTimeout(1200);
   await stop.dispatchEvent('pointerup', touch);
 
-  await expect.poll(() => e2e?.rig.received(STOP).length).toBe(1);
+  await expect.poll(() => e2e.rig.received(STOP).length).toBe(1);
   await watcher.snapshot((snapshot) => !snapshot.playing);
 });

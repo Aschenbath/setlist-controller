@@ -1,14 +1,7 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import type { CuePoint } from '../src/fake-live/fake-live.ts';
 import { loaded } from '../test/harness.ts';
-import { startE2eRig, type E2eRig } from './rig.ts';
-
-let e2e: E2eRig | undefined;
-
-test.afterEach(async () => {
-  await e2e?.close();
-  e2e = undefined;
-});
+import { startE2eRig, test } from './rig.ts';
 
 // Song 1 opens on a Count Off of 2 bars of 4/4; song 2 has none. Every section name is unique in the
 // set, so a page's text names one section. Listed in time order, so a cue's index is its place.
@@ -47,7 +40,7 @@ const nextSong = (page: Page) => page.locator('section.transport button.song-ste
 const tapTargets = (page: Page) => page.locator('.jump-targets button');
 
 test("Count in sits beside Play from start, and is disabled while Live plays and with the playhead on a song's End", async ({ page }) => {
-  e2e = await startE2eRig({ playing: true, position: 24 }, SET);
+  const e2e = await startE2eRig({ playing: true, position: 24 }, SET);
   const watcher = await e2e.rig.connectViewer();
   await watcher.snapshot((snapshot) => loaded(snapshot) && snapshot.playing);
   await page.goto(e2e.leaderUrl);
@@ -66,7 +59,7 @@ test("Count in sits beside Play from start, and is disabled while Live plays and
 });
 
 test('Count in is disabled with its reason in a song with no Count Off', async ({ page }) => {
-  e2e = await startE2eRig({ playing: false, position: 72 }, SET);
+  const e2e = await startE2eRig({ playing: false, position: 72 }, SET);
   const watcher = await e2e.rig.connectViewer();
   await watcher.snapshot((snapshot) => loaded(snapshot) && snapshot.position === 72);
   await page.goto(e2e.leaderUrl);
@@ -78,7 +71,7 @@ test('Count in is disabled with its reason in a song with no Count Off', async (
 });
 
 test('a press after a tap while stopped counts in to the tapped section, and every page reads "Count in to" it', async ({ context }) => {
-  e2e = await startE2eRig({ playing: false, position: 24 }, SET);
+  const e2e = await startE2eRig({ playing: false, position: 24 }, SET);
   const watcher = await e2e.rig.connectViewer();
   await watcher.snapshot((snapshot) => loaded(snapshot) && snapshot.position === 24);
   const leader = await context.newPage();
@@ -94,8 +87,8 @@ test('a press after a tap while stopped counts in to the tapped section, and eve
   // Live plays the bar before the Bridge, from beat 36 in the Verse: a jump to the Verse, then, once
   // Live reports it, the start and the set to 36 together. The fake Live's playhead stays there until
   // the test moves it.
-  await expect.poll(() => e2e?.rig.received(SET_TIME).map((message) => message.args)).toEqual([[36]]);
-  await expect.poll(() => e2e?.rig.received(START).length).toBe(1);
+  await expect.poll(() => e2e.rig.received(SET_TIME).map((message) => message.args)).toEqual([[36]]);
+  await expect.poll(() => e2e.rig.received(START).length).toBe(1);
   const counting = await watcher.snapshot((snapshot) => snapshot.countIn && snapshot.position === 36);
   expect(counting.jump).toEqual({ song: 1, section: BRIDGE });
   // The tap's jump, then the count-in's own to the Verse, and none to the Bridge.
@@ -108,7 +101,7 @@ test('a press after a tap while stopped counts in to the tapped section, and eve
 });
 
 test('the Count in beside Fade out counts in to the tapped section, and keeps the same rules', async ({ page }) => {
-  e2e = await startE2eRig({ playing: false, position: 24 }, SET);
+  const e2e = await startE2eRig({ playing: false, position: 24 }, SET);
   const watcher = await e2e.rig.connectViewer();
   await watcher.snapshot((snapshot) => loaded(snapshot) && snapshot.position === 24);
   await page.goto(e2e.leaderUrl);
@@ -129,8 +122,8 @@ test('the Count in beside Fade out counts in to the tapped section, and keeps th
   await watcher.snapshot((snapshot) => snapshot.position === 40);
   await topCountIn(page).click();
 
-  await expect.poll(() => e2e?.rig.received(SET_TIME).map((message) => message.args)).toEqual([[36]]);
-  await expect.poll(() => e2e?.rig.received(START).length).toBe(1);
+  await expect.poll(() => e2e.rig.received(SET_TIME).map((message) => message.args)).toEqual([[36]]);
+  await expect.poll(() => e2e.rig.received(START).length).toBe(1);
   const counting = await watcher.snapshot((snapshot) => snapshot.countIn);
   expect(counting.jump).toEqual({ song: 1, section: BRIDGE });
   await expect(page.locator('.now-jump')).toHaveText('Count in to Bridge.');
@@ -149,7 +142,7 @@ test('the Count in beside Fade out counts in to the tapped section, and keeps th
 
 test('the Play from start beside the top Count in plays the song the playhead is in from its start, and keeps the same rules', async ({ page }) => {
   // Stopped on song 2's Chorus.
-  e2e = await startE2eRig({ playing: false, position: 72 }, SET);
+  const e2e = await startE2eRig({ playing: false, position: 72 }, SET);
   const watcher = await e2e.rig.connectViewer();
   await watcher.snapshot((snapshot) => loaded(snapshot) && snapshot.position === 72);
   await page.goto(e2e.leaderUrl);
@@ -158,8 +151,8 @@ test('the Play from start beside the top Count in plays the song the playhead is
   await topPlayFromStart(page).click();
 
   // One jump to song 2's first locator, and one start.
-  await expect.poll(() => e2e?.rig.received(JUMP).map((message) => message.args)).toEqual([[GOODNESS_OPENING_CUE]]);
-  await expect.poll(() => e2e?.rig.received(START).length).toBe(1);
+  await expect.poll(() => e2e.rig.received(JUMP).map((message) => message.args)).toEqual([[GOODNESS_OPENING_CUE]]);
+  await expect.poll(() => e2e.rig.received(START).length).toBe(1);
   await expect(song(page, 'Goodness of God').getByRole('button', { name: 'Play from start' })).toBeVisible();
 
   // With Live playing it stays enabled.
@@ -175,7 +168,7 @@ test('the Play from start beside the top Count in plays the song the playhead is
 
 test('Previous song and Next song move the playhead to the first section of another song while Live is stopped, so a tap and the top Count in need no scroll', async ({ page }) => {
   // Stopped on song 1's Verse.
-  e2e = await startE2eRig({ playing: false, position: 24 }, SET);
+  const e2e = await startE2eRig({ playing: false, position: 24 }, SET);
   const watcher = await e2e.rig.connectViewer();
   await watcher.snapshot((snapshot) => loaded(snapshot) && snapshot.position === 24);
   await page.goto(e2e.leaderUrl);
@@ -198,7 +191,7 @@ test('Previous song and Next song move the playhead to the first section of anot
 
   // Next song: one jump to song 2's first locator, and nothing plays.
   await nextSong(page).click();
-  await expect.poll(() => e2e?.rig.received(JUMP).map((message) => message.args)).toEqual([[GOODNESS_OPENING_CUE]]);
+  await expect.poll(() => e2e.rig.received(JUMP).map((message) => message.args)).toEqual([[GOODNESS_OPENING_CUE]]);
   await watcher.snapshot((snapshot) => snapshot.position === 64 && snapshot.now?.song === 2 && snapshot.jump === null);
   await expect(tapTargets(page)).toHaveText(['Opening', 'Chorus']);
   // Song 2 is the set's last.
@@ -207,7 +200,7 @@ test('Previous song and Next song move the playhead to the first section of anot
 
   // Previous song: back to song 1's Count Off.
   await previousSong(page).click();
-  await expect.poll(() => e2e?.rig.received(JUMP).map((message) => message.args)).toEqual([[GOODNESS_OPENING_CUE], [COUNT_OFF_CUE]]);
+  await expect.poll(() => e2e.rig.received(JUMP).map((message) => message.args)).toEqual([[GOODNESS_OPENING_CUE], [COUNT_OFF_CUE]]);
   await watcher.snapshot((snapshot) => snapshot.position === 0 && snapshot.now?.song === 1 && snapshot.jump === null);
   await expect(tapTargets(page)).toHaveText(['Count Off', 'Intro', 'Verse', 'Bridge']);
   expect(e2e.rig.received(START)).toEqual([]);
@@ -217,8 +210,8 @@ test('Previous song and Next song move the playhead to the first section of anot
   await page.locator('.jump-targets').getByRole('button', { name: 'Bridge' }).click();
   await watcher.snapshot((snapshot) => snapshot.position === 40);
   await topCountIn(page).click();
-  await expect.poll(() => e2e?.rig.received(SET_TIME).map((message) => message.args)).toEqual([[36]]);
-  await expect.poll(() => e2e?.rig.received(START).length).toBe(1);
+  await expect.poll(() => e2e.rig.received(SET_TIME).map((message) => message.args)).toEqual([[36]]);
+  await expect.poll(() => e2e.rig.received(START).length).toBe(1);
   const counting = await watcher.snapshot((snapshot) => snapshot.countIn);
   expect(counting.jump).toEqual({ song: 1, section: BRIDGE });
 

@@ -1,23 +1,11 @@
-import { expect, test, type Browser, type Page } from '@playwright/test';
+import { expect, type Browser, type Page } from '@playwright/test';
 import { manualPowerSource } from '../src/server/power.ts';
-import { SET, startE2eRig, startProxiedE2eRig, type E2eRig, type ProxiedE2eRig } from './rig.ts';
-
-let e2e: E2eRig | ProxiedE2eRig | undefined;
-
-// Playwright closes only the contexts its own fixtures make, and one left open keeps its pages running
-// for the rest of the run, each trying to reach a server that is gone.
-test.afterEach(async ({ browser }) => {
-  await Promise.all(browser.contexts().map((context) => context.close()));
-  await e2e?.close();
-  e2e = undefined;
-});
+import { openTab, SET, startE2eRig, startProxiedE2eRig, test } from './rig.ts';
 
 // Each device opens in a context of its own, since one context is one browser's storage, and so one
 // device (e2e/devices.spec.ts).
 async function device(browser: Browser, url: string, name?: string): Promise<Page> {
-  const page = await (await browser.newContext()).newPage();
-  await page.goto(url);
-  await expect(page.getByText('Intro').first()).toBeVisible();
+  const page = await openTab(await browser.newContext(), url);
   if (name) await page.getByLabel('Device name').fill(name);
   return page;
 }
@@ -38,7 +26,7 @@ async function sendMessage(producer: Page, to: 'All devices' | 'View-only device
 }
 
 test('a quick message to the view-only devices shows on each phone and on no leader page, and a typed one to a chosen phone replaces it there alone', async ({ browser }) => {
-  e2e = await startE2eRig();
+  const e2e = await startE2eRig();
   const producer = await device(browser, e2e.producerUrl);
   const leader = await device(browser, e2e.leaderUrl);
   const keys = await device(browser, e2e.viewerUrl, 'Keys phone');
@@ -61,7 +49,7 @@ test('a quick message to the view-only devices shows on each phone and on no lea
 });
 
 test('Dismiss hides the message on that device across a reload until a newer one comes, and an undismissed one shows again after a reload', async ({ browser }) => {
-  e2e = await startE2eRig();
+  const e2e = await startE2eRig();
   const producer = await device(browser, e2e.producerUrl);
   const keys = await device(browser, e2e.viewerUrl, 'Keys phone');
   const bass = await device(browser, e2e.viewerUrl, 'Bass phone');
@@ -85,7 +73,7 @@ test('Dismiss hides the message on that device across a reload until a newer one
 });
 
 test('Clear takes the message off every device', async ({ browser }) => {
-  e2e = await startE2eRig();
+  const e2e = await startE2eRig();
   const producer = await device(browser, e2e.producerUrl);
   const leader = await device(browser, e2e.leaderUrl, 'Leader iPad');
   const keys = await device(browser, e2e.viewerUrl, 'Keys phone');
@@ -105,7 +93,7 @@ const activeMessages = (producer: Page) => panel(producer).getByRole('list', { n
 const deviceRow = (producer: Page, name: string) => producer.getByRole('region', { name: 'Devices' }).getByRole('listitem', { name });
 
 test('the producer page shows each active message with its target and send time, and a newer one or Clear changes it at once', async ({ browser }) => {
-  e2e = await startE2eRig();
+  const e2e = await startE2eRig();
   const producer = await device(browser, e2e.producerUrl);
   await device(browser, e2e.viewerUrl, 'Keys phone');
   await device(browser, e2e.viewerUrl, 'Bass phone');
@@ -133,7 +121,7 @@ test('the producer page shows each active message with its target and send time,
 });
 
 test('a producer page that reloads shows the active message again', async ({ browser }) => {
-  e2e = await startE2eRig();
+  const e2e = await startE2eRig();
   const producer = await device(browser, e2e.producerUrl);
   await device(browser, e2e.viewerUrl, 'Keys phone');
   await expect(deviceRow(producer, 'Keys phone')).toBeVisible();
@@ -147,7 +135,7 @@ test('a producer page that reloads shows the active message again', async ({ bro
 });
 
 test("a Dismiss on a phone shows as dismissed on that phone's row alone at once, stays across its reload, and goes with a newer message or Clear", async ({ browser }) => {
-  e2e = await startE2eRig();
+  const e2e = await startE2eRig();
   const producer = await device(browser, e2e.producerUrl);
   const keys = await device(browser, e2e.viewerUrl, 'Keys phone');
   await device(browser, e2e.viewerUrl, 'Bass phone');
@@ -178,7 +166,6 @@ test("a Dismiss on a phone shows as dismissed on that phone's row alone at once,
 
 test('a Dismiss tapped while the phone is reconnecting reaches the producer once the phone is back', async ({ page }) => {
   const proxied = await startProxiedE2eRig({ playing: false, position: 0 });
-  e2e = proxied;
   const producer = await proxied.rig.connectProducer();
   await page.goto(proxied.viewerUrl);
   await expect(page.getByText('Intro').first()).toBeVisible();
@@ -198,7 +185,7 @@ test('a Dismiss tapped while the phone is reconnecting reaches the producer once
 });
 
 test('a quick message or Clear leaves the quick messages and Clear messages where they were on the producer page', async ({ browser }) => {
-  e2e = await startE2eRig();
+  const e2e = await startE2eRig();
   const producer = await device(browser, e2e.producerUrl);
   await device(browser, e2e.viewerUrl, 'Keys phone');
   await device(browser, e2e.viewerUrl, 'Bass phone');
@@ -230,7 +217,6 @@ test('a quick message or Clear leaves the quick messages and Clear messages wher
 
 test('a phone whose connection drops and returns shows the newest message, the one sent while it was away', async ({ page }) => {
   const proxied = await startProxiedE2eRig({ playing: false, position: 0 });
-  e2e = proxied;
   // The producer reaches the server around the proxy, so only the phone's connection drops.
   const producer = await proxied.rig.connectProducer();
   await page.goto(proxied.viewerUrl);
@@ -250,7 +236,7 @@ test('a phone whose connection drops and returns shows the newest message, the o
 });
 
 test('the banner holds to the top of a page scrolled down', async ({ browser }) => {
-  e2e = await startE2eRig();
+  const e2e = await startE2eRig();
   const producer = await device(browser, e2e.producerUrl);
   // A second producer page, the longest page, which only a chosen message reaches.
   const booth = await device(browser, e2e.producerUrl, 'Booth');
@@ -274,7 +260,7 @@ async function topmostAtCentre(page: Page, selector: string): Promise<string | n
 }
 
 test('a message that comes or goes leaves Count in where it was on the leader page, and the stage status line ends above the page under it', async ({ browser, page }) => {
-  e2e = await startE2eRig();
+  const e2e = await startE2eRig();
   const producer = await device(browser, e2e.producerUrl);
   await page.goto(e2e.leaderUrl);
   await expect(page.getByText('Intro').first()).toBeVisible();
@@ -296,7 +282,7 @@ test('a message that comes or goes leaves Count in where it was on the leader pa
 });
 
 test("the banner and the leader's stage status line cover neither each other, at the top of the page or scrolled down", async ({ browser, page }) => {
-  e2e = await startE2eRig();
+  const e2e = await startE2eRig();
   const producer = await device(browser, e2e.producerUrl);
   await page.goto(e2e.leaderUrl);
   await expect(page.getByText('Intro').first()).toBeVisible();
@@ -313,7 +299,6 @@ test("the banner and the leader's stage status line cover neither each other, at
 
 test("the banner covers no phone's Reconnecting banner, at the top of the page or scrolled down", async ({ page }) => {
   const proxied = await startProxiedE2eRig({ playing: false, position: 0 });
-  e2e = proxied;
   const producer = await proxied.rig.connectProducer();
   await page.goto(proxied.viewerUrl);
   await expect(page.getByText('Intro').first()).toBeVisible();
@@ -335,18 +320,12 @@ test("the banner covers no phone's Reconnecting banner, at the top of the page o
 });
 
 test('a message to all devices shows no banner on a producer page, and in one browser a Dismiss on a chosen producer page leaves a leader page alone while a Dismiss on a leader page hides it in its other tab', async ({ browser }) => {
-  e2e = await startE2eRig();
+  const e2e = await startE2eRig();
   const sender = await device(browser, e2e.producerUrl);
   const browserStorage = await browser.newContext();
-  const open = async (url: string) => {
-    const page = await browserStorage.newPage();
-    await page.goto(url);
-    await expect(page.getByText('Intro').first()).toBeVisible();
-    return page;
-  };
-  const producer = await open(e2e.producerUrl);
-  const leader = await open(e2e.leaderUrl);
-  const otherTab = await open(e2e.leaderUrl);
+  const producer = await openTab(browserStorage, e2e.producerUrl);
+  const leader = await openTab(browserStorage, e2e.leaderUrl);
+  const otherTab = await openTab(browserStorage, e2e.leaderUrl);
   await sendMessage(sender, 'All devices', 'Hold after this song');
   for (const page of [leader, otherTab]) await expect(banner(page)).toContainText('Hold after this song');
   await expect(activeMessages(producer)).toHaveText([/^Hold after this song/]);
@@ -372,22 +351,15 @@ test('a message to all devices shows no banner on a producer page, and in one br
   await expect(banner(otherTab)).toHaveCount(0);
 });
 
-
 test("in one browser, a Dismiss on the producer page marks only the producer row, and a Dismiss in a second leader tab marks the leader row", async ({ browser }) => {
-  e2e = await startE2eRig();
+  const e2e = await startE2eRig();
   const sender = await device(browser, e2e.producerUrl);
   const browserStorage = await browser.newContext();
-  const open = async (url: string) => {
-    const page = await browserStorage.newPage();
-    await page.goto(url);
-    await expect(page.getByText('Intro').first()).toBeVisible();
-    return page;
-  };
   // The device name is the browser's, so both rows go by it, and each role is its own row.
-  const producer = await open(e2e.producerUrl);
+  const producer = await openTab(browserStorage, e2e.producerUrl);
   await producer.getByLabel('Device name').fill('Booth');
-  await open(e2e.leaderUrl);
-  const otherTab = await open(e2e.leaderUrl);
+  await openTab(browserStorage, e2e.leaderUrl);
+  const otherTab = await openTab(browserStorage, e2e.leaderUrl);
   const row = (role: RegExp) => deviceRow(sender, 'Booth').filter({ hasText: role });
   await expect(deviceRow(sender, 'Booth')).toHaveCount(2);
   await sendMessage(sender, ['Booth, Producer', 'Booth, Leader'], 'Watch leader');
@@ -406,7 +378,7 @@ test("in one browser, a Dismiss on the producer page marks only the producer row
 
 test("the battery warning joins the top of the leader page under the banner, and Count in stays where it was as either comes or goes", async ({ browser, page }) => {
   const power = manualPowerSource({ source: 'ac', percent: 100 });
-  e2e = await startE2eRig({}, SET, { power });
+  const e2e = await startE2eRig({}, SET, { power });
   const producer = await device(browser, e2e.producerUrl);
   await page.goto(e2e.leaderUrl);
   await expect(page.getByText('Intro').first()).toBeVisible();
@@ -431,7 +403,7 @@ test("the battery warning joins the top of the leader page under the banner, and
 
 test('Dismiss on the battery warning frees Safe Mode and the Setlist and Timeline switcher, and the warning shows again at red and on a new drop onto battery', async ({ browser, page }) => {
   const power = manualPowerSource({ source: 'battery', percent: 80 });
-  e2e = await startE2eRig({}, SET, { power });
+  const e2e = await startE2eRig({}, SET, { power });
   await page.goto(e2e.leaderUrl);
   await expect(page.getByText('Intro').first()).toBeVisible();
   const warning = page.locator('.power-warning');
@@ -466,7 +438,6 @@ test('Dismiss on the battery warning frees Safe Mode and the Setlist and Timelin
 test("the setup screen's battery warning and Reconnecting banner move nothing on the screen, and neither covers the other", async ({ page }) => {
   const power = manualPowerSource({ source: 'ac', percent: 100 });
   const proxied = await startProxiedE2eRig({}, SET, { power });
-  e2e = proxied;
   await page.goto(proxied.setupUrl);
   const live = page.locator('.live-status');
   await expect(live).toHaveText('Live connected');

@@ -1,29 +1,18 @@
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import { readFile, writeFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { expect, type Page } from '@playwright/test';
 import type { CuePoint } from '../src/fake-live/fake-live.ts';
 import { SILENT_BEFORE_LOST_MS } from '../src/server/live-bridge.ts';
 import { SOCKET_PATHS } from '../src/shared/routes.ts';
-import { SET_MANIFEST_FILE, type SetManifest } from '../src/shared/set-manifest.ts';
-import { loaded } from '../test/harness.ts';
-import { startE2eRig, type E2eRig } from './rig.ts';
+import type { SetManifest } from '../src/shared/set-manifest.ts';
+import { loaded, writeManifestFile } from '../test/harness.ts';
+import { startE2eRig, test, underStrip, type E2eRig } from './rig.ts';
 
 // The chart view on a band member's device: the part picker, one block per locator in played order,
 // the current block highlighted and scrolled to the top, the part kept across a reload, and the
 // viewer connection it shares with the view-only page, which never controls Live. Then each block's
 // lyrics and chords from the set manifest, and a changed manifest reaching the open page. Then each
 // part's default display, a changed display kept for the part, and a song with no chart.
-
-let e2e: E2eRig | undefined;
-// The folder a test's set manifest goes in, inside the worktree's dist, never the home folder.
-let folder: string | undefined;
-
-test.afterEach(async () => {
-  await e2e?.close();
-  e2e = undefined;
-  if (folder) await rm(folder, { recursive: true, force: true });
-  folder = undefined;
-});
 
 // Song 1 plays its Chorus three times, and every section name is a bar count of its own in 4/4, so a
 // block's name and count name one section. Song 2 is short. Section indexes into song 1 are its cue
@@ -55,13 +44,6 @@ const partSelect = (page: Page) => page.getByLabel('Part');
 const displaySelect = (page: Page) => page.getByLabel('Display');
 const blocks = (page: Page) => page.locator('.chart-block');
 
-// How far a block's top sits from the pinned strip's bottom edge, which the current block scrolls to.
-async function underStrip(page: Page, block: number) {
-  const strip = await page.locator('.chart-strip').boundingBox();
-  const top = (await blocks(page).nth(block).boundingBox())?.y;
-  return strip && top !== undefined ? Math.abs(top - (strip.y + strip.height)) : Infinity;
-}
-
 // The page with Keys picked, its chart view drawn for song 1.
 async function pickKeys(page: Page) {
   await expect(partSelect(page)).toHaveValue('');
@@ -70,7 +52,7 @@ async function pickKeys(page: Page) {
 }
 
 test('a part opens the chart view, one block per locator in played order, and the highlight follows the playhead', async ({ page }) => {
-  e2e = await startE2eRig({ position: 10 }, CHART_SET);
+  const e2e = await startE2eRig({ position: 10 }, CHART_SET);
   const watcher = await e2e.rig.connectViewer();
   await watcher.snapshot(loaded);
   await page.goto(e2e.viewerUrl);
@@ -101,7 +83,7 @@ test('a part opens the chart view, one block per locator in played order, and th
 });
 
 test('the current block scrolls to the top of the page, just under the pinned strip', async ({ page }) => {
-  e2e = await startE2eRig({ position: 10 }, CHART_SET);
+  const e2e = await startE2eRig({ position: 10 }, CHART_SET);
   const watcher = await e2e.rig.connectViewer();
   await watcher.snapshot(loaded);
   await page.goto(e2e.viewerUrl);
@@ -125,7 +107,7 @@ test('the current block scrolls to the top of the page, just under the pinned st
 });
 
 test('the Live not connected panel shows on screen when Live stops with the chart view scrolled down', async ({ page }) => {
-  e2e = await startE2eRig({ position: 10 }, CHART_SET);
+  const e2e = await startE2eRig({ position: 10 }, CHART_SET);
   const watcher = await e2e.rig.connectViewer();
   await watcher.snapshot(loaded);
   await page.goto(e2e.viewerUrl);
@@ -153,7 +135,7 @@ test('the Live not connected panel shows on screen when Live stops with the char
 });
 
 test('the device keeps the part across a reload, and No part goes back to the view-only page', async ({ page }) => {
-  e2e = await startE2eRig({ position: 10 }, CHART_SET);
+  const e2e = await startE2eRig({ position: 10 }, CHART_SET);
   await page.goto(e2e.viewerUrl);
   await pickKeys(page);
 
@@ -173,7 +155,7 @@ test('the device keeps the part across a reload, and No part goes back to the vi
 });
 
 test("the chart view has no button, and a stop and a jump forced from its socket are rejected", async ({ page }) => {
-  e2e = await startE2eRig({ playing: true, position: 10 }, CHART_SET);
+  const e2e = await startE2eRig({ playing: true, position: 10 }, CHART_SET);
   const sockets: string[] = [];
   page.on('websocket', (socket) => sockets.push(new URL(socket.url()).pathname));
   await page.goto(e2e.viewerUrl);
@@ -203,7 +185,7 @@ test("the chart view has no button, and a stop and a jump forced from its socket
   const leader = await e2e.rig.connectLeader();
   await leader.snapshot(loaded);
   leader.send({ kind: 'jump', song: 1, section: VERSE });
-  await expect.poll(() => e2e?.rig.received(JUMP).length).toBe(1);
+  await expect.poll(() => e2e.rig.received(JUMP).length).toBe(1);
 
   expect(e2e.rig.received(JUMP)).toEqual([{ address: JUMP, args: [VERSE], types: 'i' }]);
   expect(e2e.rig.received(STOP)).toEqual([]);
@@ -214,7 +196,7 @@ test("the chart view has no button, and a stop and a jump forced from its socket
 });
 
 test('the chart view loads nothing from anywhere but the laptop', async ({ page }) => {
-  e2e = await startE2eRig({ position: 10 }, CHART_SET);
+  const e2e = await startE2eRig({ position: 10 }, CHART_SET);
   const host = new URL(e2e.baseUrl).host;
   const requested: string[] = [];
   page.on('request', (request) => requested.push(request.url()));
@@ -239,13 +221,11 @@ const TITLED_SET: CuePoint[] = [
 ];
 const lines = (page: Page, block: number) => blocks(page).nth(block).locator('.chart-line');
 
-// A rig whose server reads the fixture, copied into a folder of the test's own, and the manifest's path.
+// A rig whose server reads the fixture's songs from a file of the test's own, and the manifest's path.
 async function rigWithManifest(): Promise<{ e2e: E2eRig; path: string }> {
-  await mkdir(resolve(import.meta.dirname, '../dist'), { recursive: true });
-  folder = await mkdtemp(resolve(import.meta.dirname, '../dist/chart-e2e-'));
-  const path = join(folder, SET_MANIFEST_FILE);
-  await copyFile(FIXTURE, path);
-  e2e = await startE2eRig({ position: 10 }, TITLED_SET, { setManifest: path });
+  const { songs } = JSON.parse(await readFile(FIXTURE, 'utf8')) as SetManifest;
+  const path = await writeManifestFile(songs);
+  const e2e = await startE2eRig({ position: 10 }, TITLED_SET, { setManifest: path });
   return { e2e, path };
 }
 
