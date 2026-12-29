@@ -11,7 +11,7 @@
     "dev:fake-live": "node src/fake-live/main.ts",
     "dev:server": "node src/server/main.ts --connections-config \"$HOME/Library/Application Support/setlist-controller/connections-dev.json\" --lateness-log dist/dev-cue-lateness.log",
     "dev:web": "vite",
-    "lint": "eslint .",
+    "lint": "eslint . --cache --cache-strategy content --cache-location dist/.eslintcache",
     "check:private": "node scripts/check-private-terms.mjs",
     "check:config": "node src/check-config/main.ts",
     "typecheck": "tsc",
