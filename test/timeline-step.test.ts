@@ -299,21 +299,24 @@ describe('a stopped step, then Play', () => {
     return leader.snapshot((snapshot) => snapshot.playing && leader.received.indexOf(snapshot) >= from);
   }
 
-  it("from Timeline view, Next into the next song parks on that song's first section, and Play starts Live there", async () => {
+  it.each([
+    { step: 'next', target: "Next into the next song parks on that song's first section", cue: CUES.songThreeIntro, beat: 120, now: { song: 3, section: 1 } },
+    { step: 'previous', target: "Previous inside the song parks on that section's start", cue: CUES.songTwoIntro, beat: 80, now: { song: 2, section: 1 } },
+  ] as const)('from Timeline view, $target, and Play starts Live there', async ({ step, cue, beat, now }) => {
     const { rig, leader } = await stoppedFrom(98);
 
-    leader.send(across('next'));
+    leader.send(across(step));
     await liveHasJumps(1);
-    expect(jumps()).toEqual([CUES.songThreeIntro]);
-    await leader.snapshot((snapshot) => at(120)(snapshot) && snapshot.jump === null);
+    expect(jumps()).toEqual([cue]);
+    await leader.snapshot((snapshot) => at(beat)(snapshot) && snapshot.jump === null);
 
     const started = await playFrom(leader);
-    expect(started.position).toBe(120);
-    expect(started.now).toMatchObject({ song: 3, section: 1 });
+    expect(started.position).toBe(beat);
+    expect(started.now).toMatchObject(now);
     expect(rig.received(START)).toHaveLength(1);
     expect(rig.received(CONTINUE)).toEqual([]);
     rig.live.advance(BEAT_MS);
-    expect((await leader.snapshot(at(121))).now).toMatchObject({ song: 3, section: 1 });
+    expect((await leader.snapshot(at(beat + 1))).now).toMatchObject(now);
   });
 
   // The page shows the first step's target at once, before Live reports the landing, so the second step
