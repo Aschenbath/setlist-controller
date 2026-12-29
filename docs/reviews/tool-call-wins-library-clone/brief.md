@@ -4,8 +4,8 @@ Nick picked this win on 2026-12-29. No issue: this file is the brief.
 
 ## What should change, and why
 
-Nearly every set-builder test starts from its own copy of a 125-file song library, made file by file. On a Mac the
-system's own `cp` can clone the files, which is faster.
+By default, each new set-builder test workspace gets its own copy of a 125-file song library, made file by file. On a
+Mac the system's own `cp` can clone the files, which is faster.
 
 ## How we know it works
 
