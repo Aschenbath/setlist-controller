@@ -91,9 +91,17 @@ describe('reading the set manifest', () => {
       songs: [{ title: 'Made Up Song', stemsKey: 'G', meter: '6/8' }],
     },
     {
-      what: "each song's durations, the last song's gap null",
-      text: JSON.stringify({ songs: [{ title: 'Made Up Song', stemsKey: 'G', durations: { sections: [{ beats: 8, seconds: 4 }], gap: null }, extra: 1 }] }),
-      songs: [{ title: 'Made Up Song', stemsKey: 'G', durations: { sections: [{ beats: 8, seconds: 4 }], gap: null } }],
+      what: "each song's durations, with the gap after it, the last song's gap null",
+      text: JSON.stringify({
+        songs: [
+          { title: 'Another Song', stemsKey: 'D', durations: { sections: [{ beats: 16, seconds: 8 }], gap: { beats: 8, seconds: 4.25 } } },
+          { title: 'Made Up Song', stemsKey: 'G', durations: { sections: [{ beats: 8, seconds: 4 }], gap: null }, extra: 1 },
+        ],
+      }),
+      songs: [
+        { title: 'Another Song', stemsKey: 'D', durations: { sections: [{ beats: 16, seconds: 8 }], gap: { beats: 8, seconds: 4.25 } } },
+        { title: 'Made Up Song', stemsKey: 'G', durations: { sections: [{ beats: 8, seconds: 4 }], gap: null } },
+      ],
     },
   ])('reads $what', ({ text, songs }) => {
     expect(parseSetManifest(text)).toEqual({ manifest: { songs } });
