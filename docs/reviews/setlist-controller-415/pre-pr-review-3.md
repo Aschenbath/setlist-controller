@@ -108,3 +108,24 @@ In the existing Setlist case, press Click again while it shows On. Wait for Off,
 ## Verdict
 
 Two MEDIUM merge blockers, findings 1 and 2. Zero CRITICAL, HIGH or LOW findings. Restore both interactions in the existing cases and rerun both repro modes and the clean suite before merge.
+
+## Remediation: 2026-12-29
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `e9d2fb07` | `transport.sh previous` exits 0: both the old and the current tests fail with the fault | 0 | proved by execution |
+| 2 (MEDIUM) | `637c423e` | `transport.sh click` exits 0, in the same way | 0 | proved by execution |
+
+`pnpm test` has 3741 tests passed and 6 skipped, and `pnpm test:e2e` 277 passed and 1 skipped. Lint and the type check
+pass.
+
+### The other presses in one state
+
+Both findings are a button that a test still presses, but no longer in one of its states. So the presses of each cut case
+were read again against the presses that stay, state by state. Two more had no press left: Arm on a target paused by
+hand, and Go and Back with the lights armed. With a fault in each, the tests of this branch passed: eight browser specs in
+WebKit and seven vitest files. `a558f30d` presses both again, and with the same faults the two tests fail in both browsers.
+
+## Approach decisions
+
+- A cut browser press counts as kept only when a test that stays presses the same button in the same state.
