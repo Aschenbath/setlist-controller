@@ -111,3 +111,17 @@ Extend the first held read at line 239. After the pending snapshot and before re
 ## Verdict
 
 Two MEDIUM merge blockers, zero CRITICAL, HIGH or LOW. Restore coverage for Previous followed by Play and for a second Skip before the initial reply. Both reproductions must detect their fault before merge.
+
+## Remediation: 2026-12-29
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `c0d66c16` | `playback.sh previous` exited 1 before the change and exits 0 after it. With the fault, the Previous row reads beat 100 where it expects 80 | 0 | fixed |
+| 2 (MEDIUM) | `88b1fad3` | `playback.sh skip` exited 1 before the change and exits 0 after it. With the fault, the Chorus is renamed in place of the Verse, and the test never sees the Verse skipped | 0 | fixed |
+
+`pnpm test` has 3751 tests passed and 6 skipped. Lint and the type check pass.
+
+## Approach decisions
+
+- A case that alone puts two inputs together comes back as a row of its table, or inside the staying test that already
+  holds the same moment, as in the review of setlist-controller#409.
