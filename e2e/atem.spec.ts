@@ -9,37 +9,19 @@ import { SET, startE2eRig, test } from './rig.ts';
 
 const ATEM = resolve(import.meta.dirname, '../test/fixtures/connections/atem.json');
 
-test("the ATEM's Pro and Camera buttons show on its row, and pressing one reaches the switcher and shows on the row", async ({ page }) => {
-  const switcher = fakeSwitcher();
-  const e2e = await startE2eRig({}, SET, { connectionsConfig: ATEM, targetKinds: { atem: atemKind({ client: () => switcher }) } });
-
-  await page.goto(e2e.producerUrl);
-  const row = page.getByRole('region', { name: 'Connections' }).getByRole('listitem', { name: 'ATEM' });
-  await expect(row).toContainText('Online');
-  const pro = row.getByRole('button', { name: 'Pro', exact: true });
-  const camera = row.getByRole('button', { name: 'Camera', exact: true });
-  await expect(pro).toBeEnabled();
-  await expect(camera).toBeEnabled();
-  await expect(row).toContainText('Program: Pro');
-
-  await camera.click();
-  await expect.poll(() => switcher.programs).toEqual([2]);
-  await expect(row).toContainText('Program: Camera');
-
-  await pro.click();
-  await expect.poll(() => switcher.programs).toEqual([2, 1]);
-  await expect(row).toContainText('Program: Pro');
-  // Disarmed before the presses, and disarmed after them.
-  await expect(row.locator('.connection-arm')).toHaveText('Disarmed');
-});
-
-test("the ATEM's Start recording starts on a tap, and its Stop recording is greyed with nothing to stop, sends nothing on a tap and stops on a full hold", async ({ page }) => {
+test("the ATEM's Camera and Pro cut the program, its Start recording starts on a tap, and its Stop recording is greyed with nothing to stop, sends nothing on a tap and stops on a full hold", async ({ page }) => {
   const switcher = fakeSwitcher({ recording: PRO_ISO_RECORDING });
   const e2e = await startE2eRig({}, SET, { connectionsConfig: ATEM, targetKinds: { atem: atemKind({ client: () => switcher }) } });
 
   await page.goto(e2e.producerUrl);
   const row = page.getByRole('region', { name: 'Connections' }).getByRole('listitem', { name: 'ATEM' });
   await expect(row).toContainText('Not recording, 3 h 0 min left on the disk');
+  await row.getByRole('button', { name: 'Camera', exact: true }).click();
+  await expect(row).toContainText('Program: Camera');
+  await row.getByRole('button', { name: 'Pro', exact: true }).click();
+  await expect(row).toContainText('Program: Pro');
+  expect(switcher.programs).toEqual([2, 1]);
+
   // Nothing to stop yet.
   const stop = row.getByRole('button', { name: 'Stop recording Hold to stop', exact: true });
   await expect(stop).toBeDisabled();

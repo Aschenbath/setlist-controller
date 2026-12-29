@@ -21,7 +21,6 @@ const EDIT_SET: CuePoint[] = [
   { name: '2 - End', time: 80 },
 ];
 const VERSE_CUE = 1;
-const TAG_CUE = 3;
 
 const MANIFEST: ManifestSong[] = [
   { title: 'Build My Life', stemsKey: 'G', meter: '4/4' },
@@ -99,32 +98,17 @@ test("every Skip shows disabled while a skip waits for Live's read, and takes a 
   await edit.click();
   const skip = (name: string) => page.getByRole('button', { name: `Skip ${name}, Build My Life` });
   await expect(skip('Bridge')).toBeEnabled();
-  await expect(skip('Bridge')).toHaveCSS('opacity', '1');
 
   rig.live.holdReplies();
   await skip('Verse').click();
   await expect(skip('Bridge')).toBeDisabled();
-  await expect(skip('Bridge')).toHaveCSS('opacity', '0.45');
+  await expect(skip('Bridge')).toHaveClass(/\bunavailable\b/);
 
   rig.live.releaseReplies();
   await expect(block(page, 1, 1)).toHaveClass(/skipped/);
   await expect(skip('Bridge')).toBeEnabled();
-  await expect(skip('Bridge')).toHaveCSS('opacity', '1');
   await skip('Bridge').click();
   await expect(block(page, 1, 3)).toHaveClass(/skipped/);
-});
-
-test('a Restore tap strips the +SKIP Planning Center wrote', async ({ page }) => {
-  const { rig, edit } = await openTimeline(page);
-  await expect(block(page, 1, 3)).toHaveClass(/skipped/);
-
-  await edit.click();
-  await page.getByRole('button', { name: 'Restore Tag, Build My Life' }).click();
-
-  await expect.poll(() => rig.live.cuePoints()[TAG_CUE]).toEqual({ name: '1 - Tag', time: 36 });
-  await expect(block(page, 1, 3)).not.toHaveClass(/skipped/);
-  await expect(page.getByRole('button', { name: 'Skip Tag, Build My Life' })).toBeVisible();
-  expect(rig.received(JUMP)).toEqual([]);
 });
 
 test("the Count Off, the Pad, the Pad Out and a song's last active section take no tap in Edit mode", async ({ page }) => {

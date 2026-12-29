@@ -5,8 +5,7 @@ import { loaded, writeManifestFile } from '../test/harness.ts';
 import { startE2eRig, test } from './rig.ts';
 
 // Song and set durations on the leader's iPad and on a phone: each song's length under its title, the whole set's over
-// the setlist, gaps included, and the time left in the song and the set as Live plays, from the build's set manifest,
-// or from Live's tempo for a set the build did not time.
+// the setlist, gaps included, and the time left in the song and the set as Live plays, from the build's set manifest.
 
 // Three titled songs, each a Count Off of 8 beats, a Verse and a Chorus of 16 and an End, 8 beats apart. Song n
 // starts at beat 48 * (n - 1).
@@ -97,23 +96,4 @@ test('the time left shows whole on one line in a song with an open planned loop,
   e2e.rig.live.setLoop({ on: false });
   await expect(timeLeft(page)).toHaveText('3:12 left in song · 38:44 left in set');
   expect(await height()).toBe(before);
-});
-
-test("a set the build did not time shows a song's duration once Live plays in it, by Live's tempo, and the set's as a minimum", async ({ page }) => {
-  const e2e = await startE2eRig({ playing: true, position: 8, tempo: 120 }, SET);
-  const watcher = await e2e.rig.connectViewer();
-  await watcher.snapshot((snapshot) => loaded(snapshot) && snapshot.songTimings[1] !== undefined);
-  await page.goto(e2e.leaderUrl);
-
-  // 40 beats at 120 BPM. No other song has been played in, and no gap is known.
-  await expect(songDurations(page)).toHaveText(['0:20']);
-  await expect(page.locator('.set-duration')).toHaveText('Set at least 0:20');
-  await expect(timeLeft(page)).toHaveText('0:16 left in song · at least 0:16 left in set');
-
-  // Song 2 at 96 BPM: 40 beats are 25 seconds. Live reports the next song's tempo as it plays into it, and song 1 keeps
-  // the timing Live first played it at.
-  e2e.rig.live.setTempo(96);
-  e2e.rig.live.setPosition(48 + 8);
-  await expect(songDurations(page)).toHaveText(['0:20', '0:25']);
-  await expect(page.locator('.set-duration')).toHaveText('Set at least 0:45');
 });

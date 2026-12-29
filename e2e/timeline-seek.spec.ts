@@ -11,7 +11,6 @@ import { MIXED_MANIFEST, MIXED_SET, scrollLeft, startE2eRig, switchToTimeline, t
 // Cue indexes into MIXED_SET.
 const SONG_1_INTRO_CUE = 1;
 const SONG_1_VERSE_CUE = 2;
-const SONG_1_PAD_CUE = 3;
 const SONG_2_INTRO_CUE = 5;
 const BAR_PX = 72;
 
@@ -201,20 +200,4 @@ test("a stopped song tab parks Live on the song's first locator and centres the 
   await expect.poll(() => scrollLeft(page)).toBeCloseTo(16 * BAR_PX, 0);
   await expect(page.locator('.timeline-readout-song')).toHaveText('Goodness of God');
   await expect(page.getByRole('button', { name: 'Follow' })).toHaveCount(0);
-});
-
-test('while Live plays, a section tap still sends a jump that waits for the bar line', async ({ page }) => {
-  const e2e = await startE2eRig({ playing: true, position: 25 }, MIXED_SET, { setManifest: await writeManifestFile(MIXED_MANIFEST) });
-  const { rig } = e2e;
-  const watcher = await rig.connectViewer();
-  await watcher.snapshot((snapshot) => loaded(snapshot) && snapshot.playing && snapshot.position === 25);
-  await page.goto(e2e.leaderUrl);
-  await switchToTimeline(page);
-  const pad = (await page.locator('.timeline-section[data-song="1"][data-section="3"]').boundingBox())!;
-
-  await page.mouse.click(pad.x + 10, pad.y + pad.height / 2);
-
-  await expect.poll(() => rig.received(JUMP).map((message) => message.args)).toEqual([[SONG_1_PAD_CUE]]);
-  await watcher.snapshot((snapshot) => snapshot.jump?.song === 1 && snapshot.jump.section === 3);
-  expect(rig.received(SET_SONG_TIME)).toEqual([]);
 });

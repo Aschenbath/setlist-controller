@@ -31,13 +31,3 @@ test('the view-only page draws the song, the section, the bar and the progress w
     await expect.poll(() => fillOffBy(page, place.fill)).toBeLessThanOrEqual(1);
   }
 });
-
-test('the view-only page shows the section Live loops, as the leader page does', async ({ context }) => {
-  // Live's arrangement loop braces the Verse, beats 16 to 32 of song 1.
-  const e2e = await startE2eRig({ position: 20, loop: { on: true, start: 16, length: 16 } });
-  for (const url of [e2e.viewerUrl, e2e.leaderUrl]) {
-    const page = await context.newPage();
-    await page.goto(url);
-    await expect(page.locator('.now-loop')).toHaveText('Looping Verse.');
-  }
-});

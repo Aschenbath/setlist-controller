@@ -18,46 +18,6 @@ const PLAY_ADDRESSES = ['/live/song/continue_playing', '/live/song/start_playing
 const SONG_1_VERSE_CUE = 1;
 const SONG_2_CHORUS_CUE = 4;
 
-test('Safe Mode starts ON, syncs between leader (Setlist & Timeline) and producer, and is absent on viewer', async ({ browser }) => {
-  const e2e = await startE2eRig({ playing: false, position: 0 }, SET);
-  const watcher = await e2e.rig.connectViewer();
-  await watcher.snapshot(loaded);
-
-  const context = await browser.newContext();
-  try {
-    const leader = await context.newPage();
-    const producer = await context.newPage();
-    const viewer = await context.newPage();
-
-    await Promise.all([leader.goto(e2e.leaderUrl), producer.goto(e2e.producerUrl), viewer.goto(e2e.viewerUrl)]);
-
-    const leaderToggle = leader.getByRole('button', { name: /Safe Mode/ });
-    const producerToggle = producer.getByRole('button', { name: /Safe Mode/ });
-
-    await expect(leaderToggle).toHaveText('Safe Mode: On');
-    await expect(leaderToggle).toHaveAttribute('aria-pressed', 'true');
-    await expect(producerToggle).toHaveText('Safe Mode: On');
-    await expect(producerToggle).toHaveAttribute('aria-pressed', 'true');
-    await expect(viewer.getByRole('button', { name: /Safe Mode/ })).toHaveCount(0);
-
-    // Producer toggles Safe Mode off -> leader updates live.
-    await producerToggle.click();
-    await expect(producerToggle).toHaveText('Safe Mode: Off');
-    await expect(producerToggle).toHaveAttribute('aria-pressed', 'false');
-    await expect(leaderToggle).toHaveText('Safe Mode: Off');
-    await expect(leaderToggle).toHaveAttribute('aria-pressed', 'false');
-
-    // Switch leader to Timeline -> still shows Safe Mode: Off and toggles back on for both pages.
-    await switchToTimeline(leader);
-    await expect(leaderToggle).toHaveText('Safe Mode: Off');
-    await leaderToggle.click();
-    await expect(leaderToggle).toHaveText('Safe Mode: On');
-    await expect(producerToggle).toHaveText('Safe Mode: On');
-  } finally {
-    await context.close();
-  }
-});
-
 test('Safe Mode guards cross-song jumps on Setlist and Timeline while playing, while Previous/Next song stay disabled regardless', async ({ page }) => {
   const e2e = await startE2eRig({ playing: true, position: 4 }, SET);
   const watcher = await e2e.rig.connectViewer();

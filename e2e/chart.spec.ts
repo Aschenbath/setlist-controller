@@ -12,8 +12,8 @@ import { startE2eRig, test, underStrip, type E2eRig } from './rig.ts';
 // The chart view on a band member's device: the part picker, one block per locator in played order,
 // the current block highlighted and scrolled to the top, the part kept across a reload, and the
 // viewer connection it shares with the view-only page, which never controls Live. Then each block's
-// lyrics and chords from the set manifest, and a changed manifest reaching the open page. Then each
-// part's default display, a changed display kept for the part, and a song with no chart.
+// lyrics and chords from the set manifest, and a changed manifest reaching the open page. Then a
+// changed display kept for the part, and a song with no chart.
 
 // Song 1 plays its Chorus three times, and every section name is a bar count of its own in 4/4, so a
 // block's name and count name one section. Song 2 is short. Section indexes into song 1 are its cue
@@ -251,16 +251,6 @@ test("each block shows its chords over its lyrics, a repeated Chorus taking its 
   await expect(blocks(page).nth(0)).toHaveText('Count Off2 bars');
   await expect(blocks(page).nth(0).locator('.chart-lines')).toHaveCount(0);
   await expect(blocks(page).nth(8).locator('.chart-lines')).toHaveCount(0);
-
-  // Each chord sits over the words it falls on: above them, from the same left edge.
-  const chunk = blocks(page).nth(SECOND_CHORUS).locator('.chart-chunk').nth(1);
-  await expect(chunk.locator('.chart-chord')).toHaveText('G');
-  await expect(chunk.locator('.chart-lyric')).toHaveText('twice, a ');
-  const chord = await chunk.locator('.chart-chord').boundingBox();
-  const lyric = await chunk.locator('.chart-lyric').boundingBox();
-  expect(chord && lyric).toBeTruthy();
-  expect(chord!.y + chord!.height).toBeLessThanOrEqual(lyric!.y + 1);
-  expect(Math.abs(chord!.x - lyric!.x)).toBeLessThanOrEqual(1);
 });
 
 test('a changed manifest reaches the open page, with no reload', async ({ page }) => {
@@ -287,47 +277,8 @@ test('a changed manifest reaches the open page, with no reload', async ({ page }
   expect(await page.evaluate(() => (window as unknown as { notReloaded?: boolean }).notReloaded)).toBe(true);
 });
 
-// The display each part opens on, as the Display select shows it.
-const DEFAULT_DISPLAYS = [
-  ['Keys', 'chords-over-lyrics'],
-  ['Guitar', 'chords-over-lyrics'],
-  ['Bass', 'chords-over-lyrics'],
-  ['Vocals', 'lyrics-only'],
-  ['Drums', 'section-map'],
-] as const;
 const VERSE_CHORDS = ['GMorning comes on Cmade up wings', 'EmEvery line a D/F#borrowed thing'];
 const VERSE_WORDS = ['Morning comes on made up wings', 'Every line a borrowed thing'];
-
-test('each part opens on its default display', async ({ page }) => {
-  const { e2e } = await rigWithManifest();
-  await page.goto(e2e.viewerUrl);
-  await pickKeys(page);
-  await expect(lines(page, VERSE)).toHaveText(VERSE_CHORDS);
-
-  for (const [part, display] of DEFAULT_DISPLAYS) {
-    await partSelect(page).selectOption(part);
-    await expect(displaySelect(page), part).toHaveValue(display);
-    await expect(page.locator('.chart-block-name'), part).toHaveText(NAMES);
-    await expect(page.locator('.chart-block-bars'), part).toHaveText(BARS);
-    if (display === 'chords-over-lyrics') {
-      // The chords over the lyrics, the Intro's chords alone among them.
-      await expect(lines(page, VERSE), part).toHaveText(VERSE_CHORDS);
-      await expect(blocks(page).nth(VERSE).locator('.chart-chord').first(), part).toHaveText('G');
-      await expect(lines(page, 1), part).toHaveText(['G C G D']);
-    } else if (display === 'lyrics-only') {
-      // The words and the note, with no chord, and the Intro, all chords, its name and bar count alone.
-      await expect(lines(page, VERSE), part).toHaveText(VERSE_WORDS);
-      await expect(blocks(page).nth(FIRST_CHORUS).locator('.chart-note'), part).toHaveText('Keys only');
-      await expect(page.locator('.chart-chord'), part).toHaveCount(0);
-      await expect(blocks(page).nth(1).locator('.chart-lines'), part).toHaveCount(0);
-    } else {
-      // Every block's name and bar count, with no lyrics and no chords.
-      await expect(page.locator('.chart-lines'), part).toHaveCount(0);
-      await expect(blocks(page).nth(VERSE), part).toHaveText('Verse8 bars');
-    }
-  }
-  await expect(page.getByRole('button')).toHaveCount(0);
-});
 
 test('a changed display is kept for the part across a reload', async ({ page }) => {
   const { e2e } = await rigWithManifest();

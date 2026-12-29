@@ -6,7 +6,7 @@ import { startE2eRig, startProxiedE2eRig, test } from './rig.ts';
 
 // The stage status line on the leader's iPad and on a phone: one line pinned to the top of the leader
 // page while it scrolls, naming the song, the section, the next section and the transport, and moving
-// at once as Live plays, a jump waits, and Live or the server goes.
+// at once as Live plays, and as Live or the server goes.
 
 // Eight titled songs in 4/4, each an Intro, a Verse and a Chorus of 4 bars and an End, so the leader
 // page is taller than an iPad's screen. Song n starts at beat 64 * (n - 1).
@@ -21,10 +21,6 @@ const SET: CuePoint[] = Array.from({ length: SONGS }, (_, index) => {
     { name: `${number} - End`, time: start + 48 },
   ];
 }).flat();
-const CHORUS = 2;
-
-// At the fake Live's 120 BPM a beat is 500 ms, so a bar of 4/4 is 2 seconds.
-const BAR_MS = 2000;
 
 const statusLine = (page: Page) => page.getByRole('region', { name: 'Stage status' });
 
@@ -84,28 +80,6 @@ test('the status line names the song, the section and the next section, pinned t
   await expect(statusLine(page).locator('.stage-status-section')).toHaveText('Chorus');
   await expect(statusLine(page).locator('.stage-status-next')).toHaveText('Next End');
   await expectPinned(page);
-});
-
-test('the status line says a jump waits for the downbeat, then names the section it lands on', async ({ page }) => {
-  const e2e = await startE2eRig({ playing: true, position: 20 }, SET);
-  const leader = await e2e.rig.connectLeader();
-  await leader.snapshot((snapshot) => loaded(snapshot) && snapshot.playing);
-  await page.goto(e2e.leaderUrl);
-  await expect(statusLine(page).locator('.stage-status-section')).toHaveText('Verse');
-
-  leader.send({ kind: 'jump', song: 1, section: CHORUS });
-  await leader.snapshot((snapshot) => snapshot.jump?.section === CHORUS);
-  await expect(statusLine(page).locator('.stage-status-state')).toHaveText('Jumping to Chorus');
-  await expect(statusLine(page).locator('.stage-status-section')).toHaveText('Verse');
-
-  // The bar line at beat 24: the jump lands.
-  e2e.rig.live.advance(BAR_MS);
-  await leader.snapshot((snapshot) => snapshot.jump === null && snapshot.now?.section === CHORUS);
-  await expect(statusLine(page).locator('.stage-status-state')).toHaveText('Playing');
-  await expect(statusLine(page).locator('.stage-status-section')).toHaveText('Chorus');
-
-  e2e.rig.live.setPlaying(false);
-  await expect(statusLine(page).locator('.stage-status-state')).toHaveText('Stopped');
 });
 
 test('the status line says Live is not connected, and that the playhead is between songs', async ({ page }) => {

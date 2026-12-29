@@ -72,20 +72,6 @@ export const SET: CuePoint[] = [
 export const VERSE = 1;
 export const CHORUS = 2;
 
-// A set with bad locators, and the warnings the setup screen lists for it, in order: a locator
-// with no song number, song 3 with no End, and no song 2 between songs 1 and 3.
-export const BAD_SET: CuePoint[] = [
-  { name: '1 - Intro', time: 0 },
-  { name: 'Count in', time: 8 },
-  { name: '1 - End', time: 16 },
-  { name: '3 - Opening', time: 32 },
-];
-export const BAD_SET_WARNINGS = [
-  'The locator "Count in" does not read as "<song number> - <section name>".',
-  'Song 3 has no End locator.',
-  'There is no song 2.',
-];
-
 // Build My Life in 4/4, 72 pixels a bar in the Timeline, so 18 pixels a beat; Goodness of God in 6/8.
 export const MIXED_SET: CuePoint[] = [
   { name: '1 - Count Off (Build My Life)', time: 0 },

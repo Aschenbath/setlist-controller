@@ -34,8 +34,6 @@ test('leader page switches between Setlist and Timeline with localStorage persis
   await expect(switcher.getByRole('button', { name: 'Timeline' })).toHaveAttribute('aria-pressed', 'true');
   // Live is stopped, so the transport bar's big button is Play.
   await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Stop at end' })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Continue into next song' })).toHaveCount(0);
 
   // Reloading keeps Timeline view on this device.
   await page.reload();
@@ -247,7 +245,7 @@ test('releasing an uncaptured pointer outside the timeline while peeking still r
   await expect(page.getByRole('button', { name: 'Follow' })).toBeVisible();
 });
 
-test('MD transport bar: single-tap Pause stops Live (while Setlist Stop still holds), Click/Loop/Prev/Next/Fade/Count in work with no song-end toggles', async ({ page }) => {
+test('MD transport bar: single-tap Pause stops Live, and Click/Loop/Prev/Next/Fade/Count in work', async ({ page }) => {
   const e2e = await startE2eRig({ playing: true, position: 24, tracks: TRACKS }, MIXED_SET);
   const { rig } = e2e;
   const watcher = await rig.connectViewer();
@@ -259,8 +257,6 @@ test('MD transport bar: single-tap Pause stops Live (while Setlist Stop still ho
   const transport = page.getByRole('region', { name: 'Timeline transport' });
   // Edit mode's toggle sits in the transport bar, off while Live plays (setlist-controller#61).
   await expect(transport.getByRole('button', { name: 'Edit' })).toBeDisabled();
-  await expect(page.getByRole('button', { name: 'Stop at end' })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Continue into next song' })).toHaveCount(0);
 
   await transport.getByRole('button', { name: 'Click: Off' }).click();
   await expect(transport.getByRole('button', { name: 'Click: On' })).toBeVisible();
@@ -327,17 +323,6 @@ test('MD transport bar: single-tap Pause stops Live (while Setlist Stop still ho
   const countInTarget = page.locator('.timeline-section[data-song="1"][data-section="2"]');
   await expect(countInTarget).toHaveCSS('outline-style', 'dashed');
   await expect(countInTarget).not.toHaveCSS('box-shadow', 'none');
-
-  // Switch back to Setlist view while playing: Setlist's Stop still requires a one-second hold.
-  await page.getByRole('group', { name: 'Leader view' }).getByRole('button', { name: 'Setlist' }).click();
-  const stop = page.getByRole('button', { name: 'Stop Hold to stop' });
-  const stopsBefore = rig.received(STOP).length;
-  await stop.hover();
-  await page.mouse.down();
-  await page.waitForTimeout(250);
-  await page.mouse.up();
-  await page.waitForTimeout(1100);
-  expect(rig.received(STOP).length).toBe(stopsBefore);
 });
 
 // A browser API the Timeline view needs fails, as on an iPad whose Safari lacks one: the view

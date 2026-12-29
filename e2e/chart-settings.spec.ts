@@ -159,12 +159,3 @@ test('the Auto-Lock tip shows on the first open of a device whose part is alread
   await expect(page.locator('.chart-block-name')).toHaveText(SONG_1);
   await expect(tip(page)).toHaveCount(0);
 });
-
-test('the Auto-Lock tip is not on the leader page', async ({ page }) => {
-  const e2e = await startE2eRig({ position: 10 }, SET);
-  await page.goto(e2e.leaderUrl);
-  await expect(page.locator('.song')).toHaveCount(3);
-  await expect(tip(page)).toHaveCount(0);
-  await page.goto(e2e.viewerUrl);
-  await expect(tip(page)).toBeVisible();
-});

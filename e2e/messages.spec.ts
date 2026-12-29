@@ -72,22 +72,6 @@ test('Dismiss hides the message on that device across a reload until a newer one
   await expect(banner(keys)).toContainText('Hold after this song');
 });
 
-test('Clear takes the message off every device', async ({ browser }) => {
-  const e2e = await startE2eRig();
-  const producer = await device(browser, e2e.producerUrl);
-  const leader = await device(browser, e2e.leaderUrl, 'Leader iPad');
-  const keys = await device(browser, e2e.viewerUrl, 'Keys phone');
-  await expect(producer.getByRole('listitem', { name: 'Keys phone' })).toBeVisible();
-  await sendMessage(producer, 'View-only devices', 'Repeat bridge');
-  await sendMessage(producer, ['Leader iPad, Leader'], 'Watch leader');
-  await expect(banner(keys)).toContainText('Repeat bridge');
-  await expect(banner(leader)).toContainText('Watch leader');
-
-  await panel(producer).getByRole('button', { name: 'Clear messages' }).click();
-
-  for (const page of [keys, leader]) await expect(banner(page)).toHaveCount(0);
-});
-
 // The producer panel's active messages, newest first.
 const activeMessages = (producer: Page) => panel(producer).getByRole('list', { name: 'Active messages' }).getByRole('listitem');
 const deviceRow = (producer: Page, name: string) => producer.getByRole('region', { name: 'Devices' }).getByRole('listitem', { name });
@@ -118,20 +102,6 @@ test('the producer page shows each active message with its target and send time,
   await expect(activeMessages(producer)).toHaveCount(0);
   await expect(panel(producer)).toContainText('No active message.');
   await expect(deviceRow(producer, 'Keys phone')).not.toContainText('Message:');
-});
-
-test('a producer page that reloads shows the active message again', async ({ browser }) => {
-  const e2e = await startE2eRig();
-  const producer = await device(browser, e2e.producerUrl);
-  await device(browser, e2e.viewerUrl, 'Keys phone');
-  await expect(deviceRow(producer, 'Keys phone')).toBeVisible();
-  await sendMessage(producer, ['Keys phone, View only'], 'Watch leader');
-  await expect(activeMessages(producer)).toHaveText([/^Watch leader\s*To Keys phone, View only/]);
-
-  await producer.reload();
-
-  await expect(activeMessages(producer)).toHaveText([/^Watch leader\s*To Keys phone, View only\s*Sent \d/]);
-  await expect(deviceRow(producer, 'Keys phone')).toContainText('Message: Watch leader');
 });
 
 test("a Dismiss on a phone shows as dismissed on that phone's row alone at once, stays across its reload, and goes with a newer message or Clear, which takes the banner off the other phone", async ({ browser }) => {

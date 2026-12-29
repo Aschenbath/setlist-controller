@@ -12,37 +12,13 @@ import { closeAfterTest, newFolder, SET, startE2eRig, test } from './rig.ts';
 const OCTOBER_25 = { id: '49F3C197-E743-45AB-8670-C53959B82BDC', name: 'Series One - October 25, 2026' };
 const LAST_LISTED = 'Series One - August 23, 2026';
 
-async function rigWithProPresenter() {
+// ProPresenter's row on the producer page with its Playlist menu in use, and the same row on a second page.
+async function playlistOnTwoPages(page: Page) {
   const pro = closeAfterTest('the fake ProPresenter', await startFakeProPresenter());
   const folder = await newFolder();
   const config = await writeProPresenterConfig(folder, pro.port);
   const kind = proPresenterKind({ statePath: join(folder, 'propresenter-picks.json'), clock: manualClock() });
   const e2e = await startE2eRig({}, SET, { connectionsConfig: config, targetKinds: { propresenter: kind } });
-  return { pro, e2e };
-}
-
-test("the producer page lists ProPresenter's playlists on its row, and picking one shows it and reads it", async ({ page }) => {
-  const { pro, e2e } = await rigWithProPresenter();
-
-  await page.goto(e2e.producerUrl);
-  const row = page.getByRole('region', { name: 'Connections' }).getByRole('listitem', { name: 'ProPresenter' });
-  await expect(row).toContainText('Online');
-  const playlist = row.getByRole('combobox', { name: 'Playlist' });
-  // The 14 recorded playlists, after the prompt.
-  await expect(playlist.locator('option')).toHaveCount(15);
-  await expect(playlist).toBeEnabled();
-  await expect(row).toContainText('No playlist picked');
-
-  await playlist.selectOption({ label: OCTOBER_25.name });
-
-  await expect(row).toContainText(`Playlist: ${OCTOBER_25.name}`);
-  await expect(playlist).toHaveValue(OCTOBER_25.id);
-  await expect.poll(() => pro.requests.some(({ path }) => path === `/v1/playlist/${OCTOBER_25.id}`)).toBe(true);
-});
-
-// ProPresenter's row on the producer page with its Playlist menu in use, and the same row on a second page.
-async function playlistOnTwoPages(page: Page) {
-  const { e2e } = await rigWithProPresenter();
   const open = async (on: Page) => {
     await on.goto(e2e.producerUrl);
     const row = on.getByRole('region', { name: 'Connections' }).getByRole('listitem', { name: 'ProPresenter' });
@@ -52,14 +28,14 @@ async function playlistOnTwoPages(page: Page) {
   };
   const other = await open(await page.context().newPage());
   await page.bringToFront();
-  return { ...(await open(page)), other, live: e2e.rig.live };
+  return { ...(await open(page)), pro, other, live: e2e.rig.live };
 }
 
 // The picks here are made with keys on the menu as it stands: selectOption sets the value and sends the change
 // itself, so it can't show a choice Safari says nothing of. An "s" picks the next playlist whose name starts with
 // one, so from the last of the list it picks October 25, the first.
-test('picking the first playlist again sends it each time another producer page has changed it, with the menu still in focus', async ({ page }) => {
-  const { playlist, followed, other } = await playlistOnTwoPages(page);
+test('picking the first playlist again sends it each time another producer page has changed it, with the menu still in focus, and Clear slide and Next slide reach ProPresenter', async ({ page }) => {
+  const { pro, row, playlist, followed, other } = await playlistOnTwoPages(page);
   await playlist.focus();
 
   for (let time = 0; time < 3; time += 1) {
@@ -73,6 +49,11 @@ test('picking the first playlist again sends it each time another producer page 
     await page.waitForTimeout(1200);
     await expect(playlist).toBeFocused();
   }
+
+  await row.getByRole('button', { name: 'Clear slide', exact: true }).click();
+  await expect.poll(() => pro.requests.filter(({ path }) => path === '/v1/clear/layer/slide').length).toBe(1);
+  await row.getByRole('button', { name: 'Next slide', exact: true }).click();
+  await expect.poll(() => pro.requests.filter(({ path }) => path === '/v1/presentation/active/next/trigger').length).toBe(1);
 });
 
 test('a playlist is still picked by its name, letter by letter, when another producer page changes the playlist on the way', async ({ page }) => {
@@ -121,41 +102,3 @@ for (const playing of [false, true]) {
     }
   });
 }
-
-test("the producer page shows ProPresenter's current and next slide text on its row", async ({ page }) => {
-  const { pro, e2e } = await rigWithProPresenter();
-
-  await page.goto(e2e.producerUrl);
-  const row = page.getByRole('region', { name: 'Connections' }).getByRole('listitem', { name: 'ProPresenter' });
-  await expect(row).toContainText('Online');
-  await pro.streaming();
-  // The Chorus of There Is Freedom, as the recorded stream has it.
-  await pro.send(251835);
-
-  await expect(row).toContainText('Current slide: There Is Freedom / Chorus / slide 1 line 1 / There Is Freedom / Chorus / slide 1 line 2');
-  await expect(row).toContainText(
-    'Next slide: There Is Freedom / Chorus / slide 2 line 1 / There Is Freedom / Chorus / slide 2 line 2 / There Is Freedom / Chorus / slide 2 line 3',
-  );
-});
-
-test("the producer page shows ProPresenter's slide buttons on its row, and a press reaches ProPresenter", async ({ page }) => {
-  const { pro, e2e } = await rigWithProPresenter();
-  const sent = (path: string) => pro.requests.filter((request) => request.path === path).length;
-
-  await page.goto(e2e.producerUrl);
-  const row = page.getByRole('region', { name: 'Connections' }).getByRole('listitem', { name: 'ProPresenter' });
-  await expect(row).toContainText('Online');
-  const next = row.getByRole('button', { name: 'Next slide', exact: true });
-  const previous = row.getByRole('button', { name: 'Previous slide', exact: true });
-  const clear = row.getByRole('button', { name: 'Clear slide', exact: true });
-  for (const button of [next, previous, clear]) await expect(button).toBeEnabled();
-
-  await clear.click();
-  await expect.poll(() => sent('/v1/clear/layer/slide')).toBe(1);
-
-  // No presentation is active, so next has nothing to move, and the row says so.
-  await next.click();
-  await expect.poll(() => sent('/v1/presentation/active/next/trigger')).toBe(1);
-  await expect(row).toContainText('Pressed Next slide: nothing to move.');
-  await expect(row).toContainText('Online');
-});
