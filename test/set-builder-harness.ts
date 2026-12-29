@@ -1,7 +1,9 @@
+import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve } from 'node:path';
+import { promisify } from 'node:util';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { parseXml, XmlElement } from '@rgrove/parse-xml';
 import { setName } from '../src/set-builder/build-set.ts';
@@ -94,6 +96,13 @@ export function runBuildSet(
   });
 }
 
+// Copies the library with every file's times. On a Mac its own cp clones each file, which is faster than fs.cp, with
+// COPYFILE_FICLONE or without. It is named by its path, since another cp first on the PATH may have no -c.
+async function copyLibrary(from: string, to: string): Promise<void> {
+  if (process.platform === 'darwin') await promisify(execFile)('/bin/cp', ['-cRp', from, to]);
+  else await cp(from, to, { recursive: true, preserveTimestamps: true });
+}
+
 // A copy of the fixture library, with what the fixtures leave out written into each song's folder: a tiny WAV
 // at every path the song's clips refer to and its .asd analysis file beside it, both last modified at the
 // clip's LastModDate as in the real library, and an Ableton Project Info folder. Every file's bytes name its
@@ -104,7 +113,7 @@ export async function createWorkspace({ sharedLibrary = false }: { sharedLibrary
   workspaces.push(dir);
   const golden = await goldenLibrary();
   const library = sharedLibrary ? golden : join(dir, 'library');
-  if (!sharedLibrary) await cp(golden, library, { recursive: true, preserveTimestamps: true });
+  if (!sharedLibrary) await copyLibrary(golden, library);
   return {
     dir,
     library,
