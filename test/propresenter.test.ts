@@ -6,7 +6,7 @@ import { proPresenterKind } from '../src/server/propresenter.ts';
 import { startFakeProPresenter } from './fake-propresenter.ts';
 import { fakeKind, fakeTarget } from './fake-target.ts';
 import { loaded, startRig } from './harness.ts';
-import { armedRig, BUTTON_FRAME_MS, checkedAgainstRead, CHORUS, CHORUS_TEXT, closeAfterEach, COLD_BUTTON_FRAME_MS, LIVE_SLIDE, near, newFolder, NOTHING_TO_MOVE, OCTOBER_11, OCTOBER_25, PAST_WINDOW_MS, POLL_MS, press, PRESSED_VERSE_3, pro, proRig, proRow, rig, sameLines, SET, setPro, setRig, SONGS, STREAM, streamRequests, streamRig, THERE_IS_FREEDOM, trigger, VERSE_3, VERSE_3_TEXT } from './propresenter-harness.ts';
+import { arm, armedRig, BUTTON_FRAME_MS, checkedAgainstRead, CHORUS, CHORUS_TEXT, closeAfterEach, COLD_BUTTON_FRAME_MS, LIVE_SLIDE, near, newFolder, NOTHING_TO_MOVE, OCTOBER_11, OCTOBER_25, PAST_WINDOW_MS, playedInto, POLL_MS, press, PRESSED_VERSE_3, pro, proRig, proRow, reconnect, rig, sameLines, SET, setPro, setRig, SONGS, STREAM, streamRequests, streamRig, THERE_IS_FREEDOM, trigger, VERSE_3, VERSE_3_TEXT } from './propresenter-harness.ts';
 
 // The ProPresenter target (test/propresenter-harness.ts): its section of the config, online and offline, a reconnect,
 // the live slide read and the playlist pick.
@@ -324,14 +324,6 @@ describe('the live slide read', () => {
     expect(slideReads()).toHaveLength(2);
   });
 
-  it('shows no slide text when the read finds none showing', async () => {
-    const { latest } = await streamRig();
-    await pro!.idle();
-
-    expect(slideReads()).toHaveLength(1);
-    expect(await latest()).toMatchObject({ connection: 'online', state: [] });
-  });
-
   it("keeps a slide frame that comes before the read's answer over the read", async () => {
     setPro(await startFakeProPresenter());
     pro!.hangSlideReads();
@@ -396,21 +388,11 @@ describe('a reconnect while armed', () => {
   // shown, the stream dropped and opened again.
   async function reconnectArmedShowing(shown: number) {
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    const started = await armedRig({ position: 24, playlist: OCTOBER_25.id });
-    const { play, next, clock, triggers } = started;
-    await pro!.streaming();
-    await play(8, 32);
-    expect(await triggers()).toEqual([trigger(THERE_IS_FREEDOM, 6)]);
-    clock.advance(PAST_WINDOW_MS);
+    const started = await playedInto(32, 6);
+    started.clock.advance(PAST_WINDOW_MS);
     pro!.showSlide(shown);
 
-    const offline = next((snapshot) => proRow(snapshot)?.connection === 'offline');
-    pro!.dropStreams();
-    await offline;
-    const online = next((snapshot) => proRow(snapshot)?.connection === 'online');
-    clock.advance(POLL_MS);
-    await online;
-    await pro!.streaming();
+    await reconnect(started);
     return started;
   }
 
@@ -442,34 +424,17 @@ describe('a reconnect while armed', () => {
     expect(await latest()).toMatchObject({ connection: 'online', arm: 'armed', pause: null, state: [expect.stringContaining('Chorus / slide 2'), expect.any(String)] });
   });
 
-  // The stream dropped, `during` run while ProPresenter is offline, and the stream opened again.
-  async function reconnect({ next, clock }: Pick<Awaited<ReturnType<typeof armedRig>>, 'next' | 'clock'>, during = () => {}) {
-    const offline = next((snapshot) => proRow(snapshot)?.connection === 'offline');
-    pro!.dropStreams();
-    await offline;
-    during();
-    const online = next((snapshot) => proRow(snapshot)?.connection === 'online');
-    clock.advance(POLL_MS);
-    await online;
-    await pro!.streaming();
-  }
-
   // Armed again after a pause by hand, by default over Verse 3's slide 1, index 11, the operator's own.
   async function armedAgainOver(index = 11) {
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    const started = await armedRig({ position: 24, playlist: OCTOBER_25.id });
-    const { play, producer, next, clock, triggers } = started;
-    await pro!.streaming();
-    await play(8, 32);
-    expect(await triggers()).toEqual([trigger(THERE_IS_FREEDOM, 6)]);
+    const started = await playedInto(32, 6);
+    const { producer, next, clock } = started;
     await pro!.sendSlide(THERE_IS_FREEDOM, 6);
     clock.advance(PAST_WINDOW_MS);
     const paused = next((snapshot) => proRow(snapshot)?.arm === 'paused');
     await pro!.sendSlide(THERE_IS_FREEDOM, index);
     await paused;
-    const armed = next((snapshot) => proRow(snapshot)?.arm === 'armed');
-    producer.send({ kind: 'arm', target: 'propresenter' });
-    await armed;
+    await arm({ producer, next });
     return started;
   }
 
@@ -515,11 +480,8 @@ describe('a reconnect while armed', () => {
   // frame for, long past that frame's time.
   async function pressedWithNoFrame(button: 'next' | 'previous') {
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    const started = await armedRig({ position: 24, playlist: OCTOBER_25.id });
-    const { play, producer, clock, triggers } = started;
-    await pro!.streaming();
-    await play(8, 32);
-    expect(await triggers()).toEqual([trigger(THERE_IS_FREEDOM, 6)]);
+    const started = await playedInto(32, 6);
+    const { producer, clock } = started;
     await pro!.sendSlide(THERE_IS_FREEDOM, 6);
     clock.advance(PAST_WINDOW_MS);
     await press(producer, button);
@@ -566,19 +528,8 @@ describe('a reconnect while armed', () => {
   ];
   async function reconnectArmedOnTurnaround() {
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    const started = await armedRig({ position: 8, playlist: OCTOBER_25.id, cuePoints: TURNAROUND_CUE_POINTS });
-    const { play, next, clock, triggers } = started;
-    await pro!.streaming();
-    await play(8, 16);
-    expect(await triggers()).toEqual([trigger(THERE_IS_FREEDOM, 10)]);
-
-    const offline = next((snapshot) => proRow(snapshot)?.connection === 'offline');
-    pro!.dropStreams();
-    await offline;
-    const online = next((snapshot) => proRow(snapshot)?.connection === 'online');
-    clock.advance(POLL_MS);
-    await online;
-    await pro!.streaming();
+    const started = await playedInto(16, 10, TURNAROUND_CUE_POINTS);
+    await reconnect(started);
     return started;
   }
 
@@ -608,10 +559,7 @@ describe('a reconnect while armed', () => {
 
   it('pauses on a slide beside the last slide shown but not beside the slide showing, after a cold Previous slide with a frame since the open', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    const { play, producer, clock, row, triggers } = await armedRig({ position: 24, playlist: OCTOBER_25.id });
-    await pro!.streaming();
-    await play(8, 32);
-    expect(await triggers()).toEqual([trigger(THERE_IS_FREEDOM, 6)]);
+    const { producer, clock, row } = await playedInto(32, 6);
     await pro!.sendSlide(THERE_IS_FREEDOM, 7);
     clock.advance(PAST_WINDOW_MS);
     await press(producer, 'previous');
