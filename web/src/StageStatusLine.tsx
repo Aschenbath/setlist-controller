@@ -10,22 +10,18 @@ export function StageStatusLine({ snapshot, connected, sticky = true }: { snapsh
 
   return (
     <section className={classes} aria-label="Stage status">
+      {/* An element of its own, so a screen reader hears it: a role="status" is read out as it enters the page. */}
       {status.kind === 'server-lost' && (
         <span className="stage-status-message" role="status">
           {status.label}
         </span>
       )}
-      {status.kind === 'live-lost' && <span className="stage-status-message">{status.label}</span>}
-      {status.kind === 'empty' && <span className="stage-status-message">{status.label}</span>}
-      {status.kind === 'between' && (
-        <>
-          <span className={`stage-status-state stage-status-state-${status.transport.kind}`}>{status.transport.label}</span>
-          <span className="stage-status-message">{status.label}</span>
-        </>
+      {(status.kind === 'between' || status.kind === 'active') && (
+        <span className={`stage-status-state stage-status-state-${status.transport.kind}`}>{status.transport.label}</span>
       )}
+      {(status.kind === 'live-lost' || status.kind === 'empty' || status.kind === 'between') && <span className="stage-status-message">{status.label}</span>}
       {status.kind === 'active' && (
         <>
-          <span className={`stage-status-state stage-status-state-${status.transport.kind}`}>{status.transport.label}</span>
           <span className="stage-status-song">{status.song}</span>
           <span className="stage-status-sep" aria-hidden="true">
             ·

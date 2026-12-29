@@ -3,7 +3,7 @@ import type { CuePoint } from '../src/fake-live/fake-live.ts';
 import type { LiveEvent } from '../src/server/live-bridge.ts';
 import { METER_SETTLE_MS } from '../src/server/playback-controller.ts';
 import { SET_MANIFEST_CHECK_MS } from '../src/server/set-manifest.ts';
-import { writeSetManifest } from '../src/set-builder/set-manifest.ts';
+import { writeJsonAtomic } from '../src/set-builder/set-manifest.ts';
 import type { Snapshot } from '../src/shared/snapshot.ts';
 import { startController } from './controller-rig.ts';
 import { loaded, removeManifestFiles, startRig, writeManifestFile, type Rig } from './harness.ts';
@@ -103,7 +103,7 @@ describe('per-song starting meters in the snapshot', () => {
     const first = await leader.snapshot(loaded);
     expect(first.songMeters[2]).toBe(3);
 
-    await writeSetManifest(manifestPath, {
+    await writeJsonAtomic(manifestPath, {
       songs: [
         { title: 'Four Four Song', stemsKey: 'G', meter: '4/4' },
         { title: 'Six Eight Song', stemsKey: 'D', meter: '12/8' },

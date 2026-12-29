@@ -53,9 +53,9 @@ export function parseSetManifest(text: string): { manifest: SetManifest } | { pr
       songs: songs.map(({ title, stemsKey, meter, chartKey, chartText, durations }) => ({
         title,
         stemsKey,
-        ...(meter === undefined ? {} : { meter }),
-        ...(chartKey === undefined ? {} : { chartKey }),
-        ...(chartText === undefined ? {} : { chartText }),
+        meter,
+        chartKey,
+        chartText,
         // Durations the server cannot read are dropped alone: the song's chart and meter still serve, and its times fall
         // back to Live's tempo.
         ...(isDurations(durations) ? { durations: { sections: durations.sections.map(span), gap: durations.gap === null ? null : span(durations.gap) } } : {}),
@@ -88,10 +88,6 @@ export function parseBeatsPerBar(meter: string | undefined): number | null {
   return numerator > 0 && denominator > 0 ? (numerator * 4) / denominator : null;
 }
 
-export function beatsPerBar(meter: string | undefined): number {
-  return parseBeatsPerBar(meter) ?? 4;
-}
-
 function isManifestSong(value: unknown): value is ManifestSong {
   if (!isObject(value)) return false;
   const { title, stemsKey, meter, chartKey, chartText } = value;
@@ -120,6 +116,6 @@ function span({ beats, seconds }: Span): Span {
   return { beats, seconds };
 }
 
-function isObject(value: unknown): value is Record<string, unknown> {
+export function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }

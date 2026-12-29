@@ -19,8 +19,8 @@ export type Key = {
 
 // The move from a chart's key to the stems' key: the semitones up, 0 to 11, the letters up, 0 to 6,
 // the stems key's side, and, by pitch class, the letter the chart key's scale names a white key with
-// where that name is not the white key's own (Gb's Cb for B, F#'s E# for F), and likewise the letter
-// of a borrowed bIII, bVI or bVII the chart key would name with Cb, Fb or a double flat (Eb's Cb for B).
+// that name is not the white key's own (scaleLetters), and likewise the letter of a borrowed flat
+// (borrowedLetters).
 export type KeyShift = {
   shift: number;
   letters: number;
@@ -146,10 +146,10 @@ function borrowedLetters(key: Key): Record<number, number> {
 // and anything else, such as `N.C.`, `x2` or a lower-case `g`, kept as typed, with the spacing between
 // tokens. A moved note takes the letter `move.letters` up from its own, so G to F makes B/D# A/C#,
 // and the sharp or flat that reaches its pitch. Where that would read E#, B#, Cb, Fb or a double sharp
-// or flat, it takes the name `move.spelling` gives that pitch. A white key typed with no sharp or flat
-// that the chart key's scale names by another letter moves as that letter, so Gb's B moves as Cb, and
-// so does a root, not a slash bass or a diminished or half-diminished chord, on a borrowed flat of a
-// major key, so Eb's B moves as Cb but the bass of its G/B and the roots of its Bdim and Bm7b5 as B.
+// or flat, it takes the name `move.spelling` gives that pitch. A white key that the chart key names by
+// another letter (scaleLetters, borrowedLetters) moves as that letter, but a slash bass and the root of a
+// diminished or half-diminished chord take no borrowed flat, so in Eb the bass of G/B and the roots of
+// Bdim and Bm7b5 move as B.
 export function transposeChord(text: string, move: KeyShift): string {
   return text
     .split(/(\s+)/)
@@ -182,11 +182,10 @@ const PITCH_NUMBERS: Record<'major' | 'minor', readonly string[]> = {
 };
 
 // A bracket's text in Nashville numbers counted from the key's tonic: each whitespace-separated token
-// that is a chord takes its root's degree and its slash bass's, each as the key names the letter (its
-// scale's letters, so Gb's B is Cb and numbers 4, and for a root that is not diminished, a major key's
-// borrowed flats, so Gb's E is Fb and numbers b7), with a `b` or `#` where the pitch is off that degree
-// of the key's scale, major or natural minor. The rest of the chord is kept as typed, so Em7 in G is
-// 6m7, and anything else, such as `N.C.` or `x2`, with the spacing between tokens.
+// that is a chord takes its root's degree and its slash bass's, each as the key names the letter
+// (scaleLetters, and borrowedLetters for a root that is not diminished), with a `b` or `#` where the
+// pitch is off that degree of the key's scale, major or natural minor. The rest of the chord is kept as
+// typed, so Em7 in G is 6m7, and anything else, such as `N.C.` or `x2`, with the spacing between tokens.
 export function numberChord(text: string, key: Key): string {
   const steps = key.minor ? MINOR_STEPS : MAJOR_STEPS;
   const scale = scaleLetters(key);

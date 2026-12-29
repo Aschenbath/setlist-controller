@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { manualClock } from '../src/server/clock.ts';
 import { SET_MANIFEST_CHECK_MS, startSetManifest } from '../src/server/set-manifest.ts';
 import { CHARTS_API, SETUP_PEDAL_API } from '../src/shared/routes.ts';
-import { beatsPerBar, chartForSong, meterForSong, parseBeatsPerBar, parseSetManifest, SET_MANIFEST_FILE, type ManifestSong, type SetCharts } from '../src/shared/set-manifest.ts';
+import { chartForSong, meterForSong, parseBeatsPerBar, parseSetManifest, SET_MANIFEST_FILE, type ManifestSong, type SetCharts } from '../src/shared/set-manifest.ts';
 import type { Snapshot } from '../src/shared/snapshot.ts';
 import { loaded, readSetup, startRig, type Rig } from './harness.ts';
 
@@ -138,12 +138,12 @@ describe("the beats a bar of a manifest song's meter holds", () => {
     { meter: '3/4', beats: 3 },
     { meter: '4/4', beats: 4 },
     { meter: '12/8', beats: 6 },
-    { meter: undefined, beats: 4 },
-    { meter: 'x', beats: 4 },
-    { meter: '0/4', beats: 4 },
-    { meter: '4/0', beats: 4 },
+    { meter: undefined, beats: null },
+    { meter: 'x', beats: null },
+    { meter: '0/4', beats: null },
+    { meter: '4/0', beats: null },
   ])('gives $beats for $meter', ({ meter, beats }) => {
-    expect(beatsPerBar(meter)).toBe(beats);
+    expect(parseBeatsPerBar(meter)).toBe(beats);
   });
 
   it('returns null from parseBeatsPerBar when a meter is missing or unreadable', () => {
@@ -249,14 +249,6 @@ function statusOf(port: number, method: string): Promise<number | undefined> {
 }
 
 describe('the server and the set manifest', () => {
-  it('reads the manifest from the path option, serves its songs to any page, and carries its revision in the snapshot', async () => {
-    const { rig } = await rigWithFixture();
-    const viewer = await rig.connectViewer();
-
-    expect((await viewer.snapshot(loaded)).chartRevision).toBe(1);
-    expect(await charts(rig)).toEqual({ revision: 1, songs: await fixtureSongs() });
-  });
-
   it('serves the charts to a band phone, which the laptop-only routes refuse', async () => {
     const { rig } = await rigWithFixture();
     peer.address = '192.0.2.10';

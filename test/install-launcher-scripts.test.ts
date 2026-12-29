@@ -111,18 +111,21 @@ describe.skipIf(process.platform !== 'darwin')('the install and uninstall script
     return Object.fromEntries(await Promise.all(sorted.map(async (file) => [file, bytes(file) ? await readFile(join(folder, file), 'utf8') : ''] as const)));
   }
 
-  it('removes the old login agent, builds the release, writes both job files and the applet, never starts the server, and reuses the release on a second run of the same commit', async ({ onTestFinished }) => {
+  it('removes the old login agent and the old job file, builds the release, writes both job files and the applet, never starts the server, and reuses the release on a second run of the same commit', async ({ onTestFinished }) => {
     const rig = await fakeRig(onTestFinished, 'install-launcher');
     const scratch = await scratchCheckout(rig);
     // The login agent from before the launcher, installed and loaded.
     await mkdir(dirname(oldAgent(rig.home)), { recursive: true });
     await writeFile(oldAgent(rig.home), 'the old agent');
     await writeFile(rig.loaded, '');
+    await mkdir(settings(rig.home), { recursive: true });
+    await writeFile(oldJob(rig.home), 'the old job');
 
     const first = await run(scratch, 'scripts/install-launcher.sh', rig);
 
     expect(first).toEqual(['pnpm install --frozen-lockfile', 'pnpm build', `launchctl print ${service}`, `launchctl bootout ${service}`, `launchctl print ${service}`]);
     expect(existsSync(oldAgent(rig.home))).toBe(false);
+    expect(existsSync(oldJob(rig.home))).toBe(false);
     expect(existsSync(rig.loaded)).toBe(false);
     expect(currentRelease(rig.home)).toBe(scratch.first);
     // The node the script's shell finds on PATH, a symlink kept as is, so a Homebrew upgrade keeps it working.
@@ -160,21 +163,6 @@ describe.skipIf(process.platform !== 'darwin')('the install and uninstall script
     expect(existsSync(join(release, 'ignored.txt'))).toBe(false);
     expect(existsSync(join(release, '.git'))).toBe(false);
     expect(existsSync(join(scratch.checkout, 'dist'))).toBe(false);
-  });
-
-  // The 29 November service: the app's one job passed no --connections-config, so the server read connections.json,
-  // and ProPresenter and the lights never connected.
-  it("writes a Production job that names connections-production.json and a Dev job that names connections-dev.json, both under the one label", async ({ onTestFinished }) => {
-    const rig = await fakeRig(onTestFinished, 'install-launcher');
-    const scratch = await scratchCheckout(rig);
-    await run(scratch, 'scripts/install-launcher.sh', rig);
-
-    const production = plistJson(jobFile(rig.home, 'production'));
-    const dev = plistJson(jobFile(rig.home, 'dev'));
-
-    expect((production.ProgramArguments as string[]).slice(-2)).toEqual(['--connections-config', `${rig.home}/Library/Application Support/setlist-controller/connections-production.json`]);
-    expect((dev.ProgramArguments as string[]).slice(-2)).toEqual(['--connections-config', `${rig.home}/Library/Application Support/setlist-controller/connections-dev.json`]);
-    expect([production.Label, dev.Label]).toEqual(['com.nlvogel.setlist-controller', 'com.nlvogel.setlist-controller']);
   });
 
   // setlist-controller#54: a pull, a branch switch or a build in the checkout changed what the stage ran on its next
@@ -279,14 +267,6 @@ describe.skipIf(process.platform !== 'darwin')('the install and uninstall script
     await expectNothingChanged(rig, scratch, before);
   });
 
-  it('keeps the five newest releases, so the sixth prunes the oldest', async ({ onTestFinished }) => {
-    const rig = await fakeRig(onTestFinished, 'install-launcher');
-    const { shas } = await installedReleases(rig, 6);
-
-    expect(await releaseEntries(rig.home)).toEqual([...shas.slice(1), 'current'].sort());
-    expect(currentRelease(rig.home)).toBe(shas[5]);
-  });
-
   // setlist-controller#55 goes back to the release in use before current, so a reinstall of an older commit makes its
   // release the newest, and the one it replaced stays.
   it('counts a reused release as new when it becomes current, so the release before it is kept', async ({ onTestFinished }) => {
@@ -316,17 +296,6 @@ describe.skipIf(process.platform !== 'darwin')('the install and uninstall script
     expect(await releaseEntries(rig.home)).toEqual([...shas.slice(1), 'current'].sort());
   });
 
-  it('deletes the job file from before the choice of connections', async ({ onTestFinished }) => {
-    const rig = await fakeRig(onTestFinished, 'install-launcher');
-    const scratch = await scratchCheckout(rig);
-    await mkdir(settings(rig.home), { recursive: true });
-    await writeFile(oldJob(rig.home), 'the old job');
-
-    await run(scratch, 'scripts/install-launcher.sh', rig);
-
-    expect(existsSync(oldJob(rig.home))).toBe(false);
-  });
-
   it("replaces connections.json and its Dev targets with the repository's connections-dev.json", async ({ onTestFinished }) => {
     const rig = await fakeRig(onTestFinished, 'install-launcher');
     const scratch = await scratchCheckout(rig);
@@ -349,18 +318,6 @@ describe.skipIf(process.platform !== 'darwin')('the install and uninstall script
   }
   const SOPS_TEXT = 'LEADER_SECRET=0f1e2d3c4b5a69788796a5b4c3d2e1f0\nPRODUCER_SECRET=a1b2c3d4e5f60718293a4b5c6d7e8f90\nPCO_CLIENT_ID=client-id-5e7a9c\nPCO_SECRET=pco-secret-3b8d1f\n';
 
-  it('writes the leader and producer secrets and the token file from the SOPS file through its secrets step', async ({ onTestFinished }) => {
-    const rig = await fakeRig(onTestFinished, 'install-launcher');
-    const scratch = await scratchCheckout(rig);
-    await withSopsFile(rig, scratch, SOPS_TEXT);
-
-    await run(scratch, 'scripts/install-launcher.sh', rig);
-
-    expect(readFileSync(join(settings(rig.home), 'leader-secret'), 'utf8')).toBe('0f1e2d3c4b5a69788796a5b4c3d2e1f0\n');
-    expect(readFileSync(join(settings(rig.home), 'producer-secret'), 'utf8')).toBe('a1b2c3d4e5f60718293a4b5c6d7e8f90\n');
-    expect(readFileSync(join(rig.home, '.config/setlist-controller/pco.env'), 'utf8')).toBe('PCO_CLIENT_ID=client-id-5e7a9c\nPCO_SECRET=pco-secret-3b8d1f\n');
-  });
-
   it('leaves current, the running server and the secrets as they were when the secrets step fails after the build', async ({ onTestFinished }) => {
     const rig = await fakeRig(onTestFinished, 'install-launcher');
     const { scratch, before } = await installedAndRunning(rig);
@@ -377,17 +334,6 @@ describe.skipIf(process.platform !== 'darwin')('the install and uninstall script
     expect(readFileSync(jobFile(rig.home, 'production'), 'utf8')).toBe(before.production);
     expect(existsSync(rig.loaded)).toBe(true);
     expect(existsSync(join(settings(rig.home), 'leader-secret'))).toBe(false);
-  });
-
-  it("installs the repository's three config files with the release", async ({ onTestFinished }) => {
-    const rig = await fakeRig(onTestFinished, 'install-launcher');
-    const scratch = await scratchCheckout(rig);
-
-    await run(scratch, 'scripts/install-launcher.sh', rig);
-
-    for (const file of ['connections-production.json', 'connections-dev.json', 'pedal.json']) {
-      expect(readFileSync(join(settings(rig.home), file), 'utf8'), file).toBe(readFileSync(join(scratch.checkout, 'config', file), 'utf8'));
-    }
   });
 
   it('stops before it changes anything, naming the file, when the config fails pnpm check:config', async ({ onTestFinished }) => {

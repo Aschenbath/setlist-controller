@@ -1,3 +1,4 @@
+import { LANDING_TOLERANCE_BEATS as EPSILON } from '../shared/abletonosc.ts';
 import type { Command } from '../shared/command.ts';
 import { countInFor, songTop } from '../shared/count-in.ts';
 import { sameSection, type JumpTarget, type Loop, type PlaybackState, type SetList, type Song } from '../shared/snapshot.ts';
@@ -49,9 +50,6 @@ export type Cues = {
   command(command: Command): void;
 };
 
-// Live's song time is float32, so a position on a locator may arrive a hair off it. Positions this
-// close count as on it, as in the playback controller.
-const EPSILON = 1e-4;
 const near = (a: number, b: number) => Math.abs(a - b) < EPSILON;
 
 // Whether Live reports the playhead moving on or the start first is unconfirmed, and a listener
@@ -271,14 +269,9 @@ export function startCues(onCue: OnCue, onMove: OnMove = () => {}): Cues {
           stopped = true;
           startedSong = null;
           break;
-        // As the controller judges it: only while Live is connected and stopped, with no start sent
+        // As the controller judges them: only while Live is connected and stopped, with no start sent
         // that Live has not reported, a count-in's included.
         case 'play':
-          if (!last || last.live !== 'connected' || last.playing || last.countIn || last.starting) break;
-          startedSong = null;
-          break;
-        // As the controller judges a seek: only while Live is connected and stopped, with no start sent
-        // that Live has not reported and no count-in held.
         case 'seek':
           if (!last || last.live !== 'connected' || last.playing || last.countIn || last.starting) break;
           startedSong = null;

@@ -38,6 +38,8 @@ describe('the launchd job', () => {
     expect(dev.WorkingDirectory).toBe(REPO_ROOT);
   });
 
+  // The 29 November service: the app's one job passed no --connections-config, so the server read connections.json,
+  // and ProPresenter and the lights never connected.
   it('passes the server the connections file of its choice from the settings folder, under the one label', () => {
     expect(job.ProgramArguments.slice(2)).toEqual(['--connections-config', `${SUPPORT}/connections-production.json`]);
     expect(dev.ProgramArguments.slice(2)).toEqual(['--connections-config', `${SUPPORT}/connections-dev.json`]);

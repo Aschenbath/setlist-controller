@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState, type Ref } from 'react';
 import { parseChart, type ChartLine, type ChartSection } from '../../src/shared/chart.ts';
-import { namesMatch } from '../../src/shared/match-name.ts';
-import { beatsPerBar, chartForSong, type ManifestSong, type SetCharts } from '../../src/shared/set-manifest.ts';
+import { chartForSong, meterForSong, type ManifestSong, type SetCharts } from '../../src/shared/set-manifest.ts';
 import { songTitle, type SetList, type Snapshot } from '../../src/shared/snapshot.ts';
 import { chartBlocks, shownSong } from './chart-blocks.ts';
 import { ChartStrip } from './ChartStrip.tsx';
 import { displayLines } from './chart-display.ts';
-import { CapoPicker } from './CapoPicker.tsx';
-import type { ChordNames, Display, View } from './device-settings.ts';
+import { CAPOS, type ChordNames, type Display, type View } from './device-settings.ts';
 import { sectionMarks, sectionState } from './section-state.ts';
+import { SettingPicker } from './SettingPicker.tsx';
+
+const CAPO_CHOICES = CAPOS.map((capo) => ({ value: capo, label: capo === 0 ? 'No capo' : String(capo) }));
 
 // The chart view, in place of the now-playing panel and the setlist once a band member picks a part:
 // the pinned strip with the next section and its countdown, then the shown song as one block per
@@ -141,7 +142,7 @@ function SongChart({
   const { title } = song;
   const capo = title === null ? 0 : capoOf(title);
   const chart = sectionsOf(charted, set.songs.length, chordNames === 'numbers', capo);
-  const meterOf = (name: string | null) => beatsPerBar(charts?.songs.find((candidate) => name !== null && namesMatch(candidate.title, name))?.meter);
+  const meterOf = (name: string | null) => meterForSong(charts?.songs ?? [], name) ?? 4;
   const next = set.songs[set.songs.indexOf(song) + 1];
   // Not before the first fetch, so the line never flashes on a song that has a chart.
   const missing = charts !== null && chartText === undefined;
@@ -151,7 +152,7 @@ function SongChart({
       {missing && <p className="chart-missing">No chart for this song</p>}
       {title !== null && chartText !== undefined && display === 'chords-over-lyrics' && (
         <div className="chart-capo">
-          <CapoPicker capo={capo} onCapo={(picked) => onCapo(title, picked)} />
+          <SettingPicker name="capo" label="Capo" choices={CAPO_CHOICES} value={capo} onPick={(picked) => onCapo(title, picked)} />
           {capo > 0 && <span className="chart-capo-label">Capo {capo}</span>}
         </div>
       )}

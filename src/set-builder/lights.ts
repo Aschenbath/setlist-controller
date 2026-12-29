@@ -13,54 +13,35 @@ import { connectEos, EosNotLive, EosRejected, EosSilent, type Eos, type EosAddre
 import { readLightsConfig, SONG_NUMBER, type LightsConfig } from './lights-config.ts';
 import { decodePng } from './png.ts';
 import { proPresenter, PROPRESENTER_ASKS_AGAIN, PROPRESENTER_PORT, PROPRESENTER_READ_RETRIES, ProPresenterRefused, ProPresenterSilent, type ProPresenter, type ProPresenterAddress } from './propresenter.ts';
-import type { TemplateColours } from './recipe.ts';
+import { oneLine, type TemplateColours } from './recipe.ts';
 import { findSongCues, listed, type SongCue } from './song-cues.ts';
-import { makeWeeklyShow, newestWeeklyShow, noTemplateLine, weeklyShowLines } from './weekly-show.ts';
+import { isWeeklyShowElsewhere, makeWeeklyShow, newestWeeklyShow, noTemplateLine, weeklyShowLines } from './weekly-show.ts';
 
-// The lights mode of the set builder, `pnpm build-set --lights`: the lights step for the set built for a date. It reads
-// that set's songs, finds or makes the date's weekly show file, and connects to Eos. Only when the show open in Eos is
-// the newest weekly show file for the date does it write: each song cue's label becomes its song's title, the colour
-// lights in it take the colour of the song's ProPresenter background, and the show is saved. A song owns its chain,
-// every cue its song cue runs on into by a follow or a hang: each cue of the chain takes the song's colour too, and
-// keeps its label. Each cue no song owns that stands straight after a cue a song owns gets the colour it had back,
-// since a colour tracks into the cues after it, so a cue no chain reaches keeps the template's colour wherever it
-// stands. A chain that runs on into another song's cue or chain, a cue for a song this set does not have among them,
-// or by a link out of the cue list, stops the run
-// before anything is written (setlist-controller#508, song-cues.ts). A song it can get no colour for, one with no
-// picture or no presentation or playlist item of its name in the playlist, keeps the template's colour, recorded into
-// each of its cues, and its line says why (setlist-controller#502). On a weekly show a run before this one coloured,
-// that is the colour the set's recipe recorded, not the one the cue holds, which can be another song's; with none
-// recorded the cue keeps what it holds and the line says so (setlist-controller#402). A playlist it cannot
-// choose is a question: it writes nothing and prints the playlists it could mean. A colour channel at intensity 0 in
-// a song cue gives a warning line.
-// A set with more songs than the cue list has song cues gets, for each song after the last that has one, a copy of
-// that song's cue, made with Copy To before any other write and numbered past that song's chain, which is then a song
-// cue like any other, with no chain: the follow and the hang Eos copied with it are taken off it. A set with fewer
-// leaves the other song cues as they are; and a second run finds each song's cue by its title, copies nothing, and
-// leaves the show as the first did (setlist-controller#503, song-cues.ts). Everything that can stop the run comes
-// before the one file it may make, and every read of Eos and of ProPresenter before the first write to Eos. It never
-// sets an intensity, never sets a channel that is no colour channel, and fires no cue but by going to one.
-// Eos is the Mac the server's lights follow at start (setlist-controller#104, #105): with two or more Macs in the eos
-// section's "hosts", the Mac the producer picked last for the connections config, kept in lights-picks.json in the
-// settings folder, by the name rule, or the first Mac with no pick kept or one no Mac has; otherwise the first Mac. The
-// mode reads that store and never writes it. A store that is there and cannot be read keeps no pick, and the run's
-// first line says so and names the first Mac (setlist-controller#244). With a Mac that has a name, the summary names the
-// Mac and its address in the line before the saved show file, each problem line that speaks of Eos names it there in
-// place of the bare word, "Eos on <name> at <host>:<port>", and a line about the cue list or a song's chain starts "in
-// the show open in Eos on <name> at <host>:<port>, ".
+// The lights mode of the set builder, `pnpm build-set --lights`: the lights step for the set built for a date. In
+// order, it reads that set's songs, finds or makes the date's weekly show file, connects to Eos, reads the cue list,
+// ProPresenter and the colours the cues hold, then copies, labels and colours the song cues and saves the show. It
+// writes only when the show open in Eos is the newest weekly show file for the date, or with Eos on another computer that
+// file's copy there or a later save of it, and only after every read it needs of Eos and of ProPresenter. It never sets an intensity, never sets a channel that is no colour channel, and fires no
+// cue but by going to one.
+//
+// Each song cue takes its song's title and the colour of its ProPresenter background. The cues of its chain take the
+// colour too and keep their labels (setlist-controller#508, song-cues.ts). A set with more songs than song cues gets
+// copies of the last one, and a second run finds each by its title and copies nothing (setlist-controller#503). A song
+// it can get no colour for keeps the template's colour, recorded into each of its cues, and its line says why
+// (setlist-controller#502). On a weekly show a run before this one coloured, that is the colour the set's recipe
+// recorded, not the one the cue holds, which can be another song's; with none recorded the cue keeps what it holds and
+// the line says so (setlist-controller#402).
+//
+// Eos is the Mac the server's lights follow at start (setlist-controller#104, #105, connectionSections).
 
 // What a run of the mode gives the command to print: its lines for stdout, and its one problem line for stderr, with
 // exit 1, when the lights step is not done; or, when it is done, the titles it labelled the song cues with, as the built
 // set's Count Off locators name them, in set order, and the template's colours for the recipe to keep for the next run.
 export type LightsRun = { lines: string[]; problem: string } | { lines: string[]; problem?: undefined; labelled: string[]; templateColours: TemplateColours };
 
-// What the mode is run with: the date of the set, the output root the set was built under, the show folder, the
-// connections config file, the Production one unless --dev or --connections-config names another, whose "eos" section
-// names Eos and whose "propresenter" section names ProPresenter, how long to wait for Eos, how long a request to
-// ProPresenter waits for its answer, how long the mode waits before it asks ProPresenter for a presentation or a
-// picture again, and, with
-// --playlist, the name of the playlist to take the songs' colours from. The Mac the producer picked for the lights is
-// read from `lightsPicks`, by default the server's own store, lights-picks.json in the settings folder.
+// The connections config file's "eos" section names Eos, and its "propresenter" section ProPresenter. `lightsPicks`
+// holds the Mac the producer picked for the lights, by default the server's own store, lights-picks.json in the
+// settings folder.
 export type LightsOptions = {
   date: string;
   outputRoot: string;
@@ -77,6 +58,8 @@ export type LightsOptions = {
   templateColours?: TemplateColours | undefined;
   lightsPicks?: string | undefined;
   lightsConfigPath?: string | undefined;
+  // Whether Eos runs on this Mac, by default as the connection to it says. A test gives it, since its fake Eos always does.
+  eosOnThisMac?: boolean | undefined;
 };
 
 // Eos's address, the number of the cue list the song cues are in, and the name of the Mac it is on, the one the summary
@@ -117,6 +100,7 @@ async function writeLights(
     templateColours,
     lightsPicks = join(APP_SUPPORT, LIGHTS_PICKS_FILE),
     lightsConfigPath,
+    eosOnThisMac,
   }: LightsOptions,
   notes: string[],
 ): Promise<LightsRun> {
@@ -163,6 +147,7 @@ async function writeLights(
       eosNamed,
       cuesIn,
       weekly,
+      onThisMac: eosOnThisMac ?? connection.onThisMac,
       songs: set.songs,
       config,
       cueList: eos.cueList,
@@ -189,10 +174,8 @@ async function writeLights(
   }
 }
 
-// What the mode found for a song. Its colour: the hue of its picture, a whole number of degrees, that hue at the
-// configured saturation as the red, green and blue the colour lights take, and the background file the picture came
-// from. Or, for a song it can get no colour for, why, as the song's line says it, with the background file when the
-// song has a presentation: such a song keeps the template's colour.
+// A song's colour, `hue` in whole degrees, or why it has none, as the song's line says it: such a song keeps the
+// template's colour.
 type SongColour = { hue: number; colour: EosColour; backgroundFile: string } | { why: string; backgroundFile?: string };
 
 // The mode's conversation with Eos and ProPresenter, once connected to Eos: the checks and the reads, which write
@@ -206,8 +189,9 @@ async function writeSongCues(
     eosNamed,
     cuesIn,
     weekly,
+    onThisMac,
     songs,
-    config: { songCueLabel, colourChannels, saturation },
+    config,
     cueList,
     limits,
     againMs,
@@ -220,6 +204,7 @@ async function writeSongCues(
     eosNamed: string;
     cuesIn: string;
     weekly: string;
+    onThisMac: boolean;
     songs: BuiltSong[];
     config: LightsConfig;
     cueList: number;
@@ -231,10 +216,17 @@ async function writeSongCues(
     progress: { written: boolean };
   },
 ): Promise<LightsRun> {
-  // Until the show open in Eos is the newest weekly show file for the date, by its whole path, the mode sends reads
-  // only: a path that differs in any way is another show, and nothing is written to it.
+  const { songCueLabel, colourChannels, saturation } = config;
+  // Until the show open in Eos is the newest weekly show file for the date, the mode sends reads only. On this Mac its
+  // whole path says so, and a path that differs in any way is another show. On another computer its name does.
   const open = await eos.showPath();
-  if (open !== weekly) {
+  if (!onThisMac && !isWeeklyShowElsewhere(open, weekly, { config, date })) {
+    return {
+      lines: weeklyShowLines(weekly),
+      problem: `${NOT_DONE} the show open in ${eosNamed} is ${open}, not the weekly show file for ${date}. Copy the weekly show file to the computer that runs Eos and open it there, then run the lights step again.`,
+    };
+  }
+  if (onThisMac && open !== weekly) {
     return {
       lines: weeklyShowLines(weekly),
       problem: `${NOT_DONE} the show open in ${eosNamed} is ${open}, not the weekly show file for ${date}. Open the weekly show file, then run the lights step again.`,
@@ -259,10 +251,8 @@ async function writeSongCues(
     }
     return left;
   };
-  // Each song's cue, by the rules of song-cues.ts: the cue with the song cue label for the song, or the one labelled with
-  // the previous title at its position, or the one a run before this one labelled with its title, or, for a song past the last that has one, a copy to make of that song's cue,
-  // with the number it takes. Every song's cue is found before anything is written, so a set with a song that can have
-  // none leaves the show as it was.
+  // Every song's cue is found (song-cues.ts) before anything is written, so a set with a song that can have none leaves
+  // the show as it was.
   const cues = await eos.cues(cueList);
   const found = findSongCues(cues, songs, { songCueLabel, cueList, previousTitles });
   if ('problem' in found) return { lines: [], problem: `${NOT_DONE} ${cuesIn}${found.problem}` };
@@ -434,13 +424,9 @@ async function writeSongCues(
     }
   }
 
-  // The save, and the summary: each song with its cue, and its colour as hue and as red, green and blue with the
-  // background file the colour came from, or "template colour" and why, or that the cue keeps its colour since the
-  // template's is not known, and why; then each cue of a chain with the song cue and
-  // the song it belongs to; then each copy made in this run with the cue it copies, and after it the follow or the hang
-  // taken off it; then the warnings; then the show file the save made, which Eos names only in the show path read after
-  // its saved event. A show with no chain prints no line for one. A warning never stops the run and never sets exit 1.
-  // From here the labels and the colours are in the open show, so a run that stops says so.
+  // The save, and the summary. A warning never stops the run and never sets exit 1. Eos names the show file the save
+  // made only in the show path read after its saved event. From here the labels and the colours are in the open show,
+  // so a run that stops says so.
   const file = (backgroundFile: string) => (backgroundFile === '' ? '(no label)' : backgroundFile);
   const songLines = labels.map(({ song, cue }, at) => {
     const found = colours[at]!;
@@ -469,13 +455,9 @@ async function writeSongCues(
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
 // What the mode found for each song, in set order, read from ProPresenter; or, for a playlist it cannot choose, the
-// reason as a sentence and the lines that list the playlists it could mean. The playlist is the one whose name holds
-// the date of the set written as "November 15, 2026", compared under the shared name rule, or with --playlist the one
-// of that whole name under that rule. Song n's presentation is the one the shared rule finds among those the playlist
-// links (song-presentation.ts): the first whose own name matches the song's title, else the first whose playlist
-// item's name, less its arrangement, does. Its colour is the hue of the picture of its first cue, at the configured
-// saturation. A song with no presentation or playlist item of its name in the playlist, and one whose presentation
-// gives no picture, has no colour, and neither stops the run or another song.
+// reason as a sentence and the lines that list the playlists it could mean. A song with no presentation or playlist
+// item of its name in the playlist, and one whose presentation gives no picture, has no colour, and stops neither the
+// run nor another song.
 async function songColours(
   slides: ProPresenter,
   songs: BuiltSong[],
@@ -544,11 +526,9 @@ async function songColours(
     }
     return hue === undefined ? { why: 'no picture' } : { hue };
   };
-  // The hue of the picture of a presentation's first cue, or why it has none. An answer that gives none is asked again
-  // after `againMs`, up to PROPRESENTER_ASKS_AGAIN more times, whatever it is, since the placeholder cannot be told from
-  // a slide with no background and a first request has answered 500. The first answer with a hue is taken, and with
-  // none the reason is the last answer's. The count bounds the asks, not the clock, so a slow machine cannot turn the
-  // placeholder and then the picture into no picture. A ProPresenter that does not answer at all still stops the run.
+  // An answer with no hue is asked again, whatever it is, since the placeholder cannot be told from a slide with no
+  // background and a first request has answered 500. The count bounds the asks, not the clock, so a slow machine cannot
+  // lose a picture. A ProPresenter that does not answer at all still stops the run.
   const pictureOf = async (uuid: string): Promise<{ hue: number } | { why: string }> => {
     let given = await answer(uuid);
     for (let again = 0; again < PROPRESENTER_ASKS_AGAIN && !('hue' in given); again += 1) {
@@ -572,26 +552,16 @@ async function songColours(
   return colours;
 }
 
-// An error's message on one line, for a problem line that keeps its cause.
-function oneLine(error: unknown): string {
-  return (error instanceof Error ? error.message : String(error)).replace(/\s*\n\s*/g, ' ');
-}
-
-// Eos's address and cue list, from the "eos" section of the connections config file as the server reads it, and the
-// Mac it is on: with two or more Macs, the Mac kept for this config file in the store at `picksPath`, by the name rule,
-// or the first Mac with none kept or one no Mac has; otherwise the first Mac.
-// A store that is there and cannot be read keeps no pick, and `pickUnread` says so; one that is not there is the normal
-// first run. No log line of the store's own is printed, and it is never written. It is keyed by `path`, which the
-// command has resolved, as the server keys it by its own. ProPresenter's address, from its "propresenter" section, or why the file does not give
-// one of the two, Eos first, to follow the file's path in a problem line. The file is read by the server's own reader, with the server's own check of each section, so a section
-// the server takes is one the mode takes, and one it rejects is rejected here in the server's sentences. Building the
-// server's targets for the check opens no connection and reads no file: ProPresenter's state path is never used. The
-// file's other sections are no concern of the mode's: they come back as kinds this reader does not know, and are left
-// alone.
+// Eos's address, cue list and Mac, and ProPresenter's address, from the connections config file; or why it does not
+// give one of the two, to follow the file's path in a problem line. The server's own reader and checks read it, so a
+// section the server rejects is rejected here in its sentences; building the server's targets for the check opens no
+// connection. With two or more Macs, the Mac is the one kept for this config file in the store at `picksPath`, by the
+// name rule, else the first. A store that is not there is the normal first run. One that cannot be read keeps no pick,
+// and `pickUnread` makes the run's first line say so (setlist-controller#244). The store is never written.
 async function connectionSections(path: string, picksPath: string): Promise<{ eos: EosSection; proPresenter: ProPresenterAddress; pickUnread: boolean } | { problem: string }> {
   const lights = eosKind();
   const slides = proPresenterKind({ statePath: '' });
-  let lightsSection: { read: EosSettings } | undefined;
+  let lightsSection: EosSettings | undefined;
   let proPresenter: ProPresenterAddress | undefined;
   const config = await loadConnectionsConfig(path, {
     eos: {
@@ -599,7 +569,7 @@ async function connectionSections(path: string, picksPath: string): Promise<{ eo
       create(section, flags, place) {
         const made = lights.create(section, flags, place);
         const read = readEosSection(section);
-        if ('target' in made && 'macs' in read) lightsSection = { read };
+        if ('target' in made && 'macs' in read) lightsSection = read;
         return made;
       },
     },
@@ -620,9 +590,7 @@ async function connectionSections(path: string, picksPath: string): Promise<{ eo
   };
   if (lightsSection === undefined) return { problem: `names no Eos to connect to: ${why('eos')}` };
   if (proPresenter === undefined) return { problem: `names no ProPresenter to connect to: ${why('propresenter')}` };
-  const {
-    read: { macs, cueList },
-  } = lightsSection;
+  const { macs, cueList } = lightsSection;
   let mac = macs[0];
   let pickUnread = false;
   if (macs.length > 1) {

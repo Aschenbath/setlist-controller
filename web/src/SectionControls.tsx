@@ -32,23 +32,25 @@ export function SectionControls({
   send(command: Command): void;
 }) {
   const { looping, canPrevious, canNext, canLoop } = sectionControlState(set, now, jump, countIn, countInNext, loop);
-  const button = (kind: 'previous' | 'loop' | 'next', label: string, enabled: boolean, pressed?: boolean) => (
+  return (
+    <section className="section-controls" aria-label="Section controls">
+      <SectionButton label="Previous" enabled={available && canPrevious} onClick={() => send({ kind: 'previous' })} />
+      <SectionButton label="Loop" enabled={available && canLoop} pressed={looping} onClick={() => send({ kind: 'loop' })} />
+      <SectionButton label="Next" enabled={available && canNext} onClick={() => send({ kind: 'next' })} />
+    </section>
+  );
+}
+
+export function SectionButton({ label, enabled, pressed, onClick }: { label: string; enabled: boolean; pressed?: boolean; onClick(): void }) {
+  return (
     <button
       type="button"
       className={['section-control', pressed && 'on', !enabled && 'unavailable'].filter(Boolean).join(' ')}
       aria-pressed={pressed}
       disabled={!enabled}
-      onClick={() => send({ kind })}
+      onClick={onClick}
     >
       {label}
     </button>
-  );
-
-  return (
-    <section className="section-controls" aria-label="Section controls">
-      {button('previous', 'Previous', available && canPrevious)}
-      {button('loop', 'Loop', available && canLoop, looping)}
-      {button('next', 'Next', available && canNext)}
-    </section>
   );
 }

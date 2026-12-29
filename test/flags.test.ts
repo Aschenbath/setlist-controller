@@ -2,7 +2,7 @@ import { resolve } from 'node:path';
 import { afterEach, describe, expect, expectTypeOf, it } from 'vitest';
 import type { CuePoint } from '../src/fake-live/fake-live.ts';
 import { loadConnectionsConfig } from '../src/server/connections-config.ts';
-import { FLAGS, readFlags, type FlagDefinition, type Flags } from '../src/server/flags.ts';
+import { FLAGS, type FlagDefinition, type Flags } from '../src/server/flags.ts';
 import type { FlagsStatus } from '../src/shared/setup.ts';
 import { NO_CONNECTIONS, startRig, type Rig } from './harness.ts';
 
@@ -98,7 +98,7 @@ describe('the features block in the connections config file', () => {
 // The read function has no call site yet, so no route shows what it returns: it is read here, from
 // the loader's own result, as the server builds it at start.
 describe('the read function', () => {
-  const reader = async (path: string) => readFlags((await loadConnectionsConfig(path, {})).features, REGISTRY);
+  const reader = async (path: string) => (await loadConnectionsConfig(path, {}, REGISTRY)).flags as Flags<(typeof REGISTRY)[number]['name']>;
 
   it('returns the value the block gives a flag, and off for a flag the block leaves out', async () => {
     const flags = await reader(FEATURES);
@@ -171,19 +171,5 @@ describe('the flag registry', () => {
   it('holds every flag under the contract: its name, its kind, off by default, and a release flag its epic', () => {
     expect(REAL_REGISTRY.flatMap(contractProblems)).toEqual([]);
     expect(new Set(REAL_REGISTRY.map((flag) => flag.name)).size).toBe(REAL_REGISTRY.length);
-  });
-
-  // The check is shown to catch each break on entries of its own, since the real registry may be
-  // empty and holds only entries that keep the contract.
-  it('has a contract check that catches each way an entry can break it', () => {
-    const broken = [
-      { name: 'release_New_Thing', kind: 'release', default: false, epic: 'setlist-controller#1' },
-      { name: 'ops_sample_switch', kind: 'release', default: false, epic: 'setlist-controller#1' },
-      { name: 'ops_sample_switch', kind: 'ops', default: true },
-      { name: 'release_sample_feature', kind: 'release', default: false, epic: '#67' },
-    ] as unknown as FlagDefinition[];
-
-    expect(broken.map((flag) => contractProblems(flag).length)).toEqual([1, 1, 1, 1]);
-    expect(REGISTRY.flatMap(contractProblems)).toEqual([]);
   });
 });

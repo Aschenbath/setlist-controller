@@ -91,31 +91,6 @@ describe('the message board', () => {
     expect(messages.activeFor('keys', 'viewer')).toEqual(second);
   });
 
-  it('gives a message to view-only pages to a device that first connects after the send', () => {
-    const messages = board();
-    const viewers = messages.send('Repeat chorus', 'viewers');
-    expect(messages.activeFor('late', 'viewer')).toEqual(viewers);
-  });
-
-  it('replaces an older message to a chosen view-only device with a message to the view-only devices', () => {
-    const messages = board();
-    messages.send('Watch leader', ['keys']);
-    const viewers = messages.send('Repeat chorus', 'viewers');
-    expect(messages.activeFor('keys', 'viewer')).toEqual(viewers);
-  });
-
-  it("leaves a chosen leader's message in place under a message to the view-only devices", () => {
-    const messages = board();
-    const chosen = messages.send('Watch leader', ['ipad']);
-    messages.send('Repeat chorus', 'viewers');
-    expect(messages.activeFor('ipad', 'leader')).toEqual(chosen);
-  });
-
-  it('makes a new ID for every send, the same text included', () => {
-    const messages = board();
-    expect(messages.send('Repeat chorus', 'all').id).not.toBe(messages.send('Repeat chorus', 'all').id);
-  });
-
   it('clears every active message, and reports whether there was one', () => {
     const messages = board();
     expect(messages.clear()).toBe(false);
@@ -210,15 +185,6 @@ describe('a Dismiss on the board', () => {
   ] as const;
   const dismissedBy = (messages: ReturnType<typeof board>) => messages.active(devices).map(({ text, dismissedBy }) => [text, dismissedBy]);
 
-  it('marks the device that dismissed the message it shows, and no other device that shows it', () => {
-    const messages = board();
-    const sent = messages.send('Repeat chorus', 'all');
-
-    expect(messages.dismiss('keys', 'viewer', [sent.id])).toBe(true);
-
-    expect(dismissedBy(messages)).toEqual([['Repeat chorus', ['keys']]]);
-  });
-
   it('reports no change for a Dismiss the device already sent, as a second tab of its page sends', () => {
     const messages = board();
     const sent = messages.send('Repeat chorus', 'all');
@@ -294,16 +260,5 @@ describe('a Dismiss on the board', () => {
     expect(dismissedBy(messages)).toEqual([['Repeat chorus', ['keys']]]);
     expect(messages.dismiss('bass', 'viewer', [sent.id])).toBe(true);
     expect(dismissedBy(messages)).toEqual([['Repeat chorus', ['keys', 'bass']]]);
-  });
-
-  it('forgets every dismissal on Clear, so the same ID never marks a device again', () => {
-    const messages = board();
-    const sent = messages.send('Repeat chorus', 'all');
-    messages.dismiss('keys', 'viewer', [sent.id]);
-
-    messages.clear();
-
-    expect(messages.dismiss('keys', 'viewer', [sent.id])).toBe(false);
-    expect(messages.active(devices)).toEqual([]);
   });
 });

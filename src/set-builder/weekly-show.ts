@@ -1,5 +1,5 @@
 import { open, readdir, readFile, rm } from 'node:fs/promises';
-import { basename, join } from 'node:path';
+import { basename, join, win32 } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import type { LightsConfig } from './lights-config.ts';
 
@@ -11,7 +11,6 @@ import type { LightsConfig } from './lights-config.ts';
 
 const EXTENSION = '.esf3d';
 const SAVE_TIME = /^\d{4}-\d{2}-\d{2} \d{2}-\d{2}-\d{2}$/;
-const SAVE_TIME_LENGTH = 'YYYY-MM-DD HH-MM-SS'.length;
 
 // Makes the weekly show file for the set of `date` in `showFolder`, a byte-for-byte copy of the template show file, and
 // gives its path; or undefined, with nothing made, when the folder holds no template show file, or is not there, as on
@@ -56,6 +55,18 @@ export async function newestWeeklyShow({ showFolder, config, date }: { showFolde
   return name === undefined ? undefined : join(showFolder, name);
 }
 
+// Whether `open`, the path of the show open in an Eos on another computer, is the weekly show file `weekly` or a later
+// save of it. That computer has a show folder of its own, and a save there makes no file here, so the paths can never be
+// the same and the name alone decides: a weekly show file of the date, saved at the time of `weekly` or after it. An
+// older one is last build's, and any other name is another show. The path is the other computer's, so its separators
+// can be Windows's.
+export function isWeeklyShowElsewhere(open: string, weekly: string, { config, date }: { config: LightsConfig; date: string }): boolean {
+  const wanted = `${config.weeklyShowNamePrefix} ${date}`.toLowerCase();
+  const openTime = saveTimeOf(win32.basename(open), wanted);
+  const weeklyTime = saveTimeOf(basename(weekly), wanted);
+  return openTime !== undefined && weeklyTime !== undefined && openTime >= weeklyTime;
+}
+
 // The lines that name a weekly show file and the three steps that open it in ETCnomad, for the build to print after the
 // set's summary.
 export function weeklyShowLines(path: string): string[] {
@@ -93,14 +104,10 @@ async function newestShow(showFolder: string, showName: string): Promise<string 
 // The save time in a show file's name `<show name> <save time>.esf3d`, when its show name matches `wanted` (already
 // lower-cased) ignoring letter case, or undefined for any other file name.
 function saveTimeOf(name: string, wanted: string): string | undefined {
-  if (name.length <= 1 + SAVE_TIME_LENGTH + EXTENSION.length) return undefined;
-  if (name.slice(-EXTENSION.length).toLowerCase() !== EXTENSION) return undefined;
-  const beforeExt = name.slice(0, -EXTENSION.length);
-  const timeStart = beforeExt.length - SAVE_TIME_LENGTH;
-  if (beforeExt[timeStart - 1] !== ' ') return undefined;
-  const time = beforeExt.slice(timeStart);
-  if (!SAVE_TIME.test(time)) return undefined;
-  return beforeExt.slice(0, timeStart - 1).toLowerCase() === wanted ? time : undefined;
+  const lower = name.toLowerCase();
+  if (!lower.startsWith(`${wanted} `) || !lower.endsWith(EXTENSION)) return undefined;
+  const time = lower.slice(wanted.length + 1, -EXTENSION.length);
+  return SAVE_TIME.test(time) ? time : undefined;
 }
 
 // A time as Eos writes it in a show file's name: YYYY-MM-DD HH-MM-SS, in local time.

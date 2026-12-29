@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { cp, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { lightsStep } from '../src/set-builder/lights.ts';
 import { CHURCH_SHOW } from './fake-eos.ts';
 import {
   addShowFile,
@@ -555,5 +556,48 @@ describe('pnpm build-set --lights, a connections config that names no ProPresent
     expect(eos.accepted()).toBe(0);
     expect(pro.requests).toEqual([]);
     expect(await snapshotFolder(workspace.showFolder)).toEqual(before);
+  });
+});
+
+// The fake Eos is always on this Mac, so these tests call the lights step in process and say that Eos is on another.
+describe('the lights step, with Eos on another computer', { timeout: 30_000 }, () => {
+  const limits = { answerMs: 3000, savedMs: 10_000, settleMs: 0, keyGapMs: 0 };
+
+  it('writes to the copy of the weekly show file open there, and a second run to the save it made, which this Mac has no file of', async () => {
+    const { workspace, eos, config } = await withShowOpen(THREE_PICTURES, CHURCH_SHOW);
+    eos.setShowPath('/Users/foh/Documents/ETC/Church Sunday 2026-11-15 2026-10-15 20-00-00.esf3d');
+    const before = await snapshotFolder(workspace.showFolder);
+    const lights = () => lightsStep({ date: THREE_PICTURES, outputRoot: workspace.outputRoot, showFolder: workspace.showFolder, connectionsConfig: config, limits, proPresenterTimeoutMs: 3000, proPresenterAgainMs: 0, eosOnThisMac: false });
+
+    for (const saves of [1, 2]) {
+      const run = await lights();
+      expect(run.problem).toBeUndefined();
+      expect(run.lines.at(-1)).toMatch(/^\/Users\/foh\/Documents\/ETC\/Church Sunday 2026-11-15 .+\.esf3d$/);
+      expect(eos.saves()).toBe(saves);
+    }
+    expect(await snapshotFolder(workspace.showFolder)).toEqual(before);
+  });
+
+  it('writes nothing with another show open there, and says to copy the weekly show file to that computer', async () => {
+    const { workspace, eos, config, weekly } = await withShowOpen(THREE_PICTURES, CHURCH_SHOW);
+    const open = '/Users/foh/Documents/ETC/Church Sunday 2026-11-08 2026-11-12 14-10-52.esf3d';
+    eos.setShowPath(open);
+
+    const run = await lightsStep({ date: THREE_PICTURES, outputRoot: workspace.outputRoot, showFolder: workspace.showFolder, connectionsConfig: config, limits, proPresenterTimeoutMs: 3000, proPresenterAgainMs: 0, eosOnThisMac: false });
+
+    expect(run.problem).toBe(`The lights step is not done: the show open in Eos is ${open}, not the weekly show file for 2026-11-15. Copy the weekly show file to the computer that runs Eos and open it there, then run the lights step again.`);
+    expect(run.lines[0]).toBe(`Weekly show file: ${weekly}`);
+    expect(writes(eos)).toEqual([]);
+    expect(eos.saves()).toBe(0);
+  });
+
+  it('takes a connection to an address of this Mac as Eos on this Mac, so a copy in another folder is another show', async () => {
+    const { workspace, eos, config } = await withShowOpen(THREE_PICTURES, CHURCH_SHOW);
+    eos.setShowPath('/Users/foh/Documents/ETC/Church Sunday 2026-11-15 2026-10-15 20-00-00.esf3d');
+
+    const result = await run(['--lights', '--date', THREE_PICTURES, ...lightsPaths(workspace, config)]);
+
+    expect(problemLine(result)).toContain('Open the weekly show file, then run the lights step again.');
+    expect(writes(eos)).toEqual([]);
   });
 });

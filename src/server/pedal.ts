@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
+import { isObject } from '../shared/set-manifest.ts';
 import type { MidiMonitorEntry, PedalAction, PedalMapping, PedalStatus } from '../shared/setup.ts';
-import { describeMidi, midiHex, onSource, type MidiInput } from './midi-input.ts';
+import { describeMidi, midiHex, type MidiInput } from './midi-input.ts';
 
 // The leader's foot pedal: a config file read once at start maps each switch's MIDI message to an
 // action, and every message in shows on the setup screen's MIDI monitor. The pedal hears only the
@@ -149,10 +150,6 @@ function parseHex(text: string): string | null {
   return bytes.join(' ').toUpperCase();
 }
 
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 // The status is read when the setup screen asks for it. A message in pushes nothing to any page.
 export type Pedal = {
   status(): PedalStatus;
@@ -176,7 +173,7 @@ export function startPedal({
 }): Pedal {
   let monitor: MidiMonitorEntry[] = [];
   let count = 0;
-  // The name is matched exactly, as onSource matches a message's. An input that is not ready knows no
+  // The name is matched exactly, as a message's source is below. An input that is not ready knows no
   // sources, and the setup screen already says so.
   const sourceMissing = () => {
     const sources = input.sources();
@@ -194,9 +191,6 @@ export function startPedal({
     count += 1;
     const action = from === source ? actionFor(bytes) : null;
     monitor = [...monitor, { id: count, source: from, message: midiHex(bytes), description: describeMidi(bytes), action }].slice(-MONITOR_LENGTH);
-  });
-  onSource(input, source, (bytes) => {
-    const action = bytes.length === 0 ? null : actionFor(bytes);
     if (action) onAction(action);
   });
 

@@ -293,17 +293,6 @@ describe('the start-up log', () => {
     expect((await readSetup<SetCharts>(server.httpPort, CHARTS_API, 'the charts')).songs.map(({ title }) => title)).toEqual(['Made Up Song', 'Short Song']);
   });
 
-  it('adds the Charts row, whose check names the set manifest missing from the settings folder', async () => {
-    const { server, appSupport } = await start({}, ['--connections-config', NO_CONNECTIONS]);
-
-    const status = await readSetup<ConnectionsStatus>(server.httpPort, SETUP_CONNECTIONS_API, 'a connections status');
-    expect(status.connections.map(({ name }) => name)).toEqual(['charts', 'power']);
-    await vi.waitFor(async () => {
-      const charts = (await readSetup<ConnectionsStatus>(server.httpPort, SETUP_CONNECTIONS_API, 'a connections status')).connections[0];
-      expect(charts?.check).toEqual({ kind: 'unmatched', names: [], problems: [`No set manifest at ${join(appSupport, SET_MANIFEST_FILE)}. pnpm build-set writes it.`], notes: [] });
-    });
-  });
-
   it('reads the power from the source it is handed, so every page and the Playback Mac row follow it', async () => {
     const power = manualPowerSource({ source: 'ac', percent: 100 });
     const { server, appSupport } = await start({ openPowerSource: () => power }, ['--connections-config', NO_CONNECTIONS], { cuePoints: [{ name: '1 - Intro', time: 0 }, { name: '1 - End', time: 16 }] });

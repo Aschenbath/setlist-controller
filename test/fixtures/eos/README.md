@@ -94,7 +94,7 @@ With `--edge-cases`, only these, on two connections. Each Go and Back starts fro
 
 ## Follows and links, 2026-10-24
 
-Recorded for setlist-controller#138 by `scripts/eos/record-follow.py`, from the "Church baseline" show in ETCnomad 3.3.10, in a temporary cue list 99 that was deleted afterwards. #138's review found that a fire event says nothing about what fired it, so a follow or a link back to a cue looks the same as the operator firing that cue. The cue list read carries each cue's link and follow, so the adapter can expect the next cue a follow or link fires.
+Recorded for setlist-controller#138 by what is now `record-eos-fixtures.py --follow`, from the "Church baseline" show in ETCnomad 3.3.10, in a temporary cue list 99 that was deleted afterwards. #138's review found that a fire event says nothing about what fired it, so a follow or a link back to a cue looks the same as the operator firing that cue. The cue list read carries each cue's link and follow, so the adapter can expect the next cue a follow or link fires.
 
 The list was built over OSC in Live with `/eos/newcmd`, each cue with a 1 s fade:
 

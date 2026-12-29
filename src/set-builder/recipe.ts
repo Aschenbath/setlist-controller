@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { isObject } from '../shared/set-manifest.ts';
 import { setName, type SongOrder, type StemMap, type Transition, type Transposition } from './build-set.ts';
 import type { EosColour } from './eos.ts';
 import { isKey } from './pads.ts';
@@ -12,7 +13,8 @@ import { writeJsonAtomic } from './set-manifest.ts';
 
 export const SET_RECIPE_FILE = 'set-recipe.json';
 
-export const DEFAULT_STEM_MAP_PATH = resolve(import.meta.dirname, '../../config/stem-map.json');
+const STEM_MAP_NAME = 'config/stem-map.json';
+export const DEFAULT_STEM_MAP_PATH = resolve(import.meta.dirname, '../..', STEM_MAP_NAME);
 
 export type RecipeSong = {
   folder: string;
@@ -47,11 +49,6 @@ export type RecipeLights = {
 // By cue number and then by colour channel, the red, green and blue the cue had before a run coloured it.
 export type TemplateColours = Record<string, Record<string, EosColour> | null>;
 
-export type RecipeSongChart = {
-  chartKey?: string;
-  chartText?: string;
-};
-
 // Extra metadata passed from the CLI (or editSet) into buildSet so set-recipe.json captures
 // every output target and option alongside the resolved songs and transitions.
 export type RecipeExtras = {
@@ -60,7 +57,7 @@ export type RecipeExtras = {
   showFolder?: string;
   plan?: RecipePlan;
   lights?: RecipeLights;
-  charts?: (RecipeSongChart | undefined)[];
+  charts?: (Pick<RecipeSong, 'chartKey' | 'chartText'> | undefined)[];
 };
 
 export type SetRecipe = {
@@ -115,7 +112,10 @@ export function buildRecipe({
   const normalizedTransitions: Partial<Record<number, Transition>> = {};
   for (const [key, transition] of Object.entries(transitions)) {
     if (transition === undefined || transition.type === 'gap') continue;
-    normalizedTransitions[Number(key)] = transition.type === 'pad' && transition.key !== undefined ? { type: 'pad', key: transition.key } : { type: transition.type };
+    normalizedTransitions[Number(key)] =
+      transition.type === 'pad'
+        ? { type: 'pad', ...(transition.key === undefined ? {} : { key: transition.key }) }
+        : { type: 'overlap', ...(transition.from === undefined ? {} : { from: transition.from }) };
   }
   const recipeSongs: RecipeSong[] = songs.map(({ folder, title, start, shift, order }, index) => {
     const chart = extras?.charts?.[index];
@@ -145,10 +145,6 @@ export function buildRecipe({
   };
 }
 
-export async function writeRecipe(path: string, recipe: SetRecipe): Promise<void> {
-  await writeJsonAtomic(path, recipe);
-}
-
 export async function readRecipe(folder: string): Promise<{ ok: true; recipe: SetRecipe } | { ok: false; problem: string }> {
   const path = recipePath(folder);
   if (!existsSync(path)) {
@@ -170,7 +166,7 @@ export async function updateRecipe(folder: string, update: (recipe: SetRecipe) =
   if (!existsSync(path)) return false;
   const reading = await readRecipe(folder);
   if (!reading.ok) throw new Error(reading.problem);
-  await writeRecipe(path, update(reading.recipe));
+  await writeJsonAtomic(path, update(reading.recipe));
   return true;
 }
 
@@ -258,8 +254,13 @@ export function parseRecipe(text: string, path: string): { ok: true; recipe: Set
       return { ok: false, problem: `${path} has an invalid transition at position "${key}".` };
     }
     const position = Number(key);
-    if (value.type === 'gap' || value.type === 'overlap') {
-      transitions[position] = { type: value.type };
+    if (value.type === 'gap') {
+      transitions[position] = { type: 'gap' };
+    } else if (value.type === 'overlap') {
+      if (value.from !== undefined && (typeof value.from !== 'string' || value.from.trim() === '')) {
+        return { ok: false, problem: `${path} has an invalid overlap section "${String(value.from)}" at position ${key}.` };
+      }
+      transitions[position] = value.from === undefined ? { type: 'overlap' } : { type: 'overlap', from: value.from };
     } else if (value.type === 'pad') {
       if (value.key !== undefined && (typeof value.key !== 'string' || !isKey(value.key))) {
         return { ok: false, problem: `${path} has an invalid pad key "${String(value.key)}" at position ${key}.` };
@@ -319,33 +320,32 @@ export function parseRecipe(text: string, path: string): { ok: true; recipe: Set
 }
 
 // Reads and validates a stem-map JSON file (default: config/stem-map.json): its groups (stemMapShape).
-// Default-path messages keep literal "config/stem-map.json" prefixes so skill quote checks match.
 export async function readStemMapFile(path = DEFAULT_STEM_MAP_PATH): Promise<StemMap> {
   return (await readStemMapParts(path)).groups;
 }
 
 // Reads and validates a stem-map JSON file, as readStemMapFile does, and gives its unpitched list too (stemMapParts).
 export async function readStemMapParts(path = DEFAULT_STEM_MAP_PATH): Promise<StemMapParts> {
-  const isDefault = resolve(path) === DEFAULT_STEM_MAP_PATH;
+  const displayName = resolve(path) === DEFAULT_STEM_MAP_PATH ? undefined : path;
   let text: string;
   try {
     text = await readFile(path, 'utf8');
   } catch (error) {
-    throw new Error(
-      isDefault ? `config/stem-map.json cannot be read: ${oneLine(error)}` : `${path} cannot be read: ${oneLine(error)}`,
-      { cause: error },
-    );
+    throw new Error(ofFile(`config/stem-map.json cannot be read: ${oneLine(error)}`, displayName), { cause: error });
   }
   let value: unknown;
   try {
     value = JSON.parse(text);
   } catch (error) {
-    throw new Error(
-      isDefault ? `config/stem-map.json is not valid JSON: ${oneLine(error)}` : `${path} is not valid JSON: ${oneLine(error)}`,
-      { cause: error },
-    );
+    throw new Error(ofFile(`config/stem-map.json is not valid JSON: ${oneLine(error)}`, displayName), { cause: error });
   }
-  return stemMapParts(value, isDefault ? undefined : path);
+  return stemMapParts(value, displayName);
+}
+
+// A stem map problem line, about the file `displayName`, or the default one with none given. Each line is written with the
+// default file's name in it, so the skill quote checks find it whole in this source.
+function ofFile(problem: string, displayName = STEM_MAP_NAME): string {
+  return `${displayName}${problem.slice(STEM_MAP_NAME.length)}`;
 }
 
 // The stem map's own key for the groups and stems a pitch shift never touches: the drums, the click, the guide. It is no
@@ -368,11 +368,7 @@ export function stemMapShape(value: unknown, displayName?: string): StemMap {
 // line that names the file.
 export function stemMapParts(value: unknown, displayName?: string): StemMapParts {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    throw new Error(
-      displayName === undefined
-        ? `config/stem-map.json must be an object that lists each group's stem names, and its top level is ${jsonKind(value)}.`
-        : `${displayName} must be an object that lists each group's stem names, and its top level is ${jsonKind(value)}.`,
-    );
+    throw new Error(ofFile(`config/stem-map.json must be an object that lists each group's stem names, and its top level is ${jsonKind(value)}.`, displayName));
   }
   const entries: [string, string[]][] = [];
   const groups: string[] = [];
@@ -383,41 +379,26 @@ export function stemMapParts(value: unknown, displayName?: string): StemMapParts
   }
   if (groups.length > 0) {
     const names = groups.length === 1 ? groups[0] : `${groups.slice(0, -1).join(', ')} and ${groups.at(-1)}`;
-    throw new Error(
-      displayName === undefined
-        ? `config/stem-map.json lists the stems of ${names} as something other than a list of stem names. Put each group's stems in brackets: "${groups[0]}": ["<stem>"].`
-        : `${displayName} lists the stems of ${names} as something other than a list of stem names. Put each group's stems in brackets: "${groups[0]}": ["<stem>"].`,
-    );
+    throw new Error(ofFile(`config/stem-map.json lists the stems of ${names} as something other than a list of stem names. Put each group's stems in brackets: "${groups[0]}": ["<stem>"].`, displayName));
   }
   const map = Object.fromEntries(entries);
   if (unpitched === undefined) return { groups: map };
   if (!Array.isArray(unpitched) || !unpitched.every((name): name is string => typeof name === 'string')) {
-    throw new Error(
-      displayName === undefined
-        ? 'config/stem-map.json lists _unpitched as something other than a list of names. Put the groups and stems in brackets: "_unpitched": ["DRUMS"].'
-        : `${displayName} lists _unpitched as something other than a list of names. Put the groups and stems in brackets: "_unpitched": ["DRUMS"].`,
-    );
+    throw new Error(ofFile('config/stem-map.json lists _unpitched as something other than a list of names. Put the groups and stems in brackets: "_unpitched": ["DRUMS"].', displayName));
   }
   const known = new Set([...Object.keys(map), ...Object.values(map).flat()]);
   const unknown = unpitched.find((name) => !known.has(name));
   if (unknown !== undefined) {
-    throw new Error(
-      displayName === undefined
-        ? `config/stem-map.json lists "${unknown}" under _unpitched, which is no group and no stem of the map.`
-        : `${displayName} lists "${unknown}" under _unpitched, which is no group and no stem of the map.`,
-    );
+    throw new Error(ofFile(`config/stem-map.json lists "${unknown}" under _unpitched, which is no group and no stem of the map.`, displayName));
   }
   return { groups: map, unpitched };
 }
 
-function jsonKind(value: unknown): string {
+// A parsed JSON value that is not what a config file asks for, as a problem line names it.
+export function jsonKind(value: unknown): string {
   if (Array.isArray(value)) return 'a list';
   if (value === null || typeof value === 'boolean') return String(value);
-  return `a ${typeof value}`;
-}
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+  return typeof value === 'object' ? 'an object' : `a ${typeof value}`;
 }
 
 function isTemplateColours(value: unknown): value is TemplateColours {
@@ -433,6 +414,7 @@ function isNonEmptyString(value: unknown): value is string {
   return typeof value === 'string' && value.trim() !== '';
 }
 
-function oneLine(error: unknown): string {
+// An error's message on one line, for a problem line that keeps its cause.
+export function oneLine(error: unknown): string {
   return (error instanceof Error ? error.message : String(error)).replace(/\s*\n\s*/g, ' ');
 }

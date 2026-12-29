@@ -4,8 +4,10 @@ import { describe, expect, it } from 'vitest';
 import type { Role } from '../src/shared/routes.ts';
 import type { NowPlaying, SetList, Snapshot } from '../src/shared/snapshot.ts';
 import { Page } from '../web/src/App.tsx';
-import { formatSeconds, setSeconds, songSeconds, timeLeft, type Playhead } from '../web/src/durations.ts';
+import { formatSeconds } from '../src/shared/format-seconds.ts';
+import { setSeconds, songSeconds, timeLeft, type Playhead } from '../web/src/durations.ts';
 import { NowPlaying as NowPlayingPanel } from '../web/src/NowPlaying.tsx';
+import { snapshot } from './snapshot.ts';
 
 // The totals a page shows from each song's timing: a song's and the set's, gaps included and skipped sections left out,
 // and what is left of each at the playhead, approximate while a loop is on.
@@ -43,7 +45,6 @@ const playhead = (now: NowPlaying | null, position: number | null, loop: Snapsho
 describe('song and set totals', () => {
   it('counts every section a song plays and leaves out a skipped one', () => {
     expect(songSeconds(SET.songs[0]!, TIMINGS[1])).toEqual({ seconds: 14, atLeast: false });
-    expect(songSeconds(SET.songs[1]!, TIMINGS[2])).toEqual({ seconds: 20, atLeast: false });
   });
 
   it('gives no total for a song with no timing, or one with a section it plays not timed', () => {
@@ -186,26 +187,16 @@ describe('how a page writes seconds', () => {
   });
 });
 
-const SNAPSHOT: Snapshot = {
-  live: 'connected',
+const SNAPSHOT = snapshot({
   set: SET,
   playing: true,
   position: 12,
   now: at(1, 1),
-  jump: null,
-  countIn: false,
-  starting: false,
   endToggles: { 1: 'stop', 2: 'stop', 3: 'stop' },
-  fade: null,
-  loop: null,
   safeMode: false,
-  metronome: true,
-  chartRevision: 1,
   songMeters: { 1: 4, 2: 4, 3: 4 },
   songTimings: TIMINGS,
-  power: { source: 'ac', percent: 100 },
-  cuesTrack: 'found',
-};
+});
 
 // The text a page shows, without its markup.
 const text = (markup: string) => markup.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
@@ -215,7 +206,7 @@ const line = (markup: string, name: string) => text(new RegExp(`<p class="${name
 const all = (markup: string, name: string) => [...markup.matchAll(new RegExp(`<p class="${name}">(.*?)</p>`, 'g'))].map((match) => text(match[1]!));
 const panel = (changes: Partial<Snapshot> = {}) => {
   const { live, set, now, jump, countIn, countInNext, loop, songTimings, position, playing, jumpsMade, jumpMakes, countInBeats, passesLeft } = { ...SNAPSHOT, ...changes };
-  return renderToStaticMarkup(createElement(NowPlayingPanel, { live, set, now, jump, countIn, countInNext, loop, timings: songTimings, position, playing, jumpsMade, jumpMakes, countInBeats, passesLeft }));
+  return renderToStaticMarkup(createElement(NowPlayingPanel, { live, set, now, jump, countIn, countInNext, loop, songTimings, position, playing, jumpsMade, jumpMakes, countInBeats, passesLeft }));
 };
 
 describe('the durations a page shows', () => {

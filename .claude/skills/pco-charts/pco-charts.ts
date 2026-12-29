@@ -8,6 +8,7 @@ import { parseArgs } from 'node:util';
 import { APP_SUPPORT } from '../../../src/server/app-support.ts';
 import { sameName } from '../../../src/set-builder/name-rule.ts';
 import { connect, readArrangement, readPlan, writeArrangement, type ArrangementChange, type ArrangementHeld, type ArrangementIds, type PlanArrangement } from '../../../src/set-builder/plan-reader.ts';
+import { oneLine } from '../../../src/set-builder/recipe.ts';
 import { defaultSetDate, isDate } from '../../../src/set-builder/set-date.ts';
 import { listed } from '../../../src/set-builder/song-cues.ts';
 
@@ -150,10 +151,6 @@ function keeps(held: ArrangementHeld, change: ArrangementChange): boolean {
     (change.chord_chart_key === undefined || change.chord_chart_key === held.chord_chart_key) &&
     (change.sequence === undefined || JSON.stringify(change.sequence) === JSON.stringify(held.sequence))
   );
-}
-
-function oneLine(error: unknown): string {
-  return (error instanceof Error ? error.message : String(error)).replace(/\s*\n\s*/g, ' ');
 }
 
 function usage(line: string): never {

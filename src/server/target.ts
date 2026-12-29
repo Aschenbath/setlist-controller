@@ -2,8 +2,7 @@ import type { ConnectionButton, ConnectionPick, SetList } from '../shared/snapsh
 import type { Cue } from './cues.ts';
 
 // A connection target, such as ProPresenter: something outside the band's pages that follows the
-// set, cue by cue, while the producer has it armed. The server takes a list of them at start, as it
-// takes the foot pedal's MIDI input. Production passes none yet; tests pass a fake (test/fake-target.ts).
+// set, cue by cue, while the producer has it armed. The server takes a list of them at start.
 
 export type TargetStatus = 'online' | 'offline';
 
@@ -99,15 +98,9 @@ export type Target = {
   // whatever its status too, with the set null while none is known. A target that offers no pick
   // leaves it out. Once it resolves, the server runs the target's check again.
   pick?(choice: string, set: SetList | null): void | Promise<void>;
-  // The pre-service check, as a FileCheck: the songs and sections of the set the target cannot match
-  // in its own file (unmatched), what keeps it from checking them or is otherwise wrong with its
-  // file (problems), such as no playlist picked, and what a matched song or section does that the
-  // producer may want to know but need not fix (notes), such as a section with no group of its name
-  // that shows slide 1, all as the target words them. Unmatched and problems are both empty when
-  // every one matches and nothing else is wrong with the file, notes or not, and the page then shows
-  // its pass text, the line the target words for a check that passes. A target matches each
-  // name by namesMatch (match-name.ts), never a rule of its own. A target that matches no names, such
-  // as the ATEM, checks its own device instead and answers a DeviceCheck. Called only while the
+  // The pre-service check: a FileCheck of the set against the target's own file, or, for a target that
+  // matches no names, such as the ATEM, a DeviceCheck. A target matches each name by namesMatch
+  // (match-name.ts), never a rule of its own. Called only while the
   // target is online, on Refresh, when the set read from Live changes, when a song's meter arrives or
   // changes while Live is stopped with no start on its way or once Live stops after one did, when the
   // target comes online, after the producer's pick, and when it reports its own file changed. Meters

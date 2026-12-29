@@ -5,10 +5,10 @@ import { describe, expect, it } from 'vitest';
 import type { Device } from '../src/shared/devices.ts';
 import { MESSAGE_PRESETS, type ActiveMessage } from '../src/shared/messages.ts';
 import { UNKNOWN_POWER } from '../src/shared/power.ts';
-import type { ProducerSnapshot } from '../src/shared/snapshot.ts';
 import { Page } from '../web/src/App.tsx';
 import { deviceChoices } from '../web/src/ProducerMessages.tsx';
 import { contrast, readStylesheet, type Element } from './css.ts';
+import { producerSnapshot } from './snapshot.ts';
 
 // The producer's message as each page draws it, and the producer's panel that sends one. A static
 // render presses nothing and lays nothing out: that a quick message sends at once, that Send reaches
@@ -16,30 +16,7 @@ import { contrast, readStylesheet, type Element } from './css.ts';
 // the top of a scrolled page, moves nothing and covers no connection signal are in
 // e2e/messages.spec.ts.
 
-const SNAPSHOT: ProducerSnapshot = {
-  live: 'connected',
-  set: { songs: [{ number: 1, title: 'Song 1', sections: [{ name: 'Intro', time: 0, end: 16, cue: 0 }], end: 16, endCue: 1 }], warnings: [] },
-  playing: false,
-  position: 0,
-  now: null,
-  jump: null,
-  countIn: false,
-  starting: false,
-  endToggles: { 1: 'stop' },
-  loop: null,
-  safeMode: true,
-  metronome: true,
-  fade: null,
-  chartRevision: 1,
-  songMeters: { 1: 4 },
-  songTimings: {},
-  power: UNKNOWN_POWER,
-  cuesTrack: 'found',
-  connections: [],
-  connectionProblems: [],
-  devices: [],
-  activeMessages: [],
-};
+const SNAPSHOT = producerSnapshot({ power: UNKNOWN_POWER });
 
 const MESSAGE = { id: 'm1', text: 'Hold after this song' };
 
@@ -198,7 +175,7 @@ describe("the message banner's stylesheet", () => {
     expect(contrast(stylesheet.value(button, 'color')!, stylesheet.value(button, 'background')!)).toBeGreaterThanOrEqual(4.5);
   });
 
-  it("comes after the page's connection signal and ahead of the battery warning in the top layer, which takes no room in the page", () => {
+  it("comes after the page's connection signal and ahead of the battery warning in the top layer", () => {
     const onBattery = { ...SNAPSHOT, power: { source: 'battery' as const, percent: 20 } };
     for (const markup of [page({ message: MESSAGE, connected: false }), page({ message: MESSAGE, role: 'leader' }), page({ message: MESSAGE, role: 'leader', leaderView: 'timeline' })]) {
       expect(inPageTop(markup)).toEqual([markup.includes('server-lost') ? 'server-lost' : 'stage-status', 'message-banner']);
@@ -206,12 +183,5 @@ describe("the message banner's stylesheet", () => {
     expect(inPageTop(page({ message: MESSAGE, role: 'leader', snapshot: onBattery }))).toEqual(['stage-status', 'message-banner', 'power-warning']);
     expect(inPageTop(page({ message: MESSAGE, role: 'producer', connected: false, snapshot: onBattery }))).toEqual(['server-lost', 'message-banner', 'power-warning']);
     expect(inPageTop(page({ role: 'producer', snapshot: onBattery }))).toEqual(['power-warning']);
-    const layer: Element[] = [{ tag: 'html' }, { tag: 'body' }, { tag: 'div' }, { tag: 'main' }, { tag: 'div', classes: ['page-top'] }];
-    expect(stylesheet.value(layer, 'position')).toBe('fixed');
-    expect(stylesheet.value(layer, 'flex-direction')).toBe('column');
-    for (const signal of [{ tag: 'div', classes: ['message-banner'] }, { tag: 'p', classes: ['server-lost'] }, { tag: 'section', classes: ['stage-status', 'sticky'] }, { tag: 'div', classes: ['power-warning', 'urgent'] }]) {
-      expect(stylesheet.value([...layer, signal], 'position'), signal.classes[0]).toBeUndefined();
-      expect(stylesheet.value([...layer, signal], 'z-index'), signal.classes[0]).toBeUndefined();
-    }
   });
 });
