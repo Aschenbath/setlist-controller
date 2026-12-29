@@ -99,11 +99,7 @@ async function atemRig(
   const atem = (snapshot: ProducerSnapshot) => rowOf(snapshot, 'atem');
   const first = await producer.snapshot((snapshot) => loaded(snapshot) && near(snapshot.position, 12) && (!online || atem(snapshot)?.connection === 'online'));
 
-  // Resolves with the first snapshot the producer receives from now on that matches.
-  const next = (matches: (snapshot: ProducerSnapshot) => boolean) => {
-    const start = producer.received.length;
-    return producer.snapshot((snapshot) => producer.received.indexOf(snapshot) >= start && matches(snapshot));
-  };
+  const { next } = producer;
   const helpers = {
     first,
     next,

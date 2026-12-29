@@ -39,11 +39,7 @@ async function manualRig(targets: FakeTarget[], { playing = true, position = 20 
   await producer.snapshot(
     (snapshot) => loaded(snapshot) && snapshot.position === position && snapshot.connections.every((row) => row.connection === 'online'),
   );
-  // Resolves with the first snapshot the producer receives from now on that matches.
-  const next = (matches: (snapshot: ProducerSnapshot) => boolean) => {
-    const start = producer.received.length;
-    return producer.snapshot((snapshot) => producer.received.indexOf(snapshot) >= start && matches(snapshot));
-  };
+  const { next } = producer;
   // Sends the producer's command and waits until the server has handled it.
   const press = async (command: unknown) => {
     producer.send(command);

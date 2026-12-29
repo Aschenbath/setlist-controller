@@ -106,6 +106,8 @@ export type Client<S extends Snapshot = Snapshot> = {
   // Resolves with the first snapshot, received or still to come, that matches.
   // Rejects after WAIT_TIMEOUT_MS, so a server that stops answering fails the test plainly.
   snapshot(matches?: (snapshot: S) => boolean): Promise<S>;
+  // Resolves with the first snapshot received from now on that matches. One received before the call never counts.
+  next(matches: (snapshot: S) => boolean): Promise<S>;
   // Every snapshot this client has received, in order. Heartbeats are not snapshots and are left out.
   received: S[];
   // How many heartbeats this client has received.
@@ -463,28 +465,34 @@ export function connect<S extends Snapshot = Snapshot>(url: string): Promise<Cli
     }
   });
 
+  const snapshot = (matches: (snapshot: S) => boolean = any): Promise<S> => {
+    const found = received.find(matches);
+    if (found) return Promise.resolve(found);
+    return new Promise((resolve, reject) => {
+      const waiter = {
+        matches,
+        resolve(snapshot: S) {
+          clearTimeout(timer);
+          resolve(snapshot);
+        },
+      };
+      const timer = setTimeout(() => {
+        waiting.splice(waiting.indexOf(waiter), 1);
+        const wanted = matches.name || 'the given predicate';
+        reject(new Error(`Waited ${WAIT_TIMEOUT_MS}ms for a snapshot matching \`${wanted}\`; got ${received.length} that did not.`));
+      }, WAIT_TIMEOUT_MS);
+      waiting.push(waiter);
+    });
+  };
+
   return new Promise((resolve, reject) => {
     socket.once('error', reject);
     socket.once('open', () =>
       resolve({
-        snapshot(matches = any) {
-          const found = received.find(matches);
-          if (found) return Promise.resolve(found);
-          return new Promise((resolve, reject) => {
-            const waiter = {
-              matches,
-              resolve(snapshot: S) {
-                clearTimeout(timer);
-                resolve(snapshot);
-              },
-            };
-            const timer = setTimeout(() => {
-              waiting.splice(waiting.indexOf(waiter), 1);
-              const wanted = matches.name || 'the given predicate';
-              reject(new Error(`Waited ${WAIT_TIMEOUT_MS}ms for a snapshot matching \`${wanted}\`; got ${received.length} that did not.`));
-            }, WAIT_TIMEOUT_MS);
-            waiting.push(waiter);
-          });
+        snapshot,
+        next(matches) {
+          const start = received.length;
+          return snapshot((candidate) => received.indexOf(candidate) >= start && matches(candidate));
         },
         received,
         get heartbeats() {

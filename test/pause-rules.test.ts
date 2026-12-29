@@ -73,11 +73,7 @@ async function pauseRig(targets: FakeTarget[], arm: string[], set: CuePoint[] = 
   await producer.snapshot((snapshot) => online(snapshot) && near(snapshot.position, 12));
   await leader.snapshot(loaded);
 
-  // Resolves with the first snapshot the producer receives from now on that matches.
-  const next = (matches: (snapshot: ProducerSnapshot) => boolean) => {
-    const start = producer.received.length;
-    return producer.snapshot((snapshot) => producer.received.indexOf(snapshot) >= start && matches(snapshot));
-  };
+  const { next } = producer;
   const rowOf = (snapshot: ProducerSnapshot, name: string): Connection | undefined => snapshot.connections.find((row) => row.name === name);
   // Resolves once the producer sees the target's row in that arm state, with that reason.
   const sees = (name: string, arm: Connection['arm'], pause: Connection['pause'] = null) =>
