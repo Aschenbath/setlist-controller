@@ -4,7 +4,7 @@ import { chmod, cp, mkdir, readdir, readFile, rm, stat, symlink, utimes, writeFi
 import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { fakeRig, REPO_ROOT, type FakeRig } from './fake-launchctl.ts';
-import { fakeSops, type FakeSops } from './fake-sops.ts';
+import { CLIENT_ID, fakeSops, LEADER, leaderFile, PCO_SECRET, PRODUCER, producerFile, sopsFile, support, tokenFile, type FakeSops, VALUES } from './fake-sops.ts';
 import { readToken } from '../src/set-builder/plan-reader.ts';
 
 // scripts/install-secrets.sh, the install script's secrets step, run as install-launcher.sh runs it, from a scratch copy
@@ -14,23 +14,11 @@ import { readToken } from '../src/set-builder/plan-reader.ts';
 // macOS only: the launcher scripts refuse to run anywhere else.
 const ROOT_FILES = ['scripts/install-secrets.sh', 'scripts/launcher-common.sh', 'src/install', 'src/server', 'src/shared', 'src/set-builder'];
 
-// Values no output may hold.
-const LEADER = '0f1e2d3c4b5a69788796a5b4c3d2e1f0';
-const PRODUCER = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
-const CLIENT_ID = 'client-id-5e7a9c';
-const PCO_SECRET = 'pco-secret-3b8d1f';
-const VALUES = [LEADER, PRODUCER, CLIENT_ID, PCO_SECRET];
 const SOPS_TEXT = `LEADER_SECRET=${LEADER}\nPRODUCER_SECRET=${PRODUCER}\nPCO_CLIENT_ID=${CLIENT_ID}\nPCO_SECRET=${PCO_SECRET}\n`;
 
 type Setup = { rig: FakeRig; root: string; sops: FakeSops; envs: string; env: NodeJS.ProcessEnv };
 
 describe.skipIf(process.platform !== 'darwin')('the secrets step of the install script', () => {
-  const support = (rig: FakeRig) => join(rig.home, 'Library/Application Support/setlist-controller');
-  const leaderFile = (rig: FakeRig) => join(support(rig), 'leader-secret');
-  const producerFile = (rig: FakeRig) => join(support(rig), 'producer-secret');
-  const tokenFile = (rig: FakeRig) => join(rig.home, '.config/setlist-controller/pco.env');
-  const sopsFile = (envs: string) => join(envs, 'setlist-controller/local.env');
-
   async function setUp(onTestFinished: Parameters<typeof fakeRig>[0]): Promise<Setup> {
     const rig = await fakeRig(onTestFinished, 'install-secrets');
     const root = join(dirname(rig.home), 'root');
