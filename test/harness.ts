@@ -303,8 +303,9 @@ export async function closeInOrder(steps: CloseStep[], timeoutMs = CLOSE_TIMEOUT
   if (errors.length > 0) throw errors[0];
 }
 
-// Shorter than Vitest's own test timeout, so this error is the one a test reports.
-const WAIT_TIMEOUT_MS = 2000;
+// Long enough for the file rename in a save, which a busy Mac held up for more than 4.8 s (2026-12-29), and shorter than
+// Vitest's own test timeout (vitest.config.ts), so this error is the one a test reports.
+const WAIT_TIMEOUT_MS = 8000;
 
 // Resolves once condition holds. The harness serves Playwright too, so it polls without Vitest.
 async function until(condition: () => boolean, what: string): Promise<void> {
