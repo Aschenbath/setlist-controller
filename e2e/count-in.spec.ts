@@ -109,6 +109,9 @@ test("Click, a heading's Count in, the top Play from start and Play reach Live, 
   await page.getByRole('button', { name: 'Click: Off' }).click();
   await expect(page.getByRole('button', { name: 'Click: On' })).toBeVisible();
   expect(rig.live.metronome()).toBe(true);
+  await page.getByRole('button', { name: 'Click: On' }).click();
+  await expect(page.getByRole('button', { name: 'Click: Off' })).toBeVisible();
+  expect(rig.live.metronome()).toBe(false);
 
   await countIn(page, 'Build My Life').click();
   await expect.poll(() => rig.received(SET_TIME).map((message) => message.args)).toEqual([[36]]);
