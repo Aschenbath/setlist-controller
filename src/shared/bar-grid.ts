@@ -1,3 +1,4 @@
+import { LANDING_TOLERANCE_BEATS as EPSILON } from './abletonosc.ts';
 import { isPad } from './count-in.ts';
 import type { SectionAddress, SetList } from './snapshot.ts';
 
@@ -6,9 +7,6 @@ import type { SectionAddress, SetList } from './snapshot.ts';
 // server for the seek itself, so the two never disagree. A section takes its song's meter, but a
 // section at or after a song's Pad takes the next song's, where the set builder starts that song's
 // meter. A meter comes from the snapshot's songMeters, 4 beats a bar for a song with none.
-
-// Float32 beat tolerance matching playback-controller.ts.
-const EPSILON = 1e-4;
 
 // A bar line: its beat, its section, and its bar in that section, from 1, as NowPlaying.bar counts.
 export type BarLine = { beat: number; address: SectionAddress; bar: number };
@@ -19,8 +17,7 @@ type GridSection = { address: SectionAddress; time: number; end: number | null; 
 
 // A song's beats in a bar: its meter in songMeters, or 4 for a song with none.
 export function songBeatsPerBar(songMeters: Record<number, number>, song: number): number {
-  const value = songMeters[song];
-  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 4;
+  return songMeters[song] ?? 4;
 }
 
 // Each section of the set on the grid, in set order. A song with no sections has none.

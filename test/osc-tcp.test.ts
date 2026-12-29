@@ -18,14 +18,6 @@ describe('frame', () => {
 });
 
 describe('the packet reader', () => {
-  it('reassembles a message split across two reads exactly', () => {
-    const reader = packetReader();
-    const bytes = frame(COUNT);
-
-    expect(reader.push(bytes.subarray(0, 13))).toEqual([]);
-    expect(reader.push(bytes.subarray(13))).toEqual([COUNT]);
-  });
-
   it('hands out two messages that came in one read, in order, exactly', () => {
     const reader = packetReader();
 

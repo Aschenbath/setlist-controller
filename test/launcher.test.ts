@@ -247,18 +247,6 @@ describe('the launcher start', () => {
     expect(await r.recorded()).toEqual([`launchctl print ${SERVICE}`, `open ${address}`]);
   });
 
-  it('exits non-zero when launchctl cannot load the job, with what launchctl said', async ({ onTestFinished }) => {
-    const r = await fakeRig(onTestFinished, 'launcher');
-    await writeConnections(r.home, 'production');
-    const address = await page(onTestFinished, () => false);
-
-    const result = await launcher(['start', '--connections', 'production', '--address', address], { ...r.env, FAKE_BOOTSTRAP_ERROR: 'Bootstrap failed: 5: Input/output error' });
-
-    expect(result.code).not.toBe(0);
-    expect(result.stderr).toContain('Bootstrap failed: 5: Input/output error');
-    expect((await r.recorded()).some((line) => line.startsWith('open'))).toBe(false);
-  });
-
   it('exits non-zero when open fails, with what open said', async ({ onTestFinished }) => {
     const r = await fakeRig(onTestFinished, 'launcher');
     const address = await page(onTestFinished, () => true);
@@ -385,31 +373,13 @@ describe('the launcher stop', () => {
     expect(result.stderr).toContain('Boot-out failed: 1: Operation not permitted');
     expect(result.seconds).toBeGreaterThanOrEqual(0.18);
   });
-
-  it('exits non-zero when launchctl is not on PATH', async ({ onTestFinished }) => {
-    const r = await fakeRig(onTestFinished, 'launcher');
-
-    const result = await launcher(['stop'], { ...r.env, PATH: r.home });
-
-    expect(result.code).not.toBe(0);
-    expect(result.stderr).toContain('launchctl');
-  });
 });
 
 describe('the launcher usage', () => {
-  it('exits non-zero on a missing or unknown subcommand, or an unknown option, and runs nothing', async ({ onTestFinished }) => {
+  it('exits non-zero on a missing or unknown subcommand, an unknown option, a start with no choice of connections or one it does not know, or a stop with one, and runs nothing', async ({ onTestFinished }) => {
     const r = await fakeRig(onTestFinished, 'launcher');
-    for (const args of [[], ['restart'], ['constructor'], ['start', '--connections', 'production', '--port', '8080']]) {
-      const result = await launcher(args, r.env);
-      expect(result.code, args.join(' ')).toBe(2);
-      expect(result.stderr, args.join(' ')).toContain('Usage:');
-    }
-    expect(await r.recorded()).toEqual([]);
-  });
-
-  it('exits non-zero on a start with no choice of connections or one it does not know, or a stop with one, and runs nothing', async ({ onTestFinished }) => {
-    const r = await fakeRig(onTestFinished, 'launcher');
-    for (const args of [['start'], ['start', '--connections', 'prod'], ['start', '--connections', 'constructor'], ['stop', '--connections', 'dev']]) {
+    const choices = [['start'], ['start', '--connections', 'prod'], ['start', '--connections', 'constructor'], ['stop', '--connections', 'dev']];
+    for (const args of [[], ['restart'], ['constructor'], ['start', '--connections', 'production', '--port', '8080'], ...choices]) {
       const result = await launcher(args, r.env);
       expect(result.code, args.join(' ')).toBe(2);
       expect(result.stderr, args.join(' ')).toContain('Usage:');

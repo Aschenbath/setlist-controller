@@ -35,14 +35,8 @@ export function timeSignature(code: number): string {
   return `${numerator}/${denominator}`;
 }
 
-// The first bar line at or after `point`, walking bar lines from beat 0 through the song's meter. A change
-// starts a new bar at its time.
-export function roundUpToBar(point: number, meter: Meter): number {
-  return barLineAtOrAfter(point, meter).bar;
-}
-
-// The first bar line at or after `point`, as roundUpToBar finds it, and how many bars start before it: from beat 0 to
-// that bar line, the bars between them, a bar a change cuts short counted as one. One walk gives both.
+// The first bar line at or after `point`, walking bar lines from beat 0 through the song's meter, and how many bars start
+// before it. A change starts a new bar at its time, and a bar it cuts short counts as one.
 export function barLineAtOrAfter(point: number, meter: Meter): { bar: number; passed: number } {
   return firstBarLine(meter, (bar) => bar >= point);
 }

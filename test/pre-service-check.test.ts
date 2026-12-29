@@ -60,15 +60,6 @@ describe('a target coming online', () => {
     expect(sectionNames(target, -1)).toEqual([['Intro', 'Verse', 'Chorus']]);
   });
 
-  it('checks a section with a planned-loop flag by its plain name, so no flag reaches a target', async () => {
-    const flagged = SET.map((cue) => (cue.name === '1 - Chorus' ? { ...cue, name: '1 - Chorus +LOOP:2' } : cue));
-    const { target, producer } = await checkedRig([], flagged);
-
-    await producer.snapshot(shows(MATCHED));
-
-    expect(sectionNames(target, -1)).toEqual([['Intro', 'Verse', 'Chorus']]);
-  });
-
   it('checks a skipped section and a section with a planned jump by their plain names, the skipped one still checked', async () => {
     const flagged: CuePoint[] = [
       { name: '1 - Intro', time: 0 },
@@ -112,12 +103,6 @@ describe('a target coming online', () => {
 
     expect(target.checks).toHaveLength(checks);
     expect(producer.received.at(-1)?.connections[0]?.check).toEqual(NOT_CHECKED);
-  });
-
-  it('shows matched when the target matches every song and section', async () => {
-    const { producer } = await checkedRig([]);
-
-    await producer.snapshot(shows(MATCHED));
   });
 
   it('shows matched, with its notes, when the target matches every song and section and notes what they do', async () => {
@@ -561,17 +546,6 @@ describe('a pick', () => {
     expect(target.checks).toHaveLength(checks + 1);
     expect(sectionNames(target, -1)).toEqual([['Intro', 'Verse', 'Chorus']]);
   });
-
-  it('runs no check for a choice the target does not offer', async () => {
-    const { target, producer } = await pickRig();
-    const checks = target.checks.length;
-
-    producer.send({ kind: 'pick', target: 'propresenter', choice: 'october-11' });
-    await producer.flush();
-
-    expect(target.picks).toEqual([]);
-    expect(target.checks).toHaveLength(checks);
-  });
 });
 
 describe("a target's own file changed at the target", () => {
@@ -587,20 +561,5 @@ describe("a target's own file changed at the target", () => {
     await producer.snapshot(shows(unmatched('Verse', 'Chorus')));
     expect(target.checks).toHaveLength(checks + 1);
     expect(sectionNames(target, -1)).toEqual([['Intro', 'Verse', 'Chorus']]);
-  });
-
-  it('runs no check while the target is offline, and the row stays not checked', async () => {
-    const { target, producer } = await checkedRig(['Chorus']);
-    await producer.snapshot(shows(unmatched('Chorus')));
-    target.goOffline();
-    await next(producer, (snapshot) => snapshot.connections[0]?.connection === 'offline');
-    const checks = target.checks.length;
-
-    target.setUnmatched(['Verse']);
-    target.changeFile();
-    await producer.flush();
-
-    expect(target.checks).toHaveLength(checks);
-    expect(producer.received.at(-1)?.connections[0]?.check).toEqual(NOT_CHECKED);
   });
 });

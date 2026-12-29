@@ -21,21 +21,15 @@ export const VIEW_PAGE = '/';
 
 // The operator's setup screen, on the playback laptop only. It watches as a viewer does.
 export const SETUP_PAGE = '/setup';
-// The setup screen's join links and QR codes. The server answers only the laptop itself.
+// What the setup screen polls: its join links and QR codes, the foot pedal's status, the connection
+// targets' rows, the devices and the feature flags. The server answers only the laptop itself, since
+// none of it is a band page's business, a device's name least of all. The refresh path takes the
+// screen's Refresh press.
 export const SETUP_API = '/api/setup';
 export const SETUP_REFRESH_API = '/api/setup/refresh';
-// The foot pedal's status: the config, its problems, the mappings and the MIDI monitor. The setup
-// screen polls it, and the server answers only the laptop itself, so no band page ever sees it.
 export const SETUP_PEDAL_API = '/api/setup/pedal';
-// Each connection target's row, its pre-service check included. The setup screen polls it, and the
-// server answers only the laptop itself, as it does the foot pedal's status.
 export const SETUP_CONNECTIONS_API = '/api/setup/connections';
-// Every device in the hub's registry, as the producer's snapshot carries it. The setup screen polls it,
-// and the server answers only the laptop itself, since a device's name is no band page's business.
 export const SETUP_DEVICES_API = '/api/setup/devices';
-// Every feature flag in the server's registry and its value, with each problem with the features
-// block. The setup screen polls it, and the server answers only the laptop itself, as it does the
-// connections' status.
 export const SETUP_FLAGS_API = '/api/setup/flags';
 // The set's charts, from the set manifest (set-manifest.ts), read-only for every device. The page
 // fetches them again when the snapshot's chart revision changes.

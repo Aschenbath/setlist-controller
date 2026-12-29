@@ -1,7 +1,8 @@
+import { formatSeconds } from '../shared/format-seconds.ts';
+import { COUNT_OFF } from '../shared/count-in.ts';
 import { realClock, type Clock } from './clock.ts';
 import type { TargetKind } from './connections-config.ts';
 import type { Cue } from './cues.ts';
-import { COUNT_OFF } from './playback-controller.ts';
 import type { DeviceCheck, Target, TargetButton, TargetReport } from './target.ts';
 
 // The ATEM: the video switcher that feeds the lobby screens. Armed, it cuts the lobby feed to Camera
@@ -177,16 +178,10 @@ const ERROR_NAMES: Record<RecordingError, string> = {
 // whose report never comes.
 const OWN_CUT_WINDOW_MS = 2000;
 
-// How long after a connect that rejects, or after the switcher client gives up reconnecting on its
-// own, the ATEM connects again, unless it comes online first. A connect rejects when the library
-// cannot start its socket process, and then the library never retries on its own, so without this
-// the ATEM would stay offline until a restart. It also rejects when the call into a running socket
-// process fails, and then the library may come online by itself once that process restarts. The
-// client gives up when the library's socket process respawns and the library's own reconnect after
-// it rejects, or when that process could not restart at all, and then nothing in the library tries
-// again. The library retries an unreachable ATEM
-// every second; a socket process that fails is a fault on this Mac, so a slower pause keeps the log
-// readable without leaving the ATEM offline long.
+// How long after a connect that rejects, or after the switcher client gives up, the ATEM connects
+// again, unless it comes online first. The library retries an unreachable ATEM every second; a socket
+// process that fails is a fault on this Mac, so a slower pause keeps the log readable without leaving
+// the ATEM offline long.
 const RETRY_MS = 5000;
 
 function sectionProblems(section: Record<string, unknown>): string[] {
@@ -260,19 +255,12 @@ function atemTarget(switcher: SwitcherClient, clock: Pick<Clock, 'now' | 'every'
   // of a recording, less, for one already running at connect, the time the switcher says it has run.
   // Null while it is not recording. The count ticks each second while it records.
   let recordingSince: number | null = null;
-  let stopTicking: (() => void) | null = null;
-  let stopLogging: (() => void) | null = null;
+  let stopTimers: (() => void)[] = [];
   const tickWhileRecording = (recording: boolean) => {
-    if (recording && !stopTicking) stopTicking = clock.every(1000, show);
-    if (recording && !stopLogging) stopLogging = clock.every(LOG_EVERY_MS, logRunning);
-    if (!recording && stopTicking) {
-      stopTicking();
-      stopTicking = null;
-    }
-    if (!recording && stopLogging) {
-      stopLogging();
-      stopLogging = null;
-    }
+    if (recording && stopTimers.length === 0) stopTimers = [clock.every(1000, show), clock.every(LOG_EVERY_MS, logRunning)];
+    if (recording) return;
+    for (const stop of stopTimers) stop();
+    stopTimers = [];
   };
   // The server's log of the recording (setlist-controller#309), so a recording that fails during a
   // service leaves a record of when and why: each start and stop, each error the switcher reports and
@@ -283,7 +271,7 @@ function atemTarget(switcher: SwitcherClient, clock: Pick<Clock, 'now' | 'every'
   let loggedError: RecordingError | null | undefined;
   let lastName: string | null = null;
   const named = () => `"${lastName ?? 'unnamed'}"`;
-  const running = (since: number | null) => clockTime(since === null ? 0 : clock.now() - since);
+  const running = (since: number | null) => formatSeconds(since === null ? 0 : Math.floor((clock.now() - since) / 1000));
   const left = (recording: SwitcherRecording) => {
     const time = workingTimeLeft(recording);
     return time === null ? '' : `, ${duration(time)} left on the disk`;
@@ -490,13 +478,7 @@ function atemTarget(switcher: SwitcherClient, clock: Pick<Clock, 'now' | 'every'
     pausesOnFade: false,
     // The program report of a Count Off's cut is the ATEM acting on that Count Off.
     acknowledges: true,
-    // A connect that rejects, or a give-up from the switcher client after a drop (a failed reconnect
-    // after a respawn, or a socket process that could not restart), leaves the ATEM offline with its
-    // reason on the row, and connects again after a pause, until one resolves or the
-    // ATEM comes online on its own; the server is never stopped by it. A give-up is not logged again
-    // here, since the client logs the library's own line.
-    // The row shows the input on program once the ATEM is online, and each change of it after. The
-    // server ignores the line while the ATEM is offline, and clears it when the ATEM goes offline.
+    // A give-up is not logged again here, since the client logs the library's own line.
     // The input on program at each connect is taken as known: a cut made while the ATEM was offline
     // is no change by hand, since nobody can tell who made it. A connect or a disconnect clears the
     // ATEM's own cuts whose reports have not come, since a report lost to the drop never comes after.
@@ -651,16 +633,7 @@ function recordingName(day: Date): string {
 function indicatorOf(state: SwitcherRecording['state'], since: number | null, now: number): string | null {
   if (state === 'stopping') return 'Stopping recording';
   if (state !== 'recording' || since === null) return null;
-  return `Recording ${clockTime(now - since)}`;
-}
-
-// A time in milliseconds as a clock reads it, in whole seconds: "12:34", or "1:02:03" from an hour.
-function clockTime(ms: number): string {
-  const total = Math.max(0, Math.floor(ms / 1000));
-  const hours = Math.floor(total / 3600);
-  const minutes = Math.floor((total % 3600) / 60);
-  const seconds = String(total % 60).padStart(2, '0');
-  return hours > 0 ? `${hours}:${String(minutes).padStart(2, '0')}:${seconds}` : `${minutes}:${seconds}`;
+  return `Recording ${formatSeconds(Math.floor((now - since) / 1000))}`;
 }
 
 // Whether the switcher has no disk: it says so, or it lists none and names no fault of a disk it
@@ -736,7 +709,7 @@ function duration(seconds: number): string {
 }
 
 // An error's message as a sentence, ending in a period, or the thing thrown when it is no Error.
-function sentence(error: unknown): string {
+export function sentence(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
   return /[.!?]$/.test(message) ? message : `${message}.`;
 }

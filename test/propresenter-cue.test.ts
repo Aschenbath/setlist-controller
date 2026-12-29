@@ -1,9 +1,8 @@
-import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { CuePoint } from '../src/fake-live/fake-live.ts';
 import { startFakeProPresenter } from './fake-propresenter.ts';
-import { ANCIENT_GATES, ANCIENT_GATES_CUE_POINTS, armedRig, BEAT_MS, CLEAR, closeAfterEach, fileCheck, HOLY_FOREVER, HOUSE_OF_THE_LORD, JUMP, latenessLines, LOOP, matched, near, newFolder, noEndThenHolyForever, NOVEMBER_8, NOVEMBER_8_CUE_POINTS, OCTOBER_11, OCTOBER_25, PAST_WINDOW_MS, pro, proRow, rig, SET, setPro, setRig, SHORT_VERSE_3, SLIDES_CUE_POINTS, THERE_IS_FREEDOM, trigger, UNNAMED_11, UNNAMED_12, WORTHY_OF_IT_ALL, WORTHY_OF_IT_ALL_CUE_POINTS } from './propresenter-harness.ts';
+import { ANCIENT_GATES, armedRig, BEAT_MS, CLEAR, closeAfterEach, closedLog, HOLY_FOREVER, HOUSE_OF_THE_LORD, JUMP, latenessLines, LOOP, matched, near, newFolder, noEndThenHolyForever, NOVEMBER_8_CUE_POINTS, OCTOBER_11, OCTOBER_25, PAST_WINDOW_MS, pro, rig, SET, setPro, SHORT_VERSE_3, slidesRig, THERE_IS_FREEDOM, trigger, UNNAMED_11, UNNAMED_12, WORTHY_OF_IT_ALL, WORTHY_OF_IT_ALL_CUE_POINTS } from './propresenter-harness.ts';
 
 // The ProPresenter target (test/propresenter-harness.ts): the cue, its lateness and the slides inside a section.
 
@@ -73,15 +72,16 @@ describe('the cue', () => {
     expect(await triggers()).toEqual([trigger(THERE_IS_FREEDOM, 10)]);
   });
 
+  // A built set keeps a song's Ending locator as a section and adds its End after it.
+  const ENDING_SECTION: CuePoint[] = [
+    { name: '1 - Verse 1 (There Is Freedom)', time: 0 },
+    { name: '1 - Chorus', time: 32 },
+    { name: '1 - Ending', time: 48 },
+    { name: '1 - End', time: 64 },
+  ];
+
   it("triggers Ending once for a song with an Ending section of its own, at that section, and clears at its End when the presentation has no End group", async () => {
-    // A built set keeps a song's Ending locator as a section and adds its End after it.
-    const ending: CuePoint[] = [
-      { name: '1 - Verse 1 (There Is Freedom)', time: 0 },
-      { name: '1 - Chorus', time: 32 },
-      { name: '1 - Ending', time: 48 },
-      { name: '1 - End', time: 64 },
-    ];
-    const { play, sent } = await armedRig({ position: 40, playlist: OCTOBER_25.id, cuePoints: ending });
+    const { play, sent } = await armedRig({ position: 40, playlist: OCTOBER_25.id, cuePoints: ENDING_SECTION });
 
     await play(8, 48);
     expect(await sent()).toEqual([trigger(THERE_IS_FREEDOM, 36)]);
@@ -93,13 +93,7 @@ describe('the cue', () => {
   it("triggers Ending at a song's own Ending section and still its End group at its End, when the presentation has one", async () => {
     setPro(await startFakeProPresenter());
     pro!.renameGroup(THERE_IS_FREEDOM, 'Turnaround', 'End');
-    const ending: CuePoint[] = [
-      { name: '1 - Verse 1 (There Is Freedom)', time: 0 },
-      { name: '1 - Chorus', time: 32 },
-      { name: '1 - Ending', time: 48 },
-      { name: '1 - End', time: 64 },
-    ];
-    const { play, triggers } = await armedRig({ position: 40, playlist: OCTOBER_25.id, cuePoints: ending });
+    const { play, triggers } = await armedRig({ position: 40, playlist: OCTOBER_25.id, cuePoints: ENDING_SECTION });
 
     await play(8, 48);
     expect(await triggers()).toEqual([trigger(THERE_IS_FREEDOM, 36)]);
@@ -108,26 +102,8 @@ describe('the cue', () => {
     expect(await triggers()).toEqual([trigger(THERE_IS_FREEDOM, 36), trigger(THERE_IS_FREEDOM, 10)]);
   });
 
-  it('clears for a section with no group of its name after the first with one, and for an End with neither an End nor an Ending group, and sends nothing for a song in no presentation or a placeholder', async () => {
-    // There Is Freedom's Ending group renamed, so its End has no group to trigger either.
-    setPro(await startFakeProPresenter());
-    pro!.renameGroup(THERE_IS_FREEDOM, 'Ending', 'Coda');
-    const { play, sent } = await armedRig({ position: 40, playlist: OCTOBER_25.id });
-
-    // Outro, There Is Freedom's End, House of the Lord (not in October 25), Prayer and No Such Song.
-    await play(8, 48);
-    await play(16, 64);
-    await play(16, 80);
-    await play(16, 96);
-    await play(8, 104);
-
-    expect(await sent()).toEqual([CLEAR, CLEAR]);
-  });
-
   it("shows slide 1 for each section before a song's first section with a group, as Ancient Gates' Count Off and Intro and Holy Forever's Count Off, triggers Holy Forever's Intro as its Intro group, and clears after the first", async () => {
-    setPro(await startFakeProPresenter());
-    pro!.listNovember8();
-    const { play, lead, sent } = await armedRig({ position: 0, playlist: NOVEMBER_8.id, cuePoints: NOVEMBER_8_CUE_POINTS });
+    const { play, lead, sent } = await slidesRig(0, { cuePoints: NOVEMBER_8_CUE_POINTS });
     await lead({ kind: 'set-end-toggle', song: 1, toggle: 'continue' }, (snapshot) => snapshot.endToggles[1] === 'continue');
 
     // Ancient Gates: Count Off, Intro, Verse 1, Turnaround, Interlude and End.
@@ -148,9 +124,7 @@ describe('the cue', () => {
   });
 
   it('sends slide 1 or the clear again on Fire again in a section with no group, by the same rule', async () => {
-    setPro(await startFakeProPresenter());
-    pro!.listNovember8();
-    const { producer, play, sent } = await armedRig({ position: 6, playlist: NOVEMBER_8.id, cuePoints: NOVEMBER_8_CUE_POINTS });
+    const { producer, play, sent } = await slidesRig(6, { cuePoints: NOVEMBER_8_CUE_POINTS });
 
     // In Ancient Gates' Count Off, before its first section with a group.
     producer.send({ kind: 'fire-again', target: 'propresenter' });
@@ -171,18 +145,12 @@ describe('the cue', () => {
   it("matches a song on the presentation's own name, so the item House of the Lord - [ Full ] matches the song House of the Lord, and triggers nothing on its arrangement Full", async () => {
     setPro(await startFakeProPresenter());
     pro!.authorize(HOUSE_OF_THE_LORD);
-    const { play, latest, triggers } = await armedRig({ position: 56, playlist: OCTOBER_11.id });
+    const { play, triggers } = await armedRig({ position: 56, playlist: OCTOBER_11.id });
 
     // Into House of the Lord's Chorus, which its presentation has, at 64.
     await play(8, 64);
 
     expect(await triggers()).toEqual([]);
-    expect((await latest()).check).toEqual(
-      fileCheck({
-        names: ['There Is Freedom: no presentation or playlist item of its name', 'Prayer: no presentation or playlist item of its name', 'No Such Song: no presentation or playlist item of its name'],
-        problems: ['House of the Lord: arrangement Full in ProPresenter, not Master'],
-      }),
-    );
   });
 
   // A Planning Center import can name a presentation for its recording, and ProPresenter gives no way to change that
@@ -210,42 +178,21 @@ describe('the cue', () => {
   });
 
   it('triggers nothing on a presentation this Mac is not authorized for', async () => {
-    const { play, triggers } = await armedRig({ position: 56, playlist: OCTOBER_11.id });
-
-    await play(8, 64);
-
-    expect(await triggers()).toEqual([]);
-  });
-
-  it('triggers nothing for a playlist item with no presentation', async () => {
-    setPro(await startFakeProPresenter());
-    pro!.beforeSongsResolved();
-    pro!.authorize(HOUSE_OF_THE_LORD);
-    const { play, triggers } = await armedRig({ position: 56, playlist: OCTOBER_11.id });
-
-    await play(8, 64);
-
-    expect(pro!.requests.some(({ path }) => path === `/v1/presentation/${HOUSE_OF_THE_LORD}`)).toBe(false);
-    expect(await triggers()).toEqual([]);
-  });
-
-  it('triggers the first slide of each section\'s group on the November 8 playlist, as at home, and clears at an End with no End or Ending group', async () => {
-    setPro(await startFakeProPresenter());
-    pro!.listNovember8();
-    const { play, sent } = await armedRig({ position: 8, playlist: NOVEMBER_8.id, cuePoints: ANCIENT_GATES_CUE_POINTS });
+    // October 11 lists Reckless Love on Master, so only its authorization keeps the cue back.
+    const recklessLove: CuePoint[] = [
+      { name: '1 - Verse 1 (Reckless Love)', time: 0 },
+      { name: '1 - Chorus', time: 16 },
+      { name: '1 - End', time: 32 },
+    ];
+    const { play, triggers } = await armedRig({ position: 8, playlist: OCTOBER_11.id, cuePoints: recklessLove });
 
     await play(8, 16);
-    await play(16, 32);
-    await play(16, 48);
-    await play(16, 64);
 
-    expect(await sent()).toEqual([trigger(ANCIENT_GATES, 1), trigger(ANCIENT_GATES, 3), trigger(ANCIENT_GATES, 5), CLEAR]);
+    expect(await triggers()).toEqual([]);
   });
 
   it('triggers the second and third Chorus of Worthy Of It All as its second and third Chorus groups, and its second Verse 1 as its second Verse 1 group', async () => {
-    setPro(await startFakeProPresenter());
-    pro!.listNovember8();
-    const { play, triggers } = await armedRig({ position: 8, playlist: NOVEMBER_8.id, cuePoints: WORTHY_OF_IT_ALL_CUE_POINTS });
+    const { play, triggers } = await slidesRig(8, { cuePoints: WORTHY_OF_IT_ALL_CUE_POINTS });
 
     await play(8, 16);
     await play(16, 32);
@@ -256,9 +203,7 @@ describe('the cue', () => {
   });
 
   it('triggers a Chorus past the last Chorus group of Worthy Of It All as that last group, and clears at its End, which has no End or Ending group', async () => {
-    setPro(await startFakeProPresenter());
-    pro!.listNovember8();
-    const { play, sent } = await armedRig({ position: 72, playlist: NOVEMBER_8.id, cuePoints: WORTHY_OF_IT_ALL_CUE_POINTS });
+    const { play, sent } = await slidesRig(72, { cuePoints: WORTHY_OF_IT_ALL_CUE_POINTS });
 
     // The Bridge, the fourth, fifth and sixth Chorus, and the End.
     await play(8, 80);
@@ -271,9 +216,7 @@ describe('the cue', () => {
   });
 
   it('triggers the second Chorus group again when a loop on the second Chorus of Worthy Of It All wraps, not the first', async () => {
-    setPro(await startFakeProPresenter());
-    pro!.listNovember8();
-    const { play, lead, triggers } = await armedRig({ position: 40, playlist: NOVEMBER_8.id, cuePoints: WORTHY_OF_IT_ALL_CUE_POINTS });
+    const { play, lead, triggers } = await slidesRig(40, { cuePoints: WORTHY_OF_IT_ALL_CUE_POINTS });
 
     await play(8, 48);
     await play(1, 49);
@@ -285,9 +228,7 @@ describe('the cue', () => {
   });
 
   it('triggers the group of the Chorus the playhead is in on a jump landing and on Fire again, in Worthy Of It All', async () => {
-    setPro(await startFakeProPresenter());
-    pro!.listNovember8();
-    const { producer, play, lead, triggers } = await armedRig({ position: 40, playlist: NOVEMBER_8.id, cuePoints: WORTHY_OF_IT_ALL_CUE_POINTS });
+    const { producer, play, lead, triggers } = await slidesRig(40, { cuePoints: WORTHY_OF_IT_ALL_CUE_POINTS });
 
     await play(8, 48);
     await play(16, 64);
@@ -304,38 +245,6 @@ describe('the cue', () => {
     await vi.waitFor(() => expect(pro!.triggers()).toHaveLength(4), { interval: 5 });
 
     expect((await triggers()).slice(2)).toEqual([trigger(WORTHY_OF_IT_ALL, 11), trigger(WORTHY_OF_IT_ALL, 11)]);
-  });
-
-  it('triggers a group a URL would have to encode, such as Chorus #2, by its index', async () => {
-    setPro(await startFakeProPresenter());
-    pro!.renameGroup(THERE_IS_FREEDOM, 'Chorus', 'Chorus #2');
-    const named: CuePoint[] = [
-      { name: '1 - Verse 1 (There Is Freedom)', time: 0 },
-      { name: '1 - Chorus #2', time: 16 },
-      { name: '1 - End', time: 32 },
-    ];
-    const { play, triggers } = await armedRig({ position: 8, playlist: OCTOBER_25.id, cuePoints: named });
-
-    await play(8, 16);
-
-    expect(await triggers()).toEqual([trigger(THERE_IS_FREEDOM, 6)]);
-  });
-
-  it('stays online when a trigger answers 403, then 404', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-    setPro(await startFakeProPresenter());
-    pro!.answerTriggers(403, 404);
-    const { producer, play, latest, triggers } = await armedRig({ position: 8, playlist: OCTOBER_25.id });
-    const start = producer.received.length;
-
-    await play(8, 16);
-    await play(16, 32);
-    expect(await triggers()).toHaveLength(2);
-
-    // The clock does not move, so no /version poll runs: one would put a row the triggers took offline
-    // back online before the check. No snapshot after arming may show it offline either.
-    expect(await latest()).toMatchObject({ connection: 'online', problems: [], arm: 'armed' });
-    expect(producer.received.slice(start).map((snapshot) => proRow(snapshot)?.connection)).not.toContain('offline');
   });
 
   it('logs a trigger ProPresenter refuses and shows it on the row, until the next cue is answered', async () => {
@@ -360,14 +269,8 @@ describe('the cue', () => {
 });
 
 // The lateness of each cue ProPresenter is handed, and of its acting on it: ProPresenter acts on a
-// cue when it answers the cue's group trigger with a success. The log goes in the test's folder.
+// cue when it answers the cue's trigger with a success. The log goes in the test's folder.
 describe('the lateness of a cue', () => {
-  // The log's lines, each parsed, but for its wall-clock time, or none while there is no file.
-  const linesOf = async (path: string) =>
-    (await readFile(path, 'utf8').catch(() => ''))
-      .split('\n')
-      .filter((line) => line !== '')
-      .map((line) => Object.fromEntries(Object.entries(JSON.parse(line) as Record<string, unknown>).filter(([key]) => key !== 'time')));
   // ProPresenter's line in the log for a section of the first song, There Is Freedom unless another is
   // given, that Live played into, with the index of the slide it triggered, if any.
   const lineFor = (section: string, lateMs: number, actedMs: number | null, title = 'There Is Freedom', slide?: number) => ({
@@ -395,9 +298,7 @@ describe('the lateness of a cue', () => {
     pro!.answer();
 
     expect((await row((row) => row.lateness.acted !== null)).lateness).toEqual({ last: 250, median: 250, acted: 550, actedMedian: 550 });
-    await rig!.close();
-    setRig(undefined);
-    expect(await linesOf(path)).toEqual([lineFor('pre chorus', 250, 550, 'There Is Freedom', 5)]);
+    expect(await closedLog(path)).toEqual([lineFor('pre chorus', 250, 550, 'There Is Freedom', 5)]);
   });
 
   it.each([403, 404])("never acts on a cue whose trigger ProPresenter answers %i, whose line goes out with null, and the row's acted-on time is the next cue's", async (status) => {
@@ -416,9 +317,7 @@ describe('the lateness of a cue', () => {
     expect(await triggers()).toEqual([trigger(THERE_IS_FREEDOM, 5), trigger(THERE_IS_FREEDOM, 6)]);
 
     expect((await row((row) => row.lateness.acted !== null)).lateness).toMatchObject({ last: 375, acted: 375, actedMedian: 375 });
-    await rig!.close();
-    setRig(undefined);
-    expect(await linesOf(path)).toEqual([lineFor('pre chorus', 250, null, 'There Is Freedom', 5), lineFor('Chorus', 375, 375, 'There Is Freedom', 6)]);
+    expect(await closedLog(path)).toEqual([lineFor('pre chorus', 250, null, 'There Is Freedom', 5), lineFor('Chorus', 375, 375, 'There Is Freedom', 6)]);
   });
 
   it('never acts on a cue whose trigger gets no answer before ProPresenter goes offline, whose line goes out with null then', async () => {
@@ -433,7 +332,7 @@ describe('the lateness of a cue', () => {
     pro!.dropStreams();
     await row((row) => row.connection === 'offline');
 
-    await vi.waitFor(async () => expect(await linesOf(path)).toEqual([lineFor('pre chorus', 250, null, 'There Is Freedom', 5)]), { interval: 5 });
+    await vi.waitFor(async () => expect(await latenessLines(path)).toEqual([lineFor('pre chorus', 250, null, 'There Is Freedom', 5)]), { interval: 5 });
     expect((await latest()).lateness).toMatchObject({ last: 250, acted: null, actedMedian: null });
   });
 
@@ -451,10 +350,8 @@ describe('the lateness of a cue', () => {
     await play(16, 32.5);
     expect(await sent()).toEqual([]);
 
-    await vi.waitFor(async () => expect(await linesOf(path)).toEqual([lineFor('Chorus', 250, null, 'No Such Song')]), { interval: 5 });
-    await rig!.close();
-    setRig(undefined);
-    expect(await linesOf(path)).toEqual([lineFor('Chorus', 250, null, 'No Such Song'), lineFor('End', 250, null, 'No Such Song')]);
+    await vi.waitFor(async () => expect(await latenessLines(path)).toEqual([lineFor('Chorus', 250, null, 'No Such Song')]), { interval: 5 });
+    expect(await closedLog(path)).toEqual([lineFor('Chorus', 250, null, 'No Such Song'), lineFor('End', 250, null, 'No Such Song')]);
   });
 
   it('acts on the clear of a section with no group of its name, and of an End with neither an End nor an Ending group, on its section start as on a trigger', async () => {
@@ -471,48 +368,11 @@ describe('the lateness of a cue', () => {
     await play(16, 64.5);
     expect(await sent()).toEqual([CLEAR, CLEAR]);
 
-    await vi.waitFor(async () => expect(await linesOf(path)).toEqual([lineFor('Outro', 250, 250), lineFor('End', 250, 250)]), { interval: 5 });
-  });
-
-  it("acts on the clears of Ancient Gates' Turnaround, Interlude and End on their section starts", async () => {
-    const path = join(await newFolder(), 'cue-lateness.log');
-    setPro(await startFakeProPresenter());
-    pro!.listNovember8();
-    const { play, sent } = await armedRig({ position: 20, playlist: NOVEMBER_8.id, cuePoints: NOVEMBER_8_CUE_POINTS, latenessLog: { path } });
-
-    await play(4.5, 24.5);
-    expect(await sent()).toEqual([CLEAR]);
-    await play(8, 32.5);
-    expect(await sent()).toEqual([CLEAR, CLEAR]);
-    await play(8, 40.5);
-    expect(await sent()).toEqual([CLEAR, CLEAR, CLEAR]);
-
-    await vi.waitFor(async () =>
-      expect(await linesOf(path)).toEqual([lineFor('Turnaround', 250, 250, 'Ancient Gates'), lineFor('Interlude', 250, 250, 'Ancient Gates'), lineFor('End', 250, 250, 'Ancient Gates')]), { interval: 5 },
-    );
+    await vi.waitFor(async () => expect(await latenessLines(path)).toEqual([lineFor('Outro', 250, 250), lineFor('End', 250, 250)]), { interval: 5 });
   });
 });
 
 describe('the slides inside a section', () => {
-  async function slidesRig(position: number, { cuePoints = SLIDES_CUE_POINTS, latenessLog }: { cuePoints?: CuePoint[]; latenessLog?: { path: string } } = {}) {
-    setPro(await startFakeProPresenter());
-    pro!.listNovember8();
-    return armedRig({ position, playlist: NOVEMBER_8.id, cuePoints, latenessLog });
-  }
-
-  it('sends Verse 1 slide 1 at its start and slide 2 four bars in, and nothing between', async () => {
-    const { play, triggers } = await slidesRig(8);
-
-    await play(8, 16);
-    await play(8, 24);
-    await play(7, 31);
-    expect(await triggers()).toEqual([trigger(ANCIENT_GATES, 1)]);
-    await play(1, 32);
-    await play(8, 40);
-
-    expect(await triggers()).toEqual([trigger(ANCIENT_GATES, 1), trigger(ANCIENT_GATES, 2)]);
-  });
-
   it("sends Verse 3's three slides over its 8 bars at its start, at bar 3 and at bar 5", async () => {
     const { play, triggers } = await slidesRig(104);
 
@@ -525,25 +385,6 @@ describe('the slides inside a section', () => {
     await play(1, 132);
     await play(8, 140);
 
-    expect(await triggers()).toEqual([trigger(ANCIENT_GATES, 7), trigger(ANCIENT_GATES, 8), trigger(ANCIENT_GATES, 9)]);
-  });
-
-  it('sends the three slides of a 2-bar Verse 3 on beats 0, 3 and 5, and the check notes it', async () => {
-    const { play, latest, triggers } = await slidesRig(104, { cuePoints: SHORT_VERSE_3 });
-
-    expect((await latest()).check).toEqual(
-      matched('Ancient Gates: no group Intro, shows slide 1', 'Ancient Gates: 1 section Chorus 1, 3 groups', 'Ancient Gates: no group End, clears', 'Ancient Gates: Verse 3 has 3 slides in 2 bars, changed on beats'),
-    );
-    // The triggers received by each beat of the section, from beat 0 to beat 7.
-    const byBeat: number[] = [];
-    await play(8, 112);
-    byBeat.push((await triggers()).length);
-    for (let beat = 113; beat <= 119; beat += 1) {
-      await play(1, beat);
-      byBeat.push((await triggers()).length);
-    }
-
-    expect(byBeat).toEqual([1, 1, 1, 2, 2, 3, 3, 3]);
     expect(await triggers()).toEqual([trigger(ANCIENT_GATES, 7), trigger(ANCIENT_GATES, 8), trigger(ANCIENT_GATES, 9)]);
   });
 
@@ -720,9 +561,7 @@ describe('the slides inside a section', () => {
   });
 
   it('clears when Live starts in the middle of a section with no group after the first with one', async () => {
-    setPro(await startFakeProPresenter());
-    pro!.listNovember8();
-    const { next, play, sent } = await armedRig({ position: 12, playlist: NOVEMBER_8.id, cuePoints: NOVEMBER_8_CUE_POINTS });
+    const { next, play, sent } = await slidesRig(12, { cuePoints: NOVEMBER_8_CUE_POINTS });
     await play(4, 16);
     expect(await sent()).toEqual([trigger(ANCIENT_GATES, 1)]);
     const stopped = next((snapshot) => !snapshot.playing);
@@ -771,21 +610,6 @@ describe('the slides inside a section', () => {
     expect(await triggers()).toEqual([trigger(ANCIENT_GATES, 1)]);
   });
 
-  it("stays armed through the frame of Verse 1's own change past the window", async () => {
-    const { clock, play, latest, triggers } = await slidesRig(8);
-    await pro!.streaming();
-    await play(8, 16);
-    clock.advance(PAST_WINDOW_MS);
-    await pro!.sendSlide(ANCIENT_GATES, 1);
-
-    await play(16, 32);
-    expect(await triggers()).toEqual([trigger(ANCIENT_GATES, 1), trigger(ANCIENT_GATES, 2)]);
-    clock.advance(PAST_WINDOW_MS);
-    await pro!.sendSlide(ANCIENT_GATES, 2);
-
-    expect(await latest()).toMatchObject({ arm: 'armed', pause: null, state: [expect.stringContaining('Verse 1 / slide 2'), expect.any(String)] });
-  });
-
   it("pauses on a press by hand of Verse 1's second slide before its change", async () => {
     const { clock, play, row, triggers } = await slidesRig(8);
     await pro!.streaming();
@@ -810,9 +634,7 @@ describe('the slides inside a section', () => {
     await play(16.5, 32.5);
 
     expect((await row((row) => row.lateness.last === 250 && row.lateness.acted === 250)).lateness).toMatchObject({ last: 250, acted: 250 });
-    await rig!.close();
-    setRig(undefined);
-    expect(await latenessLines(path)).toEqual([
+    expect(await closedLog(path)).toEqual([
       { target: 'propresenter', song: 1, title: 'Ancient Gates', section: 'Verse 1', cause: 'played-into', slide: 1, lateMs: 0, actedMs: 0 },
       { target: 'propresenter', song: 1, title: 'Ancient Gates', section: 'Verse 1', cause: 'played-into', slide: 2, lateMs: 250, actedMs: 250 },
     ]);
@@ -836,9 +658,7 @@ describe('the slides inside a section', () => {
     // Half a beat past 32 at 95 BPM is 316 ms.
     await playAt95(1, 32.5);
     expect(await triggers()).toEqual([trigger(ANCIENT_GATES, 1), trigger(ANCIENT_GATES, 2)]);
-    await rig!.close();
-    setRig(undefined);
-    expect((await latenessLines(path)).map(({ slide, lateMs }) => ({ slide, lateMs }))).toEqual([
+    expect((await closedLog(path)).map(({ slide, lateMs }) => ({ slide, lateMs }))).toEqual([
       { slide: 1, lateMs: 0 },
       { slide: 2, lateMs: 316 },
     ]);

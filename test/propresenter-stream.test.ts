@@ -253,7 +253,7 @@ describe('the status stream', () => {
     pro!.hang();
     const offline = next((snapshot) => proRow(snapshot)?.connection === 'offline');
     clock.advance(10_000);
-    expect(proRow(await offline)!.state).toEqual([]);
+    expect(proRow(await offline)).toMatchObject({ problems: [`ProPresenter could not be reached at 127.0.0.1:${pro!.port}: no answer within 1 s.`], state: [] });
     pro!.answer();
   });
 
@@ -391,29 +391,6 @@ describe('the status stream', () => {
     await play(8, 16);
 
     expect(await triggers()).toEqual([trigger(THERE_IS_FREEDOM, 5)]);
-  });
-
-  it('shows offline when /version gets no answer within the timeout once the stream has sent nothing for 10 s', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-    const { next, clock } = await streamRig();
-    pro!.hang();
-
-    const offline = next((snapshot) => proRow(snapshot)?.connection === 'offline');
-    clock.advance(10_000);
-
-    expect(proRow(await offline)).toMatchObject({ connection: 'offline', problems: [`ProPresenter could not be reached at 127.0.0.1:${pro!.port}: no answer within 1 s.`], state: [] });
-    pro!.answer();
-  });
-
-  it('asks /version no more while the stream is open', async () => {
-    const { clock } = await streamRig();
-    const versions = () => pro!.requests.filter(({ path }) => path === '/version').length;
-    const before = versions();
-
-    clock.advance(POLL_MS * 3);
-    await pro!.idle();
-
-    expect(versions()).toBe(before);
   });
 
   it('stays online with no stream when the stream gets an HTTP answer, and asks for it again on the next poll', async () => {

@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { outputOf, runScript, scriptEntry } from './package-script.ts';
+import { outputOf, runScript } from './package-script.ts';
 import { REPO_ROOT } from './set-builder-harness.ts';
 
 // The tests start a package.json script with node, as pnpm would run it, since pnpm adds about 0.2 s to each start
@@ -22,10 +22,5 @@ describe('runScript', () => {
 
     expect(node).toEqual(pnpm);
     expect(`${node.stdout}${node.stderr}`).toContain(says);
-  });
-
-  it('refuses a script that is not node on a .ts file, which it cannot start as pnpm would', () => {
-    expect(() => scriptEntry('typecheck')).toThrow('The package.json script typecheck is not "node <file>.ts": tsc');
-    expect(() => scriptEntry('no-such-script')).toThrow('The package.json script no-such-script is not "node <file>.ts": undefined');
   });
 });

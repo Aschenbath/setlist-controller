@@ -1,3 +1,4 @@
+import { isObject } from '../shared/set-manifest.ts';
 import type { FlagsStatus } from '../shared/setup.ts';
 
 // The server's feature flags, under the flag contract of eng-pipeline#87: one registry in code, one
@@ -63,8 +64,4 @@ export function readFlags<const Registry extends readonly FlagDefinition[]>(feat
       problems: [...problems],
     }),
   };
-}
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }

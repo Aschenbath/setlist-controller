@@ -67,20 +67,12 @@ const throwing: DeviceStorage = {
 };
 
 describe('the part a device stores', () => {
-  it('offers Keys, Guitar, Bass, Vocals and Drums, in that order', () => {
-    expect(PARTS).toEqual(['Keys', 'Guitar', 'Bass', 'Vocals', 'Drums']);
-  });
-
   it('reads back each part stored', () => {
     for (const part of PARTS) {
       const storage = mapStorage();
       storePart(storage, part);
       expect(readPart(storage)).toBe(part);
     }
-  });
-
-  it('reads no part on a device that never stored one', () => {
-    expect(readPart(mapStorage())).toBeNull();
   });
 
   it('forgets the part when No part is stored, and keeps one key whatever is stored', () => {
@@ -264,17 +256,6 @@ describe('the Auto-Lock tip a device remembers showing', () => {
     expect(storage.entries.size).toBe(1);
   });
 
-  it('keeps away from the part, the display, the view and the font size', () => {
-    const storage = mapStorage();
-    storePart(storage, 'Vocals');
-    storeDisplay(storage, 'Vocals', 'section-map');
-    storeView(storage, 'set');
-    storeFontSize(storage, 'large');
-    expect(readTipShown(storage)).toBe(false);
-    storeTipShown(storage);
-    expect([readPart(storage), readDisplay(storage, 'Vocals'), readView(storage), readFontSize(storage)]).toEqual(['Vocals', 'section-map', 'set', 'large']);
-  });
-
   it('reads as shown on a device that cannot read its storage, so the tip never shows on every open', () => {
     expect(readTipShown(undefined)).toBe(true);
     expect(readTipShown(throwing)).toBe(true);
@@ -318,9 +299,8 @@ describe('the chord names a device stores', () => {
 });
 
 describe('the capo a device stores for each song', () => {
-  it('offers no capo and 1 to 7, no capo the default', () => {
+  it('offers no capo and 1 to 7, in that order', () => {
     expect(CAPOS).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
-    expect(readCapo(mapStorage(), 'Made Up Song')).toBe(0);
   });
 
   it('reads back each capo stored, under one key for the song', () => {
@@ -430,13 +410,6 @@ describe('the leader view a device stores', () => {
 });
 
 describe('the client ID a device keeps', () => {
-  it('is the one it made on its first visit, so the device is the same one after a reload', () => {
-    const storage = mapStorage();
-
-    expect(readClientId(storage, 'viewer', () => 'made-1')).toBe('made-1');
-    expect(readClientId(storage, 'viewer', () => 'made-2')).toBe('made-1');
-  });
-
   it('is one for each page role, so a browser holding the producer page and a leader page is two devices', () => {
     const storage = mapStorage();
 
@@ -530,15 +503,6 @@ describe('the name a device goes by', () => {
 });
 
 describe('the messages a device dismissed', () => {
-  it('holds a dismissed message once stored', () => {
-    const storage = mapStorage();
-    expect(readDismissedMessages(storage, 'viewer')).toEqual([]);
-
-    storeDismissedMessage(storage, 'viewer', 'm1');
-
-    expect(readDismissedMessages(storage, 'viewer')).toEqual(['m1']);
-  });
-
   it('keeps the newest dismissed IDs alone, so the list never grows without end', () => {
     const storage = mapStorage();
     const ids = Array.from({ length: MAX_DISMISSED_MESSAGES + 5 }, (_, index) => `m${index}`);

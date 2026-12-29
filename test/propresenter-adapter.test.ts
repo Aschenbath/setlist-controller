@@ -56,8 +56,6 @@ afterEach(async () => {
 async function startRig(label: string, requestTimeoutMs = 15_000) {
   vi.spyOn(console, 'error').mockImplementation(() => {});
   const streams = new Set<ServerResponse>();
-  let triggerDelay = 0;
-  let presentationDelay = 0;
   let delayFor: (path: string) => number | undefined = () => undefined;
   let statusFor: (path: string) => number | undefined = () => undefined;
   const triggers: string[] = [];
@@ -77,7 +75,7 @@ async function startRig(label: string, requestTimeoutMs = 15_000) {
     const send = (status: number, body?: unknown) =>
       setTimeout(
         () => (body === undefined ? response.writeHead(status).end() : response.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body))),
-        delayFor(path) ?? (path.includes('/trigger') ? triggerDelay : /^\/v1\/presentation\/[AB]$/.test(path) ? presentationDelay : 0),
+        delayFor(path) ?? 0,
       );
     const status = statusFor(path);
     if (status !== undefined) return send(status);
@@ -120,17 +118,13 @@ async function startRig(label: string, requestTimeoutMs = 15_000) {
   await target.pick?.('P', SET);
   await target.check(SET);
   await sleep(20);
-  const slide = async (current: string | null, next: string | null = null) => {
-    const frame = { url: 'status/slide', data: { current: current === null ? null : { text: current }, next: next === null ? null : { text: next } } };
-    for (const stream of streams) stream.write(`${JSON.stringify(frame)}\r\n\r\n`);
+  const write = async (data: { current: object | null; next: object | null }) => {
+    for (const stream of streams) stream.write(`${JSON.stringify({ url: 'status/slide', data })}\r\n\r\n`);
     await sleep(15);
   };
+  const slide = (current: string | null, next: string | null = null) => write({ current: current === null ? null : { text: current }, next: next === null ? null : { text: next } });
   // A frame whose slides carry a UUID, as the real stream's do.
-  const slideWithUuid = async (current: { text: string; uuid: string }, next: { text: string; uuid: string }) => {
-    const frame = { url: 'status/slide', data: { current, next } };
-    for (const stream of streams) stream.write(`${JSON.stringify(frame)}\r\n\r\n`);
-    await sleep(15);
-  };
+  const slideWithUuid = (current: { text: string; uuid: string }, next: { text: string; uuid: string }) => write({ current, next });
   return {
     target,
     clock,
@@ -141,8 +135,6 @@ async function startRig(label: string, requestTimeoutMs = 15_000) {
     slideWithUuid,
     streams: () => streams.size,
     triggers: () => [...triggers],
-    delayTriggers: (ms: number) => (triggerDelay = ms),
-    delayPresentations: (ms: number) => (presentationDelay = ms),
     setDelayFor: (f: (path: string) => number | undefined) => (delayFor = f),
     setStatusFor: (f: (path: string) => number | undefined) => (statusFor = f),
     drop: () => {
@@ -159,7 +151,7 @@ async function startRig(label: string, requestTimeoutMs = 15_000) {
 
 it("never pauses when a song's End trigger and the next song's first trigger go out in one move, and the second trigger's frame comes late", async () => {
   rig = await startRig('two-triggers');
-  rig.delayTriggers(60);
+  rig.setDelayFor((path) => (path.includes('/trigger') ? 60 : undefined));
   rig.target.cue(cue(1, 'Song A', 'end', 'End'));
   rig.target.cue(cue(2, 'Song B', 0, 'Verse 1'));
   await sleep(20);
@@ -172,7 +164,7 @@ it("never pauses when a song's End trigger and the next song's first trigger go 
 
 it("never pauses on the next song's first trigger alone, its frame as late", async () => {
   rig = await startRig('one-trigger');
-  rig.delayTriggers(60);
+  rig.setDelayFor((path) => (path.includes('/trigger') ? 60 : undefined));
   rig.target.cue(cue(2, 'Song B', 0, 'Verse 1'));
   await sleep(100);
   rig.clock.advance(1500);
@@ -319,7 +311,7 @@ it("never pauses on a Next slide's late frame past the window while a cue's trig
 // answered before the trigger's own frame comes, which shows the slide the clear has since blanked.
 it("keeps the row's slide text blank after a Clear slide pressed while a cue's trigger is out, when the trigger's frame comes after the clear", async () => {
   rig = await startRig('clear-while-trigger-out');
-  rig.delayTriggers(60);
+  rig.setDelayFor((path) => (path.includes('/trigger') ? 60 : undefined));
   rig.target.cue(cue(1, 'Song A', 1, 'Chorus'));
   await rig.target.runButton!('clear');
   await sleep(30);
@@ -374,7 +366,7 @@ it('shows no line for a press ProPresenter answers after a later cue was handed'
 
 it('leaves the reconnected ProPresenter online with its stream when a trigger sent before the stream dropped times out after the reconnect', async () => {
   rig = await startRig('stale-request', 200);
-  rig.delayTriggers(800);
+  rig.setDelayFor((path) => (path.includes('/trigger') ? 800 : undefined));
   rig.target.cue(cue(1, 'Song A', 0, 'Verse 1'));
   await sleep(15);
   rig.drop();
@@ -394,7 +386,7 @@ it('leaves the reconnected ProPresenter online with its stream when a trigger se
 
 it('keeps the last read of the picked playlist when going offline cuts off a read of its presentations', async () => {
   rig = await startRig('aborted-read');
-  rig.delayPresentations(80);
+  rig.setDelayFor((path) => (/^\/v1\/presentation\/[AB]$/.test(path) ? 80 : undefined));
   const checked = rig.target.check(SET);
   await sleep(15);
   rig.drop();

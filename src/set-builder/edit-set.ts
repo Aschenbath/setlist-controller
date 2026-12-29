@@ -11,10 +11,11 @@ import { orderWarnings } from './order-lines.ts';
 import { extractLiveEdits } from './live-edits.ts';
 import { PROPRESENTER_AGAIN_MS, PROPRESENTER_TIMEOUT_MS } from './propresenter.ts';
 import { isKey, KEY_GRAMMAR, sameKey, songFolderParts, songNoteKey } from './pads.ts';
-import { readRecipe, readStemMapParts, updateRecipe, type RecipeSong, type RecipeSongChart, type SetRecipe, type StemMapParts } from './recipe.ts';
+import { sameName } from './name-rule.ts';
+import { oneLine, readRecipe, readStemMapParts, updateRecipe, type RecipeSong, type SetRecipe, type StemMapParts } from './recipe.ts';
 import { remakeCues } from './remake-cues.ts';
 import { readKey } from '../shared/transpose.ts';
-import { buildManifest, writeSetManifest } from './set-manifest.ts';
+import { buildManifest, writeJsonAtomic } from './set-manifest.ts';
 import { songTitle } from './song.ts';
 import { padAfterLast } from './timeline.ts';
 
@@ -139,9 +140,6 @@ export async function editSet(options: EditOptions): Promise<EditResult> {
   }
 
   const outputRoot = dirname(folder);
-  const charts: (RecipeSongChart | undefined)[] = planned.songs.map((song) =>
-    song.chartText === undefined ? undefined : { ...(song.chartKey === undefined ? {} : { chartKey: song.chartKey }), chartText: song.chartText },
-  );
 
   // Each song's order as the plan build read it. The new recipe records every one, but an untouched song keeps the flags
   // Live saved: its order flags only a section the old set never held, one an overlap this edit takes away had cut.
@@ -162,19 +160,17 @@ export async function editSet(options: EditOptions): Promise<EditResult> {
     orders,
     pads: recipe.pads,
     ...(options.voice === undefined ? {} : { voice: options.voice }),
-    recipe: {
-      ...(recipe.stemMapPath === undefined ? {} : { stemMapPath: recipe.stemMapPath }),
-      ...(recipe.setManifest === undefined ? {} : { setManifest: recipe.setManifest }),
-      ...(recipe.showFolder === undefined ? {} : { showFolder: recipe.showFolder }),
-      ...(recipe.plan === undefined ? {} : { plan: recipe.plan }),
-      ...(recipe.lights === undefined ? {} : { lights: recipe.lights }),
-      charts,
-    },
+    recipe: { ...recipe, charts: planned.songs },
     liveEdits: {
       edits: liveEdits,
       untouched: planned.untouched,
       boundary: planned.boundary,
-      uncut: new Set([...planned.untouched].flatMap(([next, old]) => (cutsEnding(recipe, old) && !cutsEnding(planned, next) ? [next] : []))),
+      uncut: new Map(
+        [...planned.untouched].flatMap(([next, old]) => {
+          const cut = overlapAfter(recipe, old);
+          return cut !== undefined && overlapAfter(planned, next) === undefined ? [[next, cut] as const] : [];
+        }),
+      ),
       oldStarts: new Map(recipe.songs.map((song, index) => [index + 1, song.start])),
     },
   });
@@ -184,7 +180,7 @@ export async function editSet(options: EditOptions): Promise<EditResult> {
   // saved, which its order may no longer say.
   const songs = built.songs.map((song, index) => (planned.untouched.has(index + 1) ? withoutOrder(song) : song));
 
-  const manifestProblem = await writeManifest(recipe, buildManifest(built.songs, charts, built.durations));
+  const manifestProblem = await writeManifest(recipe, buildManifest(built.songs, planned.songs, built.durations));
 
   let lightsLines: string[] = [];
   let lightsProblem: string | undefined;
@@ -229,7 +225,7 @@ export async function editSet(options: EditOptions): Promise<EditResult> {
 // The set manifest the recipe names, written; the problem when it cannot be.
 async function writeManifest(recipe: SetRecipe, manifest: SetManifest): Promise<string | undefined> {
   if (recipe.setManifest === undefined) return undefined;
-  const err = await writeSetManifest(recipe.setManifest, manifest).then(() => undefined, oneLine);
+  const err = await writeJsonAtomic(recipe.setManifest, manifest).then(() => undefined, oneLine);
   if (err === undefined) return undefined;
   return `The set is updated, but the set manifest ${recipe.setManifest} cannot be written: ${err}. The chart view still shows the last manifest's charts.`;
 }
@@ -268,6 +264,11 @@ type PlannedEdit = {
   warnings: string[];
 };
 
+// The untouched map of an edit whose `next` songs hold the old entry of every song it leaves alone.
+function untouchedSongs(old: Omit<RecipeSong, 'start'>[], next: Omit<RecipeSong, 'start'>[]): Map<number, number> {
+  return new Map(next.flatMap((song, index) => (old.includes(song) ? [[index + 1, old.indexOf(song) + 1] as const] : [])));
+}
+
 async function planEdit(recipe: SetRecipe, action: Exclude<EditAction, { kind: 'cues' }>): Promise<{ ok: true } & PlannedEdit | { ok: false; problems: string[] }> {
   const { songs, transitions } = recipe;
 
@@ -279,16 +280,20 @@ async function planEdit(recipe: SetRecipe, action: Exclude<EditAction, { kind: '
     const [replacement] = matched.matches;
     if (!replacement || !replacement.ok) return { ok: false, problems: [replacement?.problem ?? `"${action.replacement}" matched no song.`] };
     const nextSongs = songs.map((song, index) => (index + 1 === target.position ? { folder: replacement.folder, title: songTitle(replacement.folder) } : song));
-    const untouched = new Map<number, number>();
-    for (let position = 1; position <= songs.length; position++) {
-      if (position !== target.position) untouched.set(position, position);
-    }
     const nextTransitions = { ...transitions };
+    const old = songs[target.position - 1]!;
+    // The section an overlap names is the old song's: another song overlaps from its Ending.
+    const overlap = nextTransitions[target.position];
+    const named = overlap?.type === 'overlap' && !sameName(old.title, songTitle(replacement.folder)) ? overlap.from : undefined;
+    if (named !== undefined) nextTransitions[target.position] = { type: 'overlap' };
     const warnings =
-      replacement.folder === songs[target.position - 1]!.folder
+      replacement.folder === old.folder
         ? [`Song ${target.position} is rebuilt from ${replacement.folder} in the library, so its locators and clip gains start as the library has them.`]
-        : padKeyWarnings(nextTransitions, nextSongs, target.position, true);
-    return { ok: true, songs: nextSongs, transitions: nextTransitions, untouched, boundary: boundaryBefore(target.position, { transitions, count: songs.length }, { transitions: nextTransitions, count: nextSongs.length }), warnings };
+        : [
+            ...(named === undefined ? [] : [`The overlap after song ${target.position} started on ${named} of ${old.title}, and now starts on the Ending of ${songTitle(replacement.folder)}.`]),
+            ...padKeyWarnings(nextTransitions, nextSongs, target.position, true),
+          ];
+    return { ok: true, songs: nextSongs, transitions: nextTransitions, untouched: untouchedSongs(songs, nextSongs), boundary: boundaryBefore(target.position, { transitions, count: songs.length }, { transitions: nextTransitions, count: nextSongs.length }), warnings };
   }
 
   if (action.kind === 'add') {
@@ -307,11 +312,7 @@ async function planEdit(recipe: SetRecipe, action: Exclude<EditAction, { kind: '
       const position = Number(key);
       nextTransitions[position >= at ? position + 1 : position] = transition;
     }
-    const untouched = new Map<number, number>();
-    for (let oldPos = 1; oldPos <= songs.length; oldPos++) {
-      untouched.set(oldPos >= at ? oldPos + 1 : oldPos, oldPos);
-    }
-    return { ok: true, songs: nextSongs, transitions: nextTransitions, untouched, boundary: boundaryBefore(at, { transitions, count: songs.length }, { transitions: nextTransitions, count: nextSongs.length }), warnings: padKeyWarnings(nextTransitions, nextSongs, at) };
+    return { ok: true, songs: nextSongs, transitions: nextTransitions, untouched: untouchedSongs(songs, nextSongs), boundary: boundaryBefore(at, { transitions, count: songs.length }, { transitions: nextTransitions, count: nextSongs.length }), warnings: padKeyWarnings(nextTransitions, nextSongs, at) };
   }
 
   if (action.kind === 'key') return planKey(recipe, action);
@@ -332,16 +333,11 @@ async function planEdit(recipe: SetRecipe, action: Exclude<EditAction, { kind: '
     if (nextPos === nextSongs.length && transition.type !== 'pad') continue;
     nextTransitions[nextPos] = transition;
   }
-  const untouched = new Map<number, number>();
-  for (let oldPos = 1; oldPos <= songs.length; oldPos++) {
-    if (oldPos === target.position) continue;
-    untouched.set(oldPos > target.position ? oldPos - 1 : oldPos, oldPos);
-  }
   return {
     ok: true,
     songs: nextSongs,
     transitions: nextTransitions,
-    untouched,
+    untouched: untouchedSongs(songs, nextSongs),
     boundary: boundaryBefore(target.position, { transitions, count: songs.length }, { transitions: nextTransitions, count: nextSongs.length }),
     warnings: padKeyWarnings(nextTransitions, nextSongs, target.position),
   };
@@ -371,7 +367,6 @@ async function planKey(recipe: SetRecipe, action: Extract<EditAction, { kind: 'k
   // The song as the plan keeps it: its chart and its order, without its start, which the build places again, or its old
   // shift.
   const kept: Omit<RecipeSong, 'start'> = { folder: song.folder, title: song.title, ...(song.chartText === undefined ? {} : { ...(song.chartKey === undefined ? {} : { chartKey: song.chartKey }), chartText: song.chartText }), ...(song.order === undefined ? {} : { order: song.order }) };
-  const everyOther = (except?: number) => new Map(songs.flatMap((_, index) => (index + 1 === except ? [] : [[index + 1, index + 1] as const])));
   const padWarnings = typedPads(transitions, position, position === songs.length).map(
     ({ at, key }) => `The pad after song ${at} keeps its own key, ${key}, and ${song.title} is now in ${wanted}.`,
   );
@@ -383,7 +378,7 @@ async function planKey(recipe: SetRecipe, action: Extract<EditAction, { kind: 'k
       ok: true,
       songs: nextSongs,
       transitions: { ...transitions },
-      untouched: everyOther(position),
+      untouched: untouchedSongs(songs, nextSongs),
       boundary: boundaryBefore(position, placed, placed),
       warnings: [`Song ${position} is now ${native.folder}, the library's own ${wanted}.`, ...padWarnings],
     };
@@ -401,7 +396,7 @@ async function planKey(recipe: SetRecipe, action: Extract<EditAction, { kind: 'k
             ? [`Song ${position} is shifted ${Math.abs(semitones)} semitones, which can sound unnatural. Check it in Live before the service.`]
             : []),
         ];
-  return { ok: true, songs: nextSongs, transitions: { ...transitions }, untouched: everyOther(), boundary: new Set(), warnings: [...warnings, ...padWarnings] };
+  return { ok: true, songs: nextSongs, transitions: { ...transitions }, untouched: untouchedSongs(songs, nextSongs).set(position, position), boundary: new Set(), warnings: [...warnings, ...padWarnings] };
 }
 
 // The most semitones a pitch shift takes before the edit warns that it can sound unnatural.
@@ -469,15 +464,12 @@ function placedType({ transitions, count }: PlacedSet, position: number): Transi
   return (position === count ? padAfterLast(transitions[position]) : transitions[position])?.type ?? 'gap';
 }
 
-// Whether song `position` of the set hands off by an overlap, which cuts its sections from its Ending on.
-function cutsEnding({ songs, transitions }: { songs: readonly unknown[]; transitions: Partial<Record<number, Transition>> }, position: number): boolean {
-  return placedType({ transitions, count: songs.length }, position) === 'overlap';
+// The overlap song `position` of the set hands off by, which cuts its sections from its start on, or undefined.
+function overlapAfter({ songs, transitions }: { songs: readonly unknown[]; transitions: Partial<Record<number, Transition>> }, position: number): Extract<Transition, { type: 'overlap' }> | undefined {
+  const transition = transitions[position];
+  return position < songs.length && transition?.type === 'overlap' ? transition : undefined;
 }
 
 function listedSongs(songs: RecipeSong[]): string {
   return songs.map((song, index) => `\n  ${index + 1}. ${song.title} (${song.folder})`).join('');
-}
-
-function oneLine(error: unknown): string {
-  return (error instanceof Error ? error.message : String(error)).replace(/\s*\n\s*/g, ' ');
 }

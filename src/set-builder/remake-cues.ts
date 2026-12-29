@@ -1,6 +1,5 @@
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import { parseSet } from '../server/set-parser.ts';
 import type { SongDurations } from '../shared/set-manifest.ts';
 import type { Song as SetSong } from '../shared/snapshot.ts';
 import { child, childElements, replaceListItems, valueOf, writeAls, type AlsDocument, type Element } from './als.ts';
@@ -9,7 +8,7 @@ import { replaceFolder, speakCues } from './build-set.ts';
 import { cueProjectFile, placeCues } from './cue-clips.ts';
 import type { Voice } from './cue-voice.ts';
 import { meterCodeAt, timeSignature, type Meter } from './meter.ts';
-import { setDurations } from './set-durations.ts';
+import { setDurations, setSongs } from './set-durations.ts';
 import { arrangerAutomation, mainEnvelope } from './song.ts';
 import { cuesTrack, padTrack } from './template.ts';
 import { bpmAt, tempoPoints } from './tempo.ts';
@@ -39,8 +38,7 @@ export async function remakeCues(
   const liveSet = child(set.root, 'LiveSet');
   const track = cuesTrack(liveSet);
   if (!track) return { ok: false, problem: NO_CUES_TRACK };
-  const locators = childElements(child(liveSet, 'Locators', 'Locators'), 'Locator');
-  const { songs } = parseSet(locators.map((locator) => ({ name: valueOf(locator, 'Name'), time: Number(valueOf(locator, 'Time')) })));
+  const songs = setSongs(liveSet);
   const early = songs.findIndex((song, index) => index > 0 && startOf(song) < startOf(songs[index - 1]!));
   if (early !== -1) return { ok: false, problem: outOfOrder(songs[early]!.number, songs[early - 1]!.number) };
 
@@ -59,7 +57,7 @@ export async function remakeCues(
   // Each cue in the next slot that holds no clip of another kind, so slot by slot as the build fills them.
   const slots = childElements(slotList(track), 'ClipSlot').length;
   const cues = spoken.cues.map((cue, index) => ({ ...cue, slot: free[index] ?? slots + index - free.length }));
-  placeCues(liveSet, cues, shape, { projectFolder: folder });
+  placeCues(liveSet, cues, shape, folder);
 
   await replaceFolder(folder, async (into) => {
     await writeAls(join(into, `${name}.als`), set);

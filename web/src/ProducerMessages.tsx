@@ -3,6 +3,7 @@ import type { DeviceCommand } from '../../src/shared/command.ts';
 import { ROLE_LABELS, type Device } from '../../src/shared/devices.ts';
 import { MAX_MESSAGE_TEXT, MESSAGE_PRESETS, messageText, type ActiveMessage, type MessageTarget } from '../../src/shared/messages.ts';
 import { clockTime } from './clock-time.ts';
+import { RowButton } from './ConnectionsPanel.tsx';
 
 // The producer's messages to the band, above the Devices panel. A quick message sends at once to the
 // devices picked under Send to, so the producer types nothing mid-song. Then the text box, who the
@@ -48,9 +49,7 @@ export function ProducerMessages({
       <h2 id="messages">Message the band</h2>
       <div className="message-presets" role="group" aria-label="Quick messages">
         {MESSAGE_PRESETS.map((preset) => (
-          <button key={preset} type="button" className={buttonClass(reachable)} disabled={!reachable} onClick={() => to !== null && send({ kind: 'message', text: preset, to })}>
-            {preset}
-          </button>
+          <RowButton key={preset} label={preset} enabled={reachable} onClick={() => to !== null && send({ kind: 'message', text: preset, to })} />
         ))}
       </div>
       <label className="message-text-field">
@@ -89,21 +88,16 @@ export function ProducerMessages({
           ))}
       </fieldset>
       <div className="message-actions">
-        <button
-          type="button"
-          className={buttonClass(sendable)}
-          disabled={!sendable}
+        <RowButton
+          label="Send"
+          enabled={sendable}
           onClick={() => {
             if (kept === null || to === null) return;
             send({ kind: 'message', text: kept, to });
             setText('');
           }}
-        >
-          Send
-        </button>
-        <button type="button" className={buttonClass(connected)} disabled={!connected} onClick={() => send({ kind: 'clear-messages' })}>
-          Clear messages
-        </button>
+        />
+        <RowButton label="Clear messages" enabled={connected} onClick={() => send({ kind: 'clear-messages' })} />
       </div>
       {activeMessages.length === 0 ? (
         <p className="status">No active message.</p>
@@ -139,8 +133,6 @@ function targetLine(to: MessageTarget, labels: { client: string; label: string }
   if (unlisted > 0) named.push(`${unlisted} ${unlisted === 1 ? 'device' : 'devices'} no longer listed`);
   return `To ${named.join('; ')}`;
 }
-
-const buttonClass = (available: boolean) => (available ? 'connection-button' : 'connection-button unavailable');
 
 // Every device but the producer page's own, in the Devices panel's order, labelled as deviceLabels
 // labels it.

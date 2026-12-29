@@ -8,46 +8,30 @@
 #   python3 scripts/eos/record-eos-fixtures.py --lights-confirm-off test/fixtures/eos
 #   python3 scripts/eos/record-eos-fixtures.py --lights-again test/fixtures/eos
 #   python3 scripts/eos/record-eos-fixtures.py --lights-chain test/fixtures/eos
+#   python3 scripts/eos/record-eos-fixtures.py --follow test/fixtures/eos
 #
-# Without a --lights flag, needs the test show from build-eos-test-show.py in cue list 1 of the show
-# open in Eos on this Mac, in Live. Connects to TCP 3032 with OSC 1.0 packet-length framing, runs each scenario, and
-# writes one JSON file per scenario. The last scenario waits up to 15 minutes for a cue fired by hand at the console.
-# When no fire comes in that wait, it leaves fire-by-hand.json as it was, prints NO FIRE SEEN, and exits non-zero.
+# What each flag records is in --help and in test/fixtures/eos/README.md. This is what each run needs and changes. All
+# of them connect to Eos on this Mac, which must be in Live.
 #
-# --edge-cases records only the scenarios setlist-controller#259 added, and writes no other file: the ping, the
-# connect with no active cue, a Go on the last cue, a Back on the first cue, and a Back during a fade then a Go. None
-# waits for the console.
+# No flag, --edge-cases, --before-wrap and --wrap run on the test show from build-eos-test-show.py, in cue list 1 of
+# the open show. With no flag, the last scenario waits up to 15 minutes for a cue fired by hand at the console.
+# --before-wrap needs Go From Last and Back From First not set to Wrap. It records, renumbers and deletes cues 1/9 and
+# 1/11, links and unlinks 1/4, and makes a temporary cue list 99, which it deletes. --wrap needs both set to Wrap by
+# hand.
 #
-# --before-wrap and --wrap record only the scenarios setlist-controller#286 added, each writing no other file, and
-# each stops before it reads or sends anything unless the command line reads LIVE. --before-wrap runs with cue list 1's
-# Go From Last and Back From First not set to Wrap: it reads cue list 1's properties, records, renumbers and deletes
-# cue 1/9 on the command line, then 1/11 the same way while subscribed to notifies, links cue 1/4 to a cue in a
-# temporary cue list 99, and fires a cue by number as a follow in list 99 is due to fire it. It ends with list 1 as
-# it started and no list 99. --wrap runs after Nick has set both to Wrap by hand: it reads the properties again,
-# then records a Go on the last cue and a Back on the first.
+# --follow needs cue list 99 as the README builds it, under "Follows and links": 99/1 follow 1 s; 99/2 follow 1 s, link
+# 99/4; 99/3 plain; 99/4 hang 1 s; 99/5 follow 1 s, link 99/3. Each cue has a 1 s fade.
 #
-# --lights, --lights-confirm-off and --lights-again record only the scenarios setlist-controller#498 added, what the
-# lights step of the set build (setlist-controller#247) sends, and write no other file. They do not run on the test
-# show above. They run on a test copy of the church show, a copy of the show file whose file name holds "Colour test",
-# open in Eos in Live: cue list 1 with cues 1, 11, 22, 35 and 36 and no cue 22.5 or 23, RGB fixtures on channels 1 to
-# 3 and 16 to 18, and a dimmer on channel 24. Each reads the open show's path first, and again before each scenario,
-# and sends nothing else unless the command line reads LIVE and the file name holds "Colour test". They change the
-# test copy: colours in cues 1/1, 1/11 and 1/22, the label of 1/1, and --lights saves the show, which Eos writes as a
-# new file. --lights runs with Record Confirm on, as the church show has it. --lights-confirm-off runs after Nick has
-# turned Record Confirm off by hand, and records the Record Only alone. Each of the two stops when Eos answers the
-# Record Only the other way. --lights-again runs after them with Record Confirm on or off: a Record Only of the colour
-# a cue already holds, a Record Only of a new colour while subscribed, each with the cue read before and after, and a
-# Copy To onto cue 1/22.5, which it deletes.
-#
-# --lights-chain records only the scenarios setlist-controller#508 added, on the same test copy and behind the same
-# guard: a song cue that runs on into the next cue. It stops before it writes anything unless cue 1/22 has no link,
-# follow or hang and there is no cue 1/23. It gives 1/22 a follow of 3 s, then records a Go To Cue in no time onto it,
-# the lights step's own commands on it, a fire by number, a Copy To onto 1/23 and a fire with the copy in the list,
-# then the same Go To Cue with a hang of 2 s. It takes the follow, the hang and the copy away again, whichever
-# scenario stopped it, reads the list to show that, and does not save. Each Go To Cue and each fire of 1/22 shows on
-# the lights, and the fires run on into 1/35 or the copy.
+# The --lights flags run on a test copy of the church show, whose file name holds "Colour test": cue list 1 with cues
+# 1, 11, 22, 35 and 36 and no cue 22.5 or 23, RGB fixtures on channels 1 to 3 and 16 to 18, and a dimmer on channel 24.
+# They send nothing but a read of the show's path to any other show. They change the copy: colours in cues 1/1, 1/11
+# and 1/22, and the label of 1/1.
+#   --lights              Record Confirm on, as the church show has it. Saves the show, which Eos writes as a new file.
+#   --lights-confirm-off  after --lights, with Record Confirm turned off by hand.
+#   --lights-again        after both, with Record Confirm on or off. Adds cue 1/22.5, then deletes it.
+#   --lights-chain        cue 1/22 with no link, follow or hang. Gives it a follow, a hang and a copy at 1/23, takes
+#                         them away again, and does not save. It shows on the lights, and runs on into 1/35.
 import argparse, json, os, socket, struct, sys, time
-sys.path.insert(0, os.path.dirname(__file__))
 from eososc import msg, parse
 
 EOS_VERSION = "3.3.10 (ETCnomad, macOS)"
@@ -258,6 +242,15 @@ FIRST_SONG = 1  # the first song cue of cue list 1
 LATER_CUES = (11, 22, 35, 36)  # the two other song cues, then the two cues after them
 TEAL = (20.0, 90.0, 100.0)  # red, green and blue, 0 to 100, that no cue of the show holds
 AMBER = (100.0, 70.0, 20.0)  # another one
+
+def follow(rec, out):
+    rec.start(); rec.pump(2.0)  # let the connect burst pass; connect.json already holds it
+    scenario(rec, out, "read-follow-list", "Cue list 99: count, then every cue by index 0 to 5 (5 is past the end). "
+             "Arguments 19 to 21 of each list reply are link, follow time and hang time.",
+             [("/eos/get/cue/99/count",)] + [("/eos/get/cue/99/index", i) for i in range(6)], after=2.0)
+    scenario(rec, out, "fire-follow-chain", "The app fires 99/1 only. Eos then fires 99/2 by its follow, 99/4 by "
+             "99/2's link, 99/5 by 99/4's hang, and 99/3 by 99/5's link, and stops.",
+             [("/eos/cue/99/1/fire",)], after=10.0)
 
 def require_test_copy(rec):
     """Stops the run unless the command line reads LIVE and the open show is the test copy. The read of the path is the
@@ -571,6 +564,9 @@ def main(argv, connect=open_eos, clock=time.time):
                       help="record only the setlist-controller#286 scenarios with Wrap off, and write no other file")
     only.add_argument("--wrap", action="store_true",
                       help="record only the setlist-controller#286 scenarios with Wrap on, and write no other file")
+    only.add_argument("--follow", action="store_true",
+                      help="record only the setlist-controller#138 scenarios, a cue list with follows, a hang and "
+                           "links, and write no other file")
     only.add_argument("--lights", action="store_true",
                       help="record only the setlist-controller#498 scenarios with Record Confirm on, on a test copy "
                            "of the church show, and write no other file")
@@ -591,6 +587,7 @@ def main(argv, connect=open_eos, clock=time.time):
         if args.edge_cases: edge_cases(rec, connect, args.out)
         elif args.before_wrap: before_wrap(rec, args.out)
         elif args.wrap: wrap(rec, args.out)
+        elif args.follow: follow(rec, args.out)
         elif args.lights: lights(rec, connect, args.out)
         elif args.lights_confirm_off: lights_confirm_off(rec, args.out)
         elif args.lights_again: lights_again(rec, args.out)

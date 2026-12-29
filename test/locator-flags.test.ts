@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { readFlags, type SectionFlags, withFlags, withLoopFlag, withSkip } from '../src/shared/locator-flags.ts';
+import { readFlags, type SectionFlags, withFlags, withSkip } from '../src/shared/locator-flags.ts';
 import { parseSet } from '../src/server/set-parser.ts';
 
 // The planned-loop flag on a Sunday locator's section name, which the set builder writes and the set parser reads.
 describe('the planned-loop flag', () => {
   it('writes an open loop as +LOOP and a counted one as +LOOP:<passes>', () => {
-    expect(withLoopFlag('Bridge', { passes: null })).toBe('Bridge +LOOP');
-    expect(withLoopFlag('Chorus', { passes: 2 })).toBe('Chorus +LOOP:2');
+    expect(withFlags('Bridge', { loop: { passes: null } })).toBe('Bridge +LOOP');
+    expect(withFlags('Chorus', { loop: { passes: 2 } })).toBe('Chorus +LOOP:2');
   });
 
   it('reads an open loop and a counted one, and strips the flag from the name', () => {
@@ -38,7 +38,7 @@ describe('the planned-loop flag', () => {
 
   it('reads back what it writes', () => {
     for (const loop of [{ passes: null }, { passes: 2 }, { passes: 4 }]) {
-      expect(readFlags(withLoopFlag('Bridge 2', loop))).toEqual({ name: 'Bridge 2', loop });
+      expect(readFlags(withFlags('Bridge 2', { loop }))).toEqual({ name: 'Bridge 2', loop });
     }
   });
 });

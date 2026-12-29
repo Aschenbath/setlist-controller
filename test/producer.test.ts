@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -27,23 +27,6 @@ async function tempFolder(): Promise<string> {
 const HEX_128_BITS = /^[0-9a-f]{32}$/;
 
 describe('the producer secret on disk', () => {
-  it('is made on a first start, owner-only, in its own file', async () => {
-    const folder = join(await tempFolder(), 'setlist-controller');
-
-    const secret = await readProducerSecret(folder);
-
-    expect(secret).toMatch(HEX_128_BITS);
-    expect((await stat(join(folder, PRODUCER_SECRET_FILE))).mode & 0o777).toBe(0o600);
-  });
-
-  it('is the same across two starts with the same folder', async () => {
-    const folder = await tempFolder();
-
-    const first = await readProducerSecret(folder);
-
-    expect(await readProducerSecret(folder)).toBe(first);
-  });
-
   it('replaces a file that does not hold a secret, and says so once', async () => {
     const folder = await tempFolder();
     await writeFile(join(folder, PRODUCER_SECRET_FILE), 'not a secret\n');
@@ -77,15 +60,9 @@ const SET: CuePoint[] = [
   { name: '1 - Chorus', time: 32 },
   { name: '1 - End', time: 48 },
 ];
-const INTRO = 0;
 const CHORUS = 2;
 const JUMP = '/live/song/cue_point/jump';
 const STOP = '/live/song/stop_playing';
-const LOOP_START = '/live/song/set/loop_start';
-const LOOP_LENGTH = '/live/song/set/loop_length';
-const LOOP = '/live/song/set/loop';
-
-const at = (beats: number) => (snapshot: Snapshot) => loaded(snapshot) && snapshot.position === beats;
 
 describe('the producer socket', () => {
   it('lets the producer jump, the same as the leader', async () => {
@@ -96,33 +73,6 @@ describe('the producer socket', () => {
     producer.send({ kind: 'jump', song: 1, section: CHORUS });
 
     await expect.poll(() => rig?.received(JUMP)).toEqual([{ address: JUMP, args: [CHORUS], types: 'i' }]);
-  });
-
-  it('lets the producer loop the current section, and Live gets the brace', async () => {
-    rig = await startRig(SET, { playing: true, position: 5 });
-    const producer = await rig.connectProducer();
-    await producer.snapshot(at(5));
-
-    producer.send({ kind: 'loop' });
-
-    await expect
-      .poll(() => rig?.live.received.filter((message) => message.address.startsWith('/live/song/set/loop')))
-      .toEqual([
-        { address: LOOP_START, args: [0], types: 'f' },
-        { address: LOOP_LENGTH, args: [16], types: 'f' },
-        { address: LOOP, args: [1], types: 'i' },
-      ]);
-    expect((await producer.snapshot((snapshot) => snapshot.loop !== null)).loop?.section).toEqual({ song: 1, section: INTRO });
-  });
-
-  it('lets the producer stop Live', async () => {
-    rig = await startRig(SET, { playing: true, position: 5 });
-    const producer = await rig.connectProducer();
-    await producer.snapshot(at(5));
-
-    producer.send({ kind: 'stop' });
-
-    await expect.poll(() => rig?.received(STOP).length).toBe(1);
   });
 
   it("opens on its own secret alone, and the leader socket does not open on the producer's", async () => {

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import type { Device } from '../../src/shared/devices.ts';
 import { SETUP_API, SETUP_CONNECTIONS_API, SETUP_DEVICES_API, SETUP_FLAGS_API, SETUP_PEDAL_API, SETUP_REFRESH_API, SETUP_REFUSED } from '../../src/shared/routes.ts';
 import type { ConnectionsStatus, FlagsStatus, JoinLink, PedalStatus, SetupInfo } from '../../src/shared/setup.ts';
@@ -44,7 +44,7 @@ export function Setup({
           <p className={`live-status ${snapshot.live}`}>
             {snapshot.live === 'connected' ? 'Live connected' : 'Live not connected'}
           </p>
-          <NowPlaying live={snapshot.live} set={snapshot.set} now={snapshot.now} jump={snapshot.jump} countIn={snapshot.countIn} countInNext={snapshot.countInNext} loop={snapshot.loop} timings={snapshot.songTimings} position={snapshot.position} playing={snapshot.playing} jumpsMade={snapshot.jumpsMade} jumpMakes={snapshot.jumpMakes} countInBeats={snapshot.countInBeats} passesLeft={snapshot.passesLeft} />
+          <NowPlaying {...snapshot} />
           <section className="set-actions" aria-label="Set">
             <RefreshButton live={snapshot.live} playing={snapshot.playing} available={connected} send={refreshFromLaptop} />
           </section>
@@ -53,10 +53,19 @@ export function Setup({
       ) : (
         <p className="status">Connecting to the server.</p>
       )}
-      <PedalStatusPanel />
-      <ConnectionsStatusPanel />
-      <FlagsStatusPanel />
-      <DevicesStatusPanel />
+      <StatusPanel<PedalStatus> api={SETUP_PEDAL_API} ms={PEDAL_POLL_MS} id="pedal" title="Foot pedal" noun="the foot pedal">
+        {(pedal) => <PedalSetup pedal={pedal} />}
+      </StatusPanel>
+      <StatusPanel<ConnectionsStatus> api={SETUP_CONNECTIONS_API} ms={CONNECTIONS_POLL_MS} id="setup-connections" title="Connections" noun="the connections">
+        {(status) => <ConnectionsSetup status={status} />}
+      </StatusPanel>
+      <StatusPanel<FlagsStatus> api={SETUP_FLAGS_API} ms={FLAGS_POLL_MS} id="setup-flags" title="Flags" noun="the flags">
+        {(status) => <FlagsSetup status={status} />}
+      </StatusPanel>
+      {/* With no Reload and no Clear offline, which only the producer's socket may send. */}
+      <StatusPanel<Device[]> api={SETUP_DEVICES_API} ms={DEVICES_POLL_MS} id="devices" title="Devices" noun="the devices" className="devices">
+        {(devices) => <DevicesPanel devices={devices} />}
+      </StatusPanel>
       <JoinCodes />
     </main>
   );
@@ -165,79 +174,45 @@ function useSetupPoll<T>(api: string, ms?: number): SetupPoll<T> {
 // A few reads a second is plenty to watch the MIDI monitor while pressing each switch.
 const PEDAL_POLL_MS = 250;
 
-// The foot pedal's status comes from the laptop's own server on its own route, never in the snapshot
-// every page gets.
-function PedalStatusPanel() {
-  const state = useSetupPoll<PedalStatus>(SETUP_PEDAL_API, PEDAL_POLL_MS);
-
-  if (state.kind === 'ready') return <PedalSetup pedal={state.value} />;
-  return (
-    <section className="setup-section" aria-labelledby="pedal">
-      <h2 id="pedal">Foot pedal</h2>
-      {state.kind === 'loading' && <p className="status">Loading the foot pedal.</p>}
-      {state.kind === 'refused' && <p className="status">{SETUP_REFUSED}</p>}
-      {state.kind === 'failed' && <p className="status">Could not load the foot pedal. Trying again.</p>}
-    </section>
-  );
-}
-
 // A check runs on a Refresh, a set change or a target coming online, so a read a second shows each
 // result soon enough.
 const CONNECTIONS_POLL_MS = 1000;
-
-// The setup screen watches as a viewer, whose snapshot never carries the connections, so the
-// connections config and each target's row and pre-service check come from the laptop's own server
-// on its own route, as the foot pedal's status does.
-function ConnectionsStatusPanel() {
-  const state = useSetupPoll<ConnectionsStatus>(SETUP_CONNECTIONS_API, CONNECTIONS_POLL_MS);
-
-  if (state.kind === 'ready') return <ConnectionsSetup status={state.value} />;
-  return (
-    <section className="setup-section" aria-labelledby="setup-connections">
-      <h2 id="setup-connections">Connections</h2>
-      {state.kind === 'loading' && <p className="status">Loading the connections.</p>}
-      {state.kind === 'refused' && <p className="status">{SETUP_REFUSED}</p>}
-      {state.kind === 'failed' && <p className="status">Could not load the connections. Trying again.</p>}
-    </section>
-  );
-}
 
 // The server reads the flags once at start, so a read every few seconds is plenty: it shows a
 // restarted server's flags without a reload.
 const FLAGS_POLL_MS = 5000;
 
-// The feature flags come from the laptop's own server on their own route, as the connections do,
-// since the setup screen's viewer snapshot never carries them.
-function FlagsStatusPanel() {
-  const state = useSetupPoll<FlagsStatus>(SETUP_FLAGS_API, FLAGS_POLL_MS);
-
-  if (state.kind === 'ready') return <FlagsSetup status={state.value} />;
-  return (
-    <section className="setup-section" aria-labelledby="setup-flags">
-      <h2 id="setup-flags">Flags</h2>
-      {state.kind === 'loading' && <p className="status">Loading the flags.</p>}
-      {state.kind === 'refused' && <p className="status">{SETUP_REFUSED}</p>}
-      {state.kind === 'failed' && <p className="status">Could not load the flags. Trying again.</p>}
-    </section>
-  );
-}
-
 // A device comes and goes as a phone sleeps and wakes, so a read a second keeps the list current.
 const DEVICES_POLL_MS = 1000;
 
-// The devices come from the laptop's own server, as the connections do, since the setup screen's
-// viewer snapshot never carries them. It lists them with no Reload and no Clear offline, which only
-// the producer's socket may send.
-function DevicesStatusPanel() {
-  const state = useSetupPoll<Device[]>(SETUP_DEVICES_API, DEVICES_POLL_MS);
+// A panel of what the laptop's own server says on a route of its own: the setup screen watches as a
+// viewer, whose snapshot never carries it. Until it is read, the panel says why under its title.
+function StatusPanel<T>({
+  api,
+  ms,
+  id,
+  title,
+  noun,
+  className = 'setup-section',
+  children,
+}: {
+  api: string;
+  ms: number;
+  id: string;
+  title: string;
+  noun: string;
+  className?: string;
+  children(value: T): ReactNode;
+}) {
+  const state = useSetupPoll<T>(api, ms);
 
-  if (state.kind === 'ready') return <DevicesPanel devices={state.value} />;
+  if (state.kind === 'ready') return children(state.value);
   return (
-    <section className="devices" aria-labelledby="devices">
-      <h2 id="devices">Devices</h2>
-      {state.kind === 'loading' && <p className="status">Loading the devices.</p>}
+    <section className={className} aria-labelledby={id}>
+      <h2 id={id}>{title}</h2>
+      {state.kind === 'loading' && <p className="status">{`Loading ${noun}.`}</p>}
       {state.kind === 'refused' && <p className="status">{SETUP_REFUSED}</p>}
-      {state.kind === 'failed' && <p className="status">Could not load the devices. Trying again.</p>}
+      {state.kind === 'failed' && <p className="status">{`Could not load ${noun}. Trying again.`}</p>}
     </section>
   );
 }

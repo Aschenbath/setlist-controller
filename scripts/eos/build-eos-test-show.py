@@ -5,8 +5,6 @@
 # Needs Eos (ETCnomad) running on this Mac with a new, empty show, OSC RX and OSC TX on, and the OSC TCP mode left at
 # OSC 1.0. Records cue list 1 over TCP 3032: nine cues for two songs, one with a decimal number and one with no label.
 # A label holds a slash, which the command line rejects, so each label goes through /eos/set/cue/<list>/<cue>/label.
-import os, sys
-sys.path.insert(0, os.path.dirname(__file__))
 from eososc import Eos, parse
 
 CUES = [("1", "Chan 1 Thru 4 At 30", "Goodness of God / Intro"),

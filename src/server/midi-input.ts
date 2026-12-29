@@ -40,16 +40,6 @@ export function manualMidiInput(): ManualMidiInput {
   };
 }
 
-// A consumer's claim on one source: the listener hears each message from the source of exactly that
-// name, and nothing from any other. With no name, it hears nothing at all, so a device nobody named
-// can never reach it.
-export function onSource(input: MidiInput, name: string | null, listener: (bytes: number[]) => void): void {
-  if (name === null) return;
-  input.onMessage((message) => {
-    if (message.source === name) listener(message.bytes);
-  });
-}
-
 // No MIDI input at all, as in development and in a server started with none.
 export const noMidiInput: MidiInput = { state: { kind: 'none' }, onMessage: () => {}, sources: () => null, close: async () => {} };
 
