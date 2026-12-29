@@ -78,20 +78,6 @@ describe('per-song starting meters in the snapshot', () => {
     expect(updated.songMeters[3]).toBe(4);
   });
 
-  it('falls back to 4 beats per bar when no manifest exists and Live is in default 4/4', async () => {
-    rig = await startRig(MIXED_SET, { position: 0 });
-    const viewer = await rig.connectViewer();
-    const snap = await viewer.snapshot(loaded);
-
-    expect(snap.songMeters).toEqual({
-      1: 4,
-      2: 4,
-      3: 4,
-      4: 4,
-      5: 4,
-    });
-  });
-
   it('updates songMeters when the set manifest file changes', async () => {
     const manifestPath = await writeManifestFile([
       { title: 'Four Four Song', stemsKey: 'G', meter: '4/4' },

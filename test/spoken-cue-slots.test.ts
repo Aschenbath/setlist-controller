@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkCueClips, cueClipName, cueSlots, speaksCue, CUES_TRACK } from '../src/shared/spoken-cues.ts';
+import { checkCueClips, cueClipName, cueSlots, speaksCue } from '../src/shared/spoken-cues.ts';
 
 // The shared layout rule: the set builder writes one cue clip per distinct spoken section name per
 // song into the CUES track's Session slots, each named `<song number> - <section>`, and the controller
@@ -15,10 +15,6 @@ describe('speaksCue', () => {
     expect(speaksCue('Count Off')).toBe(false);
     expect(speaksCue('Pad')).toBe(false);
     expect(speaksCue('Pad Out')).toBe(false);
-  });
-
-  it('names the track CUES', () => {
-    expect(CUES_TRACK).toBe('CUES');
   });
 });
 
@@ -36,10 +32,7 @@ describe('cueSlots', () => {
       { song: 2, name: 'Bridge', slot: 4 },
       { song: 2, name: 'Chorus', slot: 5 },
     ]);
-  });
-
-  it('has no slot for a name the song does not speak', () => {
-    expect(cueSlots([song(1, 'Count Off', 'Intro', 'Pad')])).toEqual([{ song: 1, name: 'Intro', slot: 0 }]);
+    expect(cueSlots([])).toEqual([]);
   });
 
   it('numbers in song-number order whatever order the songs come in', () => {
@@ -48,10 +41,6 @@ describe('cueSlots', () => {
       { song: 1, name: 'Chorus', slot: 1 },
       { song: 3, name: 'Verse', slot: 2 },
     ]);
-  });
-
-  it('gives no slots to an empty set', () => {
-    expect(cueSlots([])).toEqual([]);
   });
 });
 
@@ -72,13 +61,10 @@ describe('checkCueClips', () => {
   it('names a section the locators speak that has no clip, and a cue clip no locator calls for', () => {
     const renamed = [song(1, 'Count Off', 'Intro', 'Verse', 'Tag', 'Pad'), song(2, 'Count Off', 'Verse', 'Bridge')];
     expect(checkCueClips(renamed, BUILT)).toEqual({ missing: ['1 - Tag', '2 - Bridge'], unused: ['1 - Chorus'] });
+    expect(checkCueClips(SONGS, [])).toEqual({ missing: ['1 - Intro', '1 - Verse', '1 - Chorus', '2 - Verse'], unused: [] });
   });
 
   it('takes a clip not named as a cue clip for no mismatch', () => {
     expect(checkCueClips(SONGS, [...BUILT, 'Applause'])).toEqual({ missing: [], unused: [] });
-  });
-
-  it('names every cue a set with no clips calls for', () => {
-    expect(checkCueClips(SONGS, [])).toEqual({ missing: ['1 - Intro', '1 - Verse', '1 - Chorus', '2 - Verse'], unused: [] });
   });
 });

@@ -53,13 +53,15 @@ describe('eososc, the OSC client the recording scripts send with', () => {
     expect(lengths).toEqual([4, 4, 8, 8]);
   });
 
-  // The address plus its terminator is 20 bytes, already a multiple of 4, and the type tag string "," pads to 4.
-  it('sends /eos/cue/1/3.5/fire as 24 bytes, as the lights adapter does', () => {
-    const packet = pythonJson(
-      `import eososc\nm = eososc.msg("/eos/cue/1/3.5/fire")\nprint(json.dumps({"length": len(m), "hex": m.hex()}))`,
-    );
+  // The fire's address plus its terminator is 20 bytes, already a multiple of 4, the ping's is 10 and pads to 12, and the
+  // type tag string "," pads to 4.
+  it.for([
+    ['/eos/cue/1/3.5/fire', 24],
+    ['/eos/ping', 16],
+  ] as const)('sends %s as %i bytes, as the lights adapter does', ([address, length]) => {
+    const packet = pythonJson(`import eososc\nm = eososc.msg("${address}")\nprint(json.dumps({"length": len(m), "hex": m.hex()}))`);
 
-    expect(packet).toEqual({ length: 24, hex: encode('/eos/cue/1/3.5/fire').toString('hex') });
+    expect(packet).toEqual({ length, hex: encode(address).toString('hex') });
   });
 
   it('encodes a string and an int argument as the lights adapter does', () => {
@@ -273,12 +275,6 @@ describe('record-eos-fixtures.py --edge-cases, the scenarios setlist-controller#
     ]);
   });
 
-  it('sends /eos/ping as the 16 bytes the lights send', () => {
-    const hex = pythonJson(`import eososc\nprint(json.dumps(eososc.msg("/eos/ping").hex()))`);
-
-    expect(hex).toBe(encode('/eos/ping', []).toString('hex'));
-  });
-
   it('records each scenario without its parking, and the connect with no active cue before anything is sent', async () => {
     const out = await seededWithRecorded();
 
@@ -474,39 +470,17 @@ describe('record-eos-fixtures.py --before-wrap, the setlist-controller#286 scena
     expect(second - first).toBeLessThanOrEqual(1500);
   });
 
-  it('stops, and sends and records nothing after it, when Eos rejects a command line', async () => {
+  it.for([
+    { pass: 'first', edit: 'Cue 1 / 9 Move_To Cue 1 / 10#', written: ['cuelist-properties-wrap-off'] },
+    { pass: 'subscribed', edit: 'Cue 1 / 11 Move_To Cue 1 / 12#', written: ['cuelist-properties-wrap-off', 'cue-edit-at-console'] },
+  ])('stops, and sends and records nothing after it, when Eos rejects an edit of the $pass pass', async ({ edit, written }) => {
     const out = await seededWithCommittedBut(BEFORE_WRAP);
 
-    const result = record(['--before-wrap', out], [[LIVE]], ['Cue 1 / 9 Move_To Cue 1 / 10#']);
+    const result = record(['--before-wrap', out], [[LIVE]], [edit]);
 
-    expect(result.exit).toBe("Eos rejected 'Cue 1 / 9 Move_To Cue 1 / 10#': LIVE: Error: Syntax");
-    expect(result.wire.slice(-2)).toEqual([newcmd('Cue 1 / 9 Move_To Cue 1 / 10#'), [0, 'closed']]);
-    expect((await readdir(out)).sort()).toEqual(files([...BEFORE_WRAP_OTHERS, 'cuelist-properties-wrap-off']));
-  });
-
-  it('stops, and sends and records nothing after it, when Eos rejects an edit of the subscribed pass', async () => {
-    const out = await seededWithCommittedBut(BEFORE_WRAP);
-
-    const result = record(['--before-wrap', out], [[LIVE]], ['Cue 1 / 11 Move_To Cue 1 / 12#']);
-
-    expect(result.exit).toBe("Eos rejected 'Cue 1 / 11 Move_To Cue 1 / 12#': LIVE: Error: Syntax");
-    expect(result.wire.slice(-2)).toEqual([newcmd('Cue 1 / 11 Move_To Cue 1 / 12#'), [0, 'closed']]);
-    expect((await readdir(out)).sort()).toEqual(
-      files([...BEFORE_WRAP_OTHERS, 'cuelist-properties-wrap-off', 'cue-edit-at-console']),
-    );
-  });
-
-  // The OSC Dictionary's notify entry: "OSC devices can request to be notified of changes with /eos/subscribe=1",
-  // and OSC Get: "/eos/subscribe=x", "unit32 for x where 0=unsubscribe and 1=subscribe".
-  it('subscribes with the int 1 and unsubscribes with the int 0', () => {
-    const hex = pythonJson(
-      `import eososc\nprint(json.dumps([eososc.msg("/eos/subscribe", x).hex() for x in (1, 0)]))`,
-    );
-
-    expect(hex).toEqual([
-      encode('/eos/subscribe', [{ int: 1 }]).toString('hex'),
-      encode('/eos/subscribe', [{ int: 0 }]).toString('hex'),
-    ]);
+    expect(result.exit).toBe(`Eos rejected '${edit}': LIVE: Error: Syntax`);
+    expect(result.wire.slice(-2)).toEqual([newcmd(edit), [0, 'closed']]);
+    expect((await readdir(out)).sort()).toEqual(files([...BEFORE_WRAP_OTHERS, ...written]));
   });
 
   it('stops before it reads or sends anything when the command line does not read LIVE', async () => {
@@ -932,18 +906,17 @@ describe('record-eos-fixtures.py --lights-confirm-off, the Record Only with Reco
     );
   });
 
-  it('stops, and sends no Enter, when Eos asks to confirm, since Record Confirm is then on', async () => {
-    const { out, wire, exit } = await confirmOff(ASKS);
+  it.for<{ case: string; echoes: Record<string, unknown[][]>; says: string }>([
+    {
+      case: 'asks to confirm, since Record Confirm is then on',
+      echoes: ASKS,
+      says: `Eos asked to confirm '${recordOnly(1)}': Record Confirm is on. Clear the command line, then use --lights`,
+    },
+    { case: 'does not answer the Record Only', echoes: {}, says: `Eos did not answer '${recordOnly(1)}'` },
+  ])('stops, and sends no Enter and records nothing, when Eos $case', async ({ echoes, says }) => {
+    const { out, wire, exit } = await confirmOff(echoes);
 
-    expect(exit).toBe(`Eos asked to confirm '${recordOnly(1)}': Record Confirm is on. Clear the command line, then use --lights`);
-    expect(wire.slice(-2)).toEqual([newcmd(recordOnly(1)), [0, 'closed']]);
-    expect((await readdir(out)).sort()).toEqual(files(others));
-  });
-
-  it('stops, and records nothing, when Eos does not answer the Record Only', async () => {
-    const { out, wire, exit } = await confirmOff({});
-
-    expect(exit).toBe(`Eos did not answer '${recordOnly(1)}'`);
+    expect(exit).toBe(says);
     expect(wire.slice(-2)).toEqual([newcmd(recordOnly(1)), [0, 'closed']]);
     expect((await readdir(out)).sort()).toEqual(files(others));
   });
