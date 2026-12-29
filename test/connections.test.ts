@@ -37,9 +37,9 @@ const TWO_SONGS: CuePoint[] = [
 // Sends the producer's command, and resolves with the first snapshot after it that matches. A
 // snapshot the producer received before the command never counts.
 async function sendThen(producer: Client<ProducerSnapshot>, command: unknown, matches: (snapshot: ProducerSnapshot) => boolean) {
-  const start = producer.received.length;
+  const seen = producer.next(matches);
   producer.send(command);
-  return producer.snapshot((snapshot) => producer.received.indexOf(snapshot) >= start && matches(snapshot));
+  return seen;
 }
 
 // A row is compared on the fields these tests are about. Its pre-service check has its own tests
@@ -338,23 +338,18 @@ describe("a target's read-only state", () => {
     const target = fakeTarget({ name: 'eos', label: 'Lights' });
     rig = await startRig(SET, { playing: false, position: 0 }, { targets: [target] });
     const producer = await rig.connectProducer();
-    // The first snapshot from now on that matches, so one received before the report never counts.
-    const next = (matches: (snapshot: ProducerSnapshot) => boolean) => {
-      const start = producer.received.length;
-      return producer.snapshot((snapshot) => producer.received.indexOf(snapshot) >= start && matches(snapshot));
-    };
     const first = await producer.snapshot(row('online', 'disarmed'));
     expect(first.connections[0]?.listCurrent).toBeNull();
 
-    const marked = next((snapshot) => snapshot.connections[0]?.listCurrent === 1);
+    const marked = producer.next((snapshot) => snapshot.connections[0]?.listCurrent === 1);
     target.setState(['Live cue 2'], ['Cue 1', 'Cue 2', 'Cue 3'], 1);
     expect((await marked).connections[0]).toMatchObject({ list: ['Cue 1', 'Cue 2', 'Cue 3'], listCurrent: 1 });
 
-    const moved = next((snapshot) => snapshot.connections[0]?.listCurrent === 2);
+    const moved = producer.next((snapshot) => snapshot.connections[0]?.listCurrent === 2);
     target.setState(['Live cue 3'], ['Cue 1', 'Cue 2', 'Cue 3'], 2);
     await moved;
 
-    const none = next((snapshot) => snapshot.connections[0]?.state[0] === 'Live cue 9');
+    const none = producer.next((snapshot) => snapshot.connections[0]?.state[0] === 'Live cue 9');
     target.setState(['Live cue 9'], ['Cue 1', 'Cue 2', 'Cue 3']);
     expect((await none).connections[0]?.listCurrent).toBeNull();
 
@@ -363,18 +358,18 @@ describe("a target's read-only state", () => {
       ['negative', -1],
       ['not whole', 0.5],
     ] as const) {
-      const reset = next((snapshot) => snapshot.connections[0]?.listCurrent === 0);
+      const reset = producer.next((snapshot) => snapshot.connections[0]?.listCurrent === 0);
       target.setState([], ['Cue 1', 'Cue 2', 'Cue 3'], 0);
       await reset;
-      const ignored = next((snapshot) => snapshot.connections[0]?.state[0] === label);
+      const ignored = producer.next((snapshot) => snapshot.connections[0]?.state[0] === label);
       target.setState([label], ['Cue 1', 'Cue 2', 'Cue 3'], outside);
       expect((await ignored).connections[0]?.listCurrent).toBeNull();
     }
 
-    const one = next((snapshot) => snapshot.connections[0]?.list.length === 1 && snapshot.connections[0]?.listCurrent === 0);
+    const one = producer.next((snapshot) => snapshot.connections[0]?.list.length === 1 && snapshot.connections[0]?.listCurrent === 0);
     target.setState([], ['Cue 1'], 0);
     await one;
-    const offline = next(row('offline', 'disarmed'));
+    const offline = producer.next(row('offline', 'disarmed'));
     target.goOffline();
     expect((await offline).connections[0]?.listCurrent).toBeNull();
     const before = producer.received.length;
@@ -669,11 +664,6 @@ describe("a target's pick", () => {
 
 describe("a target moved to another device of its own by the producer's pick", () => {
   const lights = (snapshot: ProducerSnapshot) => snapshot.connections[0];
-  // The first snapshot the producer receives from now on that matches; one received before never counts.
-  const next = (producer: Client<ProducerSnapshot>, matches: (snapshot: ProducerSnapshot) => boolean) => {
-    const start = producer.received.length;
-    return producer.snapshot((snapshot) => producer.received.indexOf(snapshot) >= start && matches(snapshot));
-  };
 
   // A rig with Live playing song 1's Verse at beat 12, one fake target that pauses on a Fade out, and
   // a producer and a leader connected, once the producer sees the target online.
@@ -690,19 +680,19 @@ describe("a target moved to another device of its own by the producer's pick", (
   it('pauses a target a Fade out paused, and one paused by hand, as switched, and leaves a disarmed one disarmed', async () => {
     const { target, producer, leader } = await switchRig();
     await sendThen(producer, { kind: 'arm', target: 'eos' }, row('online', 'armed'));
-    const faded = next(producer, (snapshot) => lights(snapshot)?.pause === 'fade-out');
+    const faded = producer.next((snapshot) => lights(snapshot)?.pause === 'fade-out');
     leader.send({ kind: 'fade-out' });
     await faded;
 
-    const fromFade = next(producer, (snapshot) => lights(snapshot)?.pause === 'switched');
+    const fromFade = producer.next((snapshot) => lights(snapshot)?.pause === 'switched');
     target.switchTo('Production Mac');
     expect(lights(await fromFade)).toEqual(expect.objectContaining({ arm: 'paused', pause: 'switched', movedTo: 'Production Mac' }));
 
     await sendThen(producer, { kind: 'arm', target: 'eos' }, row('online', 'armed'));
-    const byHand = next(producer, (snapshot) => lights(snapshot)?.pause === 'by-hand');
+    const byHand = producer.next((snapshot) => lights(snapshot)?.pause === 'by-hand');
     target.changeByHand();
     await byHand;
-    const fromHand = next(producer, (snapshot) => lights(snapshot)?.pause === 'switched');
+    const fromHand = producer.next((snapshot) => lights(snapshot)?.pause === 'switched');
     target.switchTo('iMac');
     expect(lights(await fromHand)).toEqual(expect.objectContaining({ arm: 'paused', pause: 'switched', movedTo: 'iMac' }));
 
@@ -717,7 +707,7 @@ describe("a target moved to another device of its own by the producer's pick", (
   it('keeps the target paused through the next Count Off, and a change by hand, until the producer arms it', async () => {
     const { target, producer } = await switchRig();
     await sendThen(producer, { kind: 'arm', target: 'eos' }, row('online', 'armed'));
-    const paused = next(producer, (snapshot) => lights(snapshot)?.pause === 'switched');
+    const paused = producer.next((snapshot) => lights(snapshot)?.pause === 'switched');
     target.switchTo('Production Mac');
     await paused;
     const handed = target.cues.length;

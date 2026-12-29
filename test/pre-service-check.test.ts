@@ -6,7 +6,7 @@ import { LOOP_REPORT_MS, METER_SETTLE_MS } from '../src/server/playback-controll
 import { SETUP_REFRESH_API } from '../src/shared/routes.ts';
 import type { PreServiceCheck, ProducerSnapshot } from '../src/shared/snapshot.ts';
 import { fakeTarget, type FakeTarget } from './fake-target.ts';
-import { heardCountIn, loaded, startRig, type Client, type Rig, type RigOptions } from './harness.ts';
+import { heardCountIn, loaded, startRig, type Rig, type RigOptions } from './harness.ts';
 
 let rig: Rig | undefined;
 
@@ -30,13 +30,6 @@ const unmatched = (...names: string[]): PreServiceCheck => ({ kind: 'unmatched',
 // The producer's snapshot once the set has loaded and the one target's row shows the check.
 const shows = (check: PreServiceCheck) => (snapshot: ProducerSnapshot) =>
   loaded(snapshot) && JSON.stringify(snapshot.connections[0]?.check) === JSON.stringify(check);
-
-// Resolves with the first snapshot the producer receives from now on that matches. A snapshot it
-// received before never counts.
-function next(producer: Client<ProducerSnapshot>, matches: (snapshot: ProducerSnapshot) => boolean) {
-  const start = producer.received.length;
-  return producer.snapshot((snapshot) => producer.received.indexOf(snapshot) >= start && matches(snapshot));
-}
 
 // The section names of each song in a set the target was asked to check.
 const sectionNames = (target: FakeTarget, index: number) => target.checks.at(index)?.songs.map((song) => song.sections.map((section) => section.name));
@@ -80,7 +73,7 @@ describe('a target coming online', () => {
     await producer.snapshot(shows(unmatched('Chorus')));
 
     target.goOffline();
-    const offline = await next(producer, (snapshot) => snapshot.connections[0]?.connection === 'offline');
+    const offline = await producer.next((snapshot) => snapshot.connections[0]?.connection === 'offline');
     expect(offline.connections[0]?.check).toEqual(NOT_CHECKED);
 
     const checks = target.checks.length;
@@ -95,7 +88,7 @@ describe('a target coming online', () => {
     const { target, producer } = await checkedRig(['Chorus']);
     await producer.snapshot(shows(unmatched('Chorus')));
     target.goOffline();
-    await next(producer, (snapshot) => snapshot.connections[0]?.connection === 'offline');
+    await producer.next((snapshot) => snapshot.connections[0]?.connection === 'offline');
     const checks = target.checks.length;
 
     producer.send({ kind: 'refresh' });
@@ -229,12 +222,12 @@ describe("a song's meter", () => {
     const checks = target.checks.length;
 
     rig!.live.setPosition(40);
-    await next(producer, (snapshot) => snapshot.position === 40);
+    await producer.next((snapshot) => snapshot.position === 40);
     rig!.clock.advance(METER_SETTLE_MS);
     expect(target.checks).toHaveLength(checks + 1);
 
     rig!.live.setPosition(52);
-    await next(producer, (snapshot) => snapshot.position === 52);
+    await producer.next((snapshot) => snapshot.position === 52);
     rig!.clock.advance(METER_SETTLE_MS);
     expect(target.checks).toHaveLength(checks + 1);
   });
@@ -243,18 +236,18 @@ describe("a song's meter", () => {
     const { target, producer } = await checkedRig([], TWO_SONGS);
     await producer.snapshot(shows(MATCHED));
     rig!.live.setPlaying(true);
-    await next(producer, (snapshot) => snapshot.playing);
+    await producer.next((snapshot) => snapshot.playing);
     const checks = target.checks.length;
 
     rig!.live.setPosition(40);
-    await next(producer, (snapshot) => snapshot.position === 40);
+    await producer.next((snapshot) => snapshot.position === 40);
     rig!.live.setSignature(6, 8);
     rig!.live.setPosition(52);
-    await next(producer, (snapshot) => snapshot.position === 52);
+    await producer.next((snapshot) => snapshot.position === 52);
     expect(target.checks).toHaveLength(checks);
 
     rig!.live.setPlaying(false);
-    await next(producer, (snapshot) => !snapshot.playing);
+    await producer.next((snapshot) => !snapshot.playing);
     expect(target.checks).toHaveLength(checks + 1);
     expect(Object.fromEntries(target.meters.at(-1)!)).toEqual({ 1: 4, 2: 3 });
   });
@@ -267,7 +260,7 @@ describe("a song's meter", () => {
     rig!.live.setSignature(6, 8);
     rig!.live.setPlaying(true);
     rig!.live.setPosition(position);
-    await next(producer, (snapshot) => snapshot.playing && snapshot.position === position);
+    await producer.next((snapshot) => snapshot.playing && snapshot.position === position);
     return { target, producer };
   }
 
@@ -280,9 +273,9 @@ describe("a song's meter", () => {
     rig!.clock.advance(200);
     rig!.live.setSignature(4, 4);
     rig!.live.setPosition(33);
-    await next(producer, (snapshot) => snapshot.position === 33);
+    await producer.next((snapshot) => snapshot.position === 33);
     rig!.live.setPlaying(false);
-    await next(producer, (snapshot) => !snapshot.playing);
+    await producer.next((snapshot) => !snapshot.playing);
 
     expect(Object.fromEntries(target.meters.at(-1)!)).toEqual({ 1: 3, 2: 4 });
   });
@@ -294,9 +287,9 @@ describe("a song's meter", () => {
     rig!.clock.advance(120);
     rig!.live.setSignature(4, 4);
     rig!.live.setPosition(32.25);
-    await next(producer, (snapshot) => snapshot.position === 32.25);
+    await producer.next((snapshot) => snapshot.position === 32.25);
     rig!.live.setPlaying(false);
-    await next(producer, (snapshot) => !snapshot.playing);
+    await producer.next((snapshot) => !snapshot.playing);
 
     expect(Object.fromEntries(target.meters.at(-1)!)).toEqual({ 1: 3, 2: 4 });
   });
@@ -311,9 +304,9 @@ describe("a song's meter", () => {
     rig!.live.setTempo(30);
     rig!.live.setSignature(4, 4);
     rig!.live.setPosition(33);
-    await next(producer, (snapshot) => snapshot.position === 33);
+    await producer.next((snapshot) => snapshot.position === 33);
     rig!.live.setPlaying(false);
-    await next(producer, (snapshot) => !snapshot.playing);
+    await producer.next((snapshot) => !snapshot.playing);
 
     expect(Object.fromEntries(target.meters.at(-1)!)).toEqual({ 1: 3, 2: 4 });
   });
@@ -327,15 +320,15 @@ describe("a song's meter", () => {
     // The second song's Verse, on 48, from the first song's Intro: Live jumps on the bar line on 15.
     leader.send({ kind: 'set-safe-mode', enabled: false });
     leader.send({ kind: 'jump', song: 2, section: 1 });
-    await next(producer, (snapshot) => snapshot.jump !== null);
+    await producer.next((snapshot) => snapshot.jump !== null);
 
     // 200 ms at 120 BPM carries the playhead 0.4 beats on, to 15.15, past the bar line.
     rig!.clock.advance(200);
     rig!.live.setSignature(4, 4);
     rig!.live.setPosition(48.25);
-    await next(producer, (snapshot) => snapshot.position === 48.25 && snapshot.jump === null);
+    await producer.next((snapshot) => snapshot.position === 48.25 && snapshot.jump === null);
     rig!.live.setPlaying(false);
-    await next(producer, (snapshot) => !snapshot.playing);
+    await producer.next((snapshot) => !snapshot.playing);
 
     expect(Object.fromEntries(target.meters.at(-1)!)).toEqual({ 1: 3, 2: 4 });
   });
@@ -347,7 +340,7 @@ describe("a song's meter", () => {
     await producer.snapshot(shows(MATCHED));
     rig!.live.setSignature(6, 8);
     rig!.live.setPosition(8);
-    await next(producer, (snapshot) => snapshot.position === 8);
+    await producer.next((snapshot) => snapshot.position === 8);
     rig!.clock.advance(METER_SETTLE_MS);
     expect(Object.fromEntries(target.meters.at(-1)!)).toEqual({ 1: 3 });
     const checks = target.checks.length;
@@ -355,7 +348,7 @@ describe("a song's meter", () => {
     rig!.live.setPosition(40);
     rig!.live.setSignature(4, 4);
     // The second song's 16-beat Intro is 4 bars of 4/4, 6 of 6/8 and 8 of 4/8.
-    await next(producer, (snapshot) => snapshot.position === 40 && snapshot.now?.bars === 4);
+    await producer.next((snapshot) => snapshot.position === 40 && snapshot.now?.bars === 4);
     rig!.clock.advance(METER_SETTLE_MS);
 
     expect(target.meters.slice(checks).map((meters) => Object.fromEntries(meters))).toEqual([{ 1: 3, 2: 4 }]);
@@ -368,16 +361,16 @@ describe("a song's meter", () => {
     const { target, producer } = await checkedRig([], TWO_SONGS);
     await producer.snapshot(shows(MATCHED));
     rig!.live.setPlaying(true);
-    await next(producer, (snapshot) => snapshot.playing);
+    await producer.next((snapshot) => snapshot.playing);
     rig!.live.setPosition(40);
     rig!.live.setSignature(6, 8);
     rig!.live.setPosition(44);
-    await next(producer, (snapshot) => snapshot.position === 44);
+    await producer.next((snapshot) => snapshot.position === 44);
     const checks = target.checks.length;
 
     await rig!.stopLive();
     rig!.clock.advance(SILENT_BEFORE_LOST_MS);
-    await next(producer, (snapshot) => snapshot.live === 'not-connected');
+    await producer.next((snapshot) => snapshot.live === 'not-connected');
     expect(target.checks).toHaveLength(checks);
     return { target, producer, checks };
   }
@@ -387,12 +380,12 @@ describe("a song's meter", () => {
 
     await rig!.startLive({ playing: true, position: 52, signature: { numerator: 6, denominator: 8 } });
     rig!.clock.advance(PROBE_INTERVAL_MS);
-    await next(producer, (snapshot) => snapshot.live === 'connected' && snapshot.playing);
+    await producer.next((snapshot) => snapshot.live === 'connected' && snapshot.playing);
     await rig!.advanceConnected(LOOP_REPORT_MS);
     expect(target.checks).toHaveLength(checks);
 
     rig!.live.setPlaying(false);
-    await next(producer, (snapshot) => !snapshot.playing);
+    await producer.next((snapshot) => !snapshot.playing);
     expect(target.checks).toHaveLength(checks + 1);
     expect(Object.fromEntries(target.meters.at(-1)!)).toEqual({ 1: 4, 2: 3 });
   });
@@ -402,7 +395,7 @@ describe("a song's meter", () => {
 
     await rig!.startLive({ playing: false, position: 44, signature: { numerator: 6, denominator: 8 } });
     rig!.clock.advance(PROBE_INTERVAL_MS);
-    await next(producer, (snapshot) => snapshot.live === 'connected' && snapshot.position === 44);
+    await producer.next((snapshot) => snapshot.live === 'connected' && snapshot.position === 44);
     await rig!.advanceConnected(LOOP_REPORT_MS);
     expect(target.checks).toHaveLength(checks + 1);
     expect(Object.fromEntries(target.meters.at(-1)!)).toEqual({ 1: 4, 2: 3 });
@@ -425,14 +418,14 @@ describe("a song's meter", () => {
     await producer.snapshot(shows(MATCHED));
     rig!.live.setSignature(6, 8);
     rig!.live.setPosition(6);
-    await next(producer, (snapshot) => snapshot.position === 6);
+    await producer.next((snapshot) => snapshot.position === 6);
     expect(Object.fromEntries(target.meters.at(-1)!)).toEqual({ 1: 3 });
 
     rig!.live.setPosition(30);
-    await next(producer, (snapshot) => snapshot.position === 30);
+    await producer.next((snapshot) => snapshot.position === 30);
     rig!.live.setSignature(4, 4);
     rig!.live.setPosition(52);
-    await next(producer, (snapshot) => snapshot.position === 52);
+    await producer.next((snapshot) => snapshot.position === 52);
     rig!.clock.advance(METER_SETTLE_MS);
 
     expect(Object.fromEntries(target.meters.at(-1)!)).toEqual({ 1: 3, 2: 4 });
@@ -456,15 +449,15 @@ describe("a song's meter", () => {
     await producer.snapshot(shows(MATCHED));
     rig!.live.setSignature(6, 8);
     rig!.live.setPosition(6);
-    await next(producer, (snapshot) => snapshot.position === 6);
+    await producer.next((snapshot) => snapshot.position === 6);
     rig!.live.setPosition(40);
     rig!.live.setSignature(4, 4);
     rig!.live.setPosition(44);
-    await next(producer, (snapshot) => snapshot.position === 44);
+    await producer.next((snapshot) => snapshot.position === 44);
     rig!.live.setPosition(6);
     rig!.live.setSignature(6, 8);
     rig!.live.setPosition(8);
-    await next(producer, (snapshot) => snapshot.position === 8);
+    await producer.next((snapshot) => snapshot.position === 8);
     expect(Object.fromEntries(target.meters.at(-1)!)).toEqual({ 1: 3, 2: 4 });
     const leader = await rig!.connectLeader();
     await leader.snapshot(loaded);
@@ -480,13 +473,13 @@ describe("a song's meter", () => {
 
     // Live reports the jump into the second song while still stopped, with the first song's meter.
     leader.send(press);
-    await next(producer, (snapshot) => snapshot.playing);
+    await producer.next((snapshot) => snapshot.playing);
     await rig!.advanceConnected(1000);
     expect(target.checks).toHaveLength(checks);
 
     rig!.live.setSignature(4, 4);
     rig!.live.setPlaying(false);
-    await next(producer, (snapshot) => !snapshot.playing);
+    await producer.next((snapshot) => !snapshot.playing);
     expect(target.checks).toHaveLength(checks + 1);
     expect(Object.fromEntries(target.meters.at(-1)!)).toEqual({ 1: 3, 2: 4 });
   });
@@ -501,7 +494,7 @@ describe("a song's meter", () => {
 
     leader.send({ kind: 'count-in', song: 2, section: 2 });
 
-    await next(producer, (snapshot) => snapshot.playing && snapshot.position === 28);
+    await producer.next((snapshot) => snapshot.playing && snapshot.position === 28);
     expect(rig!.received('/live/song/cue_point/jump').map((message) => message.args)).toEqual([[4]]);
     expect(rig!.received('/live/song/set/current_song_time')).toEqual([]);
   });
@@ -512,7 +505,7 @@ describe("a song's meter", () => {
 
     rig!.live.loseNext('/live/song/start_playing');
     leader.send({ kind: 'play-from-start', song: 2 });
-    await next(producer, (snapshot) => snapshot.position === 24);
+    await producer.next((snapshot) => snapshot.position === 24);
     expect(target.checks).toHaveLength(checks);
 
     await rig!.advanceConnected(1000);
