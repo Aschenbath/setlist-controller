@@ -160,6 +160,9 @@ test('Timeline Pause requires a one-second press-and-hold while Safe Mode is ON,
   await tapPause.click();
   await expect.poll(() => rig.received(STOP).length).toBe(2);
   await watcher.snapshot((s) => !s.playing && watcher.received.indexOf(s) > from);
+
+  await toggle.click();
+  await expect(toggle).toHaveText('Safe Mode: On');
 });
 
 test('Timeline Pause empties its hold bar when Safe Mode turns off mid-press and on again, and the next presses behave', async ({ browser }) => {

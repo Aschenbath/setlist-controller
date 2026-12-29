@@ -234,6 +234,13 @@ describe('the loop line', () => {
     expect(text(nowPlaying(PLAYING, null))).not.toMatch(/Loop/);
   });
 
+  it('is on the leader page and the view-only page alike', () => {
+    for (const role of ['leader', 'viewer'] as const) {
+      const markup = renderToStaticMarkup(createElement(Page, { role, snapshot: { ...SNAPSHOT, loop: LOOPING }, connected: true, send: () => {} }));
+      expect(text(markup), role).toContain('Looping Verse.');
+    }
+  });
+
   it("counts a planned loop's passes still to come after the one playing, and says nothing more for an open loop", () => {
     expect(text(nowPlaying(PLAYING, null, 'connected', { ...LOOPING, left: 2 }))).toContain('Looping Verse, 2 more passes.');
     expect(text(nowPlaying(PLAYING, null, 'connected', { ...LOOPING, left: 1 }))).toContain('Looping Verse, 1 more pass.');
@@ -510,6 +517,11 @@ describe('the setup screen', () => {
   });
 
   it('warns, as one more line, when the cue clips in Live do not match the locators, says what to run, and gives no such warning while they match', () => {
+    const set: SetList = { ...SET, warnings: [{ kind: 'missing-end', song: 1, message: 'Song 1 has no End locator.' }] };
+    expect(warningLines({ ...SNAPSHOT, set, cuesTrack: 'found', cueClips: { missing: ['1 - Verse 2'], unused: [] } })).toEqual([
+      'Song 1 has no End locator.',
+      expect.stringMatching(/^The cue clips on the CUES track do not match the locators\./),
+    ]);
     expect(warningLines({ ...SNAPSHOT, cuesTrack: 'found', cueClips: { missing: ['1 - Verse 2', '2 - Tag'], unused: ['1 - Bridge'] } })).toEqual([
       'The cue clips on the CUES track do not match the locators. No cue clip for 1 - Verse 2 and 2 - Tag, so they play no spoken cue. No locator for the cue clip 1 - Bridge. Save and close the set in Live, then run pnpm build-set edit --cues to make the spoken cues again.',
     ]);
@@ -2006,6 +2018,11 @@ describe('the chart view', () => {
     expect(page(null)).not.toContain('chart-strip');
     expect(text(page('Keys', {}, false))).toContain('Reconnecting to the server.');
     expect(text(page('Keys', { live: 'not-connected', now: null }))).toContain('Live not connected');
+  });
+
+  it("keeps each block's bar count in the section map, which Drums opens on", () => {
+    const counts = [...page('Drums').matchAll(/class="chart-block-bars">([^<]*)</g)].map(([, count]) => count);
+    expect(counts).toEqual(['2 bars', '4 bars', '8 bars', '4 bars', '16 bars', '1 bar']);
   });
 });
 
