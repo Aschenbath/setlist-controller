@@ -264,7 +264,7 @@ export async function startRig(
   };
 }
 
-// The whole budget for a rig's close. Under Vitest's 5000ms test timeout and far under Playwright's
+// The whole budget for a rig's close. Far under Vitest's test timeout (vitest.config.ts) and Playwright's
 // 30s, so a close that cannot finish fails with what is still open, not with the test timeout. A
 // healthy close takes milliseconds.
 export const CLOSE_TIMEOUT_MS = 3000;

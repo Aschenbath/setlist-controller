@@ -24,4 +24,5 @@ right. The limit goes to 8 seconds.
 
 ## Risk
 
-Low. Test helper and test config only. A test that is truly stuck takes up to 6 seconds longer to fail.
+Low. Test helper and test config only. Each wait that is truly stuck
+takes up to 6 seconds longer to fail.
