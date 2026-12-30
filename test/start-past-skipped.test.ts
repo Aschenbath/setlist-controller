@@ -1,11 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CuePoint, Track } from '../src/fake-live/fake-live.ts';
-import { manualClock } from '../src/server/clock.ts';
-import { startPlaybackController } from '../src/server/playback-controller.ts';
 import type { Command } from '../src/shared/command.ts';
-import type { ProducerSnapshot, Snapshot } from '../src/shared/snapshot.ts';
+import type { ProducerSnapshot } from '../src/shared/snapshot.ts';
+import { startController } from './controller-rig.ts';
 import { fakeTarget } from './fake-target.ts';
-import { loaded, startRig, type Client, type Rig } from './harness.ts';
+import { loaded, startRig, type Rig } from './harness.ts';
 
 // Play from start, and Count in on the first section after the Count Off that is not skipped, in a song whose first
 // section carries `+SKIP`: the Count Off still plays, then that section, and a song with no Count Off begins on it.
@@ -20,33 +19,17 @@ afterEach(async () => {
 // What the controller sends for one command from stopped, with the playhead on `position`: the transport, the jumps by
 // their locator's name, and in how many ms the music is back.
 function sentFor(cuePoints: CuePoint[], position: number, command: Command) {
-  const sent: string[] = [];
-  const noop = () => {};
-  const controller = startPlaybackController(
-    {
-      onChange: noop,
-      jump: (cue) => sent.push(`jump ${cuePoints[cue]?.name}`),
-      continuePlaying: () => sent.push('continue'),
-      startPlaying: () => sent.push('start'),
-      stopPlaying: () => sent.push('stop'),
-      setSongTime: (beats) => sent.push(`set ${beats}`),
-      loopOn: noop,
-      loopOff: () => sent.push('loop off'),
-      setMetronome: noop,
-      requestCuePoints: noop,
-      renameCuePoint: noop,
-      fadeOut: noop,
-      fadeIn: noop,
-      countOff: (ms) => sent.push(`music back in ${ms}`),
-      fireCue: noop,
-      stopCue: noop,
-      requestClipNames: noop,
-      muteGuide: noop,
+  const { controller, sent } = startController(cuePoints, {
+    jump: (cue) => {
+      sent.push(`jump ${cuePoints[cue]?.name}`);
     },
-    manualClock(),
-  );
-  controller.fromLive({ kind: 'connection', connected: true });
-  controller.fromLive({ kind: 'cue-points', cuePoints });
+    loopOff: () => {
+      sent.push('loop off');
+    },
+    countOff: (ms) => {
+      sent.push(`music back in ${ms}`);
+    },
+  });
   controller.fromLive({ kind: 'playing', playing: false });
   controller.fromLive({ kind: 'position', beats: position });
   sent.length = 0;
@@ -165,10 +148,6 @@ const GET_VOLUME = '/live/track/get/volume';
 const VERSE_CUED = { song: 2, title: null, section: 1, name: 'Verse', cause: 'play-from-start' };
 
 const near = (a: number | null, b: number) => a !== null && Math.abs(a - b) < 1e-3;
-const next = (client: Client, matches: (snapshot: Snapshot) => boolean) => {
-  const start = client.received.length;
-  return client.snapshot((snapshot) => client.received.indexOf(snapshot) >= start && matches(snapshot));
-};
 
 // The rig playing from `position` after a Fade out that is silent, a beat on, with one target the Fade out paused.
 async function fadedOut(position: number) {
@@ -187,7 +166,7 @@ async function fadedOut(position: number) {
   leader.send({ kind: 'fade-out' });
   await paused;
   await vi.waitFor(() => expect(started.received(GET_VOLUME)).toHaveLength(TRACKS.length));
-  const moved = next(leader, (snapshot) => near(snapshot.position, position + 1));
+  const moved = leader.next((snapshot) => near(snapshot.position, position + 1));
   started.live.advance(BEAT_MS);
   await moved;
   await started.advanceConnected(6000);
@@ -207,7 +186,7 @@ describe('Play from start of a song with no Count Off and its first section skip
     await vi.waitFor(() => expect(started.received(JUMP).map(({ args }) => args)).toEqual([[VERSE_CUE]]));
 
     // Live lands it on the next bar line, 2 beats on.
-    const landed = next(leader, (snapshot) => near(snapshot.position, 33));
+    const landed = leader.next((snapshot) => near(snapshot.position, 33));
     started.live.advance(3 * BEAT_MS);
     await landed;
 
@@ -237,15 +216,15 @@ describe('Play from start from stopped, of a song with no Count Off and its firs
     await armed;
 
     if (startFirst) started.live.loseNext(JUMP);
-    const playing = next(leader, (snapshot) => snapshot.playing && near(snapshot.position, startFirst ? position : 32));
+    const playing = leader.next((snapshot) => snapshot.playing && near(snapshot.position, startFirst ? position : 32));
     leader.send({ kind: 'play-from-start', song: 2 });
     await playing;
     if (startFirst) {
-      const jumped = next(leader, (snapshot) => near(snapshot.position, 32));
+      const jumped = leader.next((snapshot) => near(snapshot.position, 32));
       started.live.setPosition(32);
       await jumped;
     }
-    const on = next(leader, (snapshot) => near(snapshot.position, 34));
+    const on = leader.next((snapshot) => near(snapshot.position, 34));
     started.live.advance(2 * BEAT_MS);
     await on;
 

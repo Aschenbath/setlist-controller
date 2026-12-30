@@ -1,13 +1,14 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { CuePoint, Track } from '../src/fake-live/fake-live.ts';
+import type { CuePoint } from '../src/fake-live/fake-live.ts';
 import { PROBE_INTERVAL_MS } from '../src/server/live-bridge.ts';
 import type { ProducerSnapshot, Snapshot } from '../src/shared/snapshot.ts';
 import { Page } from '../web/src/App.tsx';
 import { stageStatus } from '../web/src/stage-status.ts';
 import { fakeTarget, type FakeTarget } from './fake-target.ts';
 import { loaded, startRig, type Client, type Rig } from './harness.ts';
+import { CUES, GUIDE, TRACKS } from './spoken-cue-set.ts';
 
 // A skipped section (`+SKIP`) and a planned jump (`>>> <target>`) on a Sunday locator play on their own, in time: the
 // controller fires the spoken cue of the section that plays next in the bar before the section's last bar, sends Live
@@ -59,15 +60,6 @@ const VERSE_2_SLOT = 1;
 const CHORUS_SLOT = 2;
 const BRIDGE_SLOT = 3;
 
-// GUIDE first, the click second, CUES third, as in Live's list.
-const GUIDE = 0;
-const CUES = 2;
-const TRACKS: Track[] = [
-  { name: 'GUIDE', grouped: false, volume: 1 },
-  { name: 'MT CLICK', grouped: false, volume: 1 },
-  { name: 'CUES', grouped: false, volume: 1 },
-];
-
 // At 120 BPM a beat is 500 ms.
 const BEAT_MS = 500;
 
@@ -98,16 +90,9 @@ async function playingFrom(position: number, cuePoints = SET, target?: FakeTarge
   return leader;
 }
 
-// Resolves with the first snapshot the client receives from now on that matches. A snapshot it received before never
-// counts.
-function next(client: Client, matches: (snapshot: Snapshot) => boolean) {
-  const start = client.received.length;
-  return client.snapshot((snapshot) => client.received.indexOf(snapshot) >= start && matches(snapshot));
-}
-
 // Advances the fake Live by `beats` and waits until the leader sees the playhead at `to` on a snapshot still to come.
 function advance(leader: Client, beats: number, to: number): Promise<Snapshot> {
-  const seen = next(leader, at(to));
+  const seen = leader.next(at(to));
   rig?.live.advance(beats * BEAT_MS);
   return seen;
 }
@@ -169,7 +154,7 @@ describe('a skipped section', () => {
     rig = await startRig(SET, { playing: false, position: 13, tracks: TRACKS });
     const leader = await rig.connectLeader();
     await leader.snapshot((snapshot) => at(13)(snapshot) && snapshot.cuesTrack === 'found');
-    const started = next(leader, (snapshot) => snapshot.playing);
+    const started = leader.next((snapshot) => snapshot.playing);
     rig.live.setPlaying(true);
     await started;
 
@@ -314,11 +299,11 @@ describe('a planned jump back', () => {
       const again = await advance(leader, 8, 32.5);
       expect(again.now).toMatchObject({ section: BRIDGE, next: TAG });
 
-      const stopped = next(leader, (snapshot) => !snapshot.playing);
+      const stopped = leader.next((snapshot) => !snapshot.playing);
       leader.send({ kind: 'stop' });
       await stopped;
       // The count to the Bridge plays the Chorus's last bar, from beat 28.
-      const counting = next(leader, (snapshot) => at(28)(snapshot) && snapshot.playing && snapshot.countIn);
+      const counting = leader.next((snapshot) => at(28)(snapshot) && snapshot.playing && snapshot.countIn);
       leader.send({ kind: 'count-in', song: 1, section: BRIDGE });
       const held = await counting;
       expect(held.jump).toEqual({ song: 1, section: BRIDGE });
@@ -336,7 +321,7 @@ describe('a planned jump back', () => {
 
     it('Next goes where the Next line says', async () => {
       const { leader } = await countingIn();
-      const moved = next(leader, (snapshot) => snapshot.jump?.section !== BRIDGE);
+      const moved = leader.next((snapshot) => snapshot.jump?.section !== BRIDGE);
       leader.send({ kind: 'next' });
 
       expect(await moved).toMatchObject({ countIn: true, jump: { song: 1, section: TAG } });
@@ -368,7 +353,7 @@ describe('a planned jump back', () => {
     expect(again.now).toMatchObject({ section: BRIDGE, next: TAG });
     expect(marks(again)).toEqual([[], [], []]);
 
-    const restarted = next(leader, (snapshot) => snapshot.jump?.section === 0);
+    const restarted = leader.next((snapshot) => snapshot.jump?.section === 0);
     leader.send({ kind: 'play-from-start', song: 1 });
     expect(marks(await restarted)).toEqual(MARKED);
   });
@@ -395,7 +380,7 @@ describe('a planned jump back', () => {
     const leader = await playingFrom(31);
     await advance(leader, 2, 33);
 
-    const waiting = next(leader, (snapshot) => snapshot.jump !== null);
+    const waiting = leader.next((snapshot) => snapshot.jump !== null);
     leader.send({ kind: 'next' });
     expect((await waiting).jump).toEqual({ song: 1, section: CHORUS });
     leader.send({ kind: 'next' });
@@ -528,7 +513,7 @@ describe('Next', () => {
     await advance(leader, 2, 9);
     await vi.waitFor(() => expect(fires()).toEqual([[CUES, CHORUS_SLOT]]));
 
-    const waiting = next(leader, (snapshot) => snapshot.jump !== null);
+    const waiting = leader.next((snapshot) => snapshot.jump !== null);
     leader.send({ kind: 'next' });
     expect((await waiting).jump).toEqual({ song: 1, section: CHORUS });
     await advance(leader, 3.5, 12.5);
@@ -546,7 +531,7 @@ describe('Next', () => {
     await advance(leader, 3.5, 24.5);
     await advance(leader, 8, 32.5);
 
-    const waiting = next(leader, (snapshot) => snapshot.jump !== null);
+    const waiting = leader.next((snapshot) => snapshot.jump !== null);
     leader.send({ kind: 'next' });
     expect((await waiting).jump).toEqual({ song: 1, section: TAG });
   });
@@ -554,7 +539,7 @@ describe('Next', () => {
   it("from the last section a skip leaves goes to the song's End", async () => {
     const leader = await playingFrom(77);
 
-    const waiting = next(leader, (snapshot) => snapshot.jump !== null);
+    const waiting = leader.next((snapshot) => snapshot.jump !== null);
     leader.send({ kind: 'next' });
     expect((await waiting).jump).toEqual({ song: 2, section: 'end' });
   });

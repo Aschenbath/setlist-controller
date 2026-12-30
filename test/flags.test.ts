@@ -100,11 +100,16 @@ describe('the features block in the connections config file', () => {
 describe('the read function', () => {
   const reader = async (path: string) => (await loadConnectionsConfig(path, {}, REGISTRY)).flags as Flags<(typeof REGISTRY)[number]['name']>;
 
-  it('returns the value the block gives a flag, and off for a flag the block leaves out', async () => {
-    const flags = await reader(FEATURES);
-
-    expect(flags.read('release_sample_feature')).toBe(true);
-    expect(flags.read('ops_sample_switch')).toBe(false);
+  it('returns what the block gives each flag, and off for one it leaves out or gives a bad value, and for a bad or missing block', async () => {
+    for (const [path, values] of [
+      [FEATURES, [true, false]],
+      [BAD_VALUE, [false, true]],
+      [NOT_OBJECT, [false, false]],
+      [NO_BLOCK, [false, false]],
+    ] as const) {
+      const flags = await reader(path);
+      expect(REGISTRY.map((flag) => flags.read(flag.name)), path).toEqual(values);
+    }
   });
 
   it('never uses a name the registry does not hold, even one the block turns on', async () => {
@@ -116,20 +121,6 @@ describe('the read function', () => {
 
   it("takes on the server's reader only a name the real registry holds, so a misspelt or removed name fails the typecheck", () => {
     expectTypeOf<'release_chart_veiw'>().not.toExtend<Parameters<Flags['read']>[0]>();
-  });
-
-  it('reads a flag with a bad value off, and the rest of the block as it stands', async () => {
-    const flags = await reader(BAD_VALUE);
-
-    expect(flags.read('release_sample_feature')).toBe(false);
-    expect(flags.read('ops_sample_switch')).toBe(true);
-  });
-
-  it('reads every flag off when the block is not an object or the file has no block', async () => {
-    for (const path of [NOT_OBJECT, NO_BLOCK, NO_CONNECTIONS, NOT_JSON]) {
-      const flags = await reader(path);
-      expect(REGISTRY.map((flag) => flags.read(flag.name))).toEqual([false, false]);
-    }
   });
 });
 

@@ -32,8 +32,6 @@ export type FakeLiveOptions = {
   // 'manual' moves the playhead only on advance(), so tests never wait on real time. 'realtime'
   // moves it with the wall clock, for the standalone fake Live.
   clock?: 'manual' | 'realtime';
-  // When set, the playhead goes back to beat 0 once it reaches this beat.
-  loopAt?: number;
   // Live's arrangement loop: on or off, and its brace, in beats. Live always has a brace, so it
   // defaults to off from beat 0, 16 beats long.
   loop?: Loop;
@@ -164,7 +162,6 @@ export function startFakeLive({
   signatureMarkers = [],
   countInDuration = 0,
   clock = 'manual',
-  loopAt,
   loop = { on: false, start: 0, length: 16 },
   tracks: initialTracks = [],
   metronome = false,
@@ -331,10 +328,8 @@ export function startFakeLive({
     // past the end plays on, as in Live.
     const loopEnd = transport.loopStart + transport.loopLength;
     const wraps = transport.loop && transport.loopLength > 0 && from < loopEnd && next >= loopEnd;
-    // Either loop ends before the waiting bar line makes the jump at its end. The loopAt loop goes
-    // back to beat 0, a bar line.
+    // The loop ends before the waiting bar line makes the jump at its end.
     let barLine = pending?.barLine;
-    if (barLine !== undefined && loopAt !== undefined && next >= loopAt) barLine = Math.min(barLine, loopAt);
     if (barLine !== undefined && wraps) barLine = Math.min(barLine, loopEnd);
     if (pending && barLine !== undefined && next >= barLine) {
       // The playhead lands on the target and carries on by however far it went past the bar line.
@@ -344,7 +339,7 @@ export function startFakeLive({
       // Back to the loop's start, on by however far it went past the end.
       next = transport.loopStart + ((next - loopEnd) % transport.loopLength);
     }
-    change({ position: loopAt !== undefined && next >= loopAt ? 0 : next });
+    change({ position: next });
   };
 
   socket.on('message', (packet, from) => {

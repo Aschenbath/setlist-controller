@@ -81,10 +81,6 @@ describe("Next from a song's last section, with a Pad after it", () => {
     expect(stepTarget(set, at(1, 3), 42, 'next', true)).toEqual({ song: 1, section: 'end' });
     expect(stepTarget(set, at(1, 4), 50, 'next', true)).toEqual(at(1, 5));
   });
-
-  it("goes to a planned jump's target from the last section, with and without across", () => {
-    for (const across of [false, true]) expect(stepTarget(SET, { ...at(1, 3), next: 1 }, 44, 'next', across)).toEqual(at(1, 1));
-  });
 });
 
 describe('Next by the planned order', () => {

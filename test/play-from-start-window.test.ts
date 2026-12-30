@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CuePoint } from '../src/fake-live/fake-live.ts';
-import { manualClock } from '../src/server/clock.ts';
-import { LOOP_REPORT_MS, startPlaybackController } from '../src/server/playback-controller.ts';
+import { LOOP_REPORT_MS } from '../src/server/playback-controller.ts';
 import { startController } from './controller-rig.ts';
 
 // Live's reports follow the commands in order, so a start's report can land after a stop is sent and
@@ -17,32 +16,7 @@ const SET: CuePoint[] = [
 ];
 
 it("plays from the locator when a start's report lands between a Stop and the press", () => {
-  const sent: string[] = [];
-  const controller = startPlaybackController(
-    {
-      onChange: () => {},
-      jump: (cue) => sent.push(`jump ${cue}`),
-      continuePlaying: () => sent.push('continue'),
-      startPlaying: () => sent.push('start'),
-      stopPlaying: () => sent.push('stop'),
-      setSongTime: (beats) => sent.push(`set time ${beats}`),
-      loopOn: () => {},
-      loopOff: () => {},
-      setMetronome: () => {},
-      requestCuePoints: () => {},
-      renameCuePoint: () => {},
-      fadeOut: () => {},
-      fadeIn: () => {},
-      countOff: () => {},
-      fireCue: () => {},
-      stopCue: () => {},
-      requestClipNames: () => {},
-      muteGuide: () => {},
-    },
-    manualClock(),
-  );
-  controller.fromLive({ kind: 'connection', connected: true });
-  controller.fromLive({ kind: 'cue-points', cuePoints: SET });
+  const { controller, sent } = startController(SET);
   controller.fromLive({ kind: 'position', beats: 8 });
 
   controller.command({ kind: 'play-from-start', song: 1 });
@@ -54,32 +28,7 @@ it("plays from the locator when a start's report lands between a Stop and the pr
 });
 
 it('waits for the bar line on a second press once Live reports the start the first press sent', () => {
-  const sent: string[] = [];
-  const controller = startPlaybackController(
-    {
-      onChange: () => {},
-      jump: (cue) => sent.push(`jump ${cue}`),
-      continuePlaying: () => sent.push('continue'),
-      startPlaying: () => sent.push('start'),
-      stopPlaying: () => sent.push('stop'),
-      setSongTime: (beats) => sent.push(`set time ${beats}`),
-      loopOn: () => {},
-      loopOff: () => {},
-      setMetronome: () => {},
-      requestCuePoints: () => {},
-      renameCuePoint: () => {},
-      fadeOut: () => {},
-      fadeIn: () => {},
-      countOff: () => {},
-      fireCue: () => {},
-      stopCue: () => {},
-      requestClipNames: () => {},
-      muteGuide: () => {},
-    },
-    manualClock(),
-  );
-  controller.fromLive({ kind: 'connection', connected: true });
-  controller.fromLive({ kind: 'cue-points', cuePoints: SET });
+  const { controller, sent } = startController(SET);
   controller.fromLive({ kind: 'playing', playing: true });
   controller.fromLive({ kind: 'position', beats: 8 });
   controller.command({ kind: 'set-safe-mode', enabled: false });

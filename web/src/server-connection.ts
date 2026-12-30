@@ -53,7 +53,7 @@ const RETRY_DELAYS_MS = [250, 500, 1000, 1500];
 // apart.
 const CONNECT_TIMEOUT_MS = 1500;
 
-export function retryDelay(attempt: number, delays: readonly number[] = RETRY_DELAYS_MS): number {
+function retryDelay(attempt: number, delays: readonly number[] = RETRY_DELAYS_MS): number {
   return delays[Math.min(attempt, delays.length - 1)]!;
 }
 

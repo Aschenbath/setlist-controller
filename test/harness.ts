@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { createSocket, type Socket } from 'node:dgram';
 import { subscribe, unsubscribe } from 'node:diagnostics_channel';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { request } from 'node:http';
 import { join, resolve } from 'node:path';
 import WebSocket from 'ws';
@@ -106,6 +106,8 @@ export type Client<S extends Snapshot = Snapshot> = {
   // Resolves with the first snapshot, received or still to come, that matches.
   // Rejects after WAIT_TIMEOUT_MS, so a server that stops answering fails the test plainly.
   snapshot(matches?: (snapshot: S) => boolean): Promise<S>;
+  // Resolves with the first snapshot received from now on that matches. One received before the call never counts.
+  next(matches: (snapshot: S) => boolean): Promise<S>;
   // Every snapshot this client has received, in order. Heartbeats are not snapshots and are left out.
   received: S[];
   // How many heartbeats this client has received.
@@ -264,7 +266,7 @@ export async function startRig(
   };
 }
 
-// The whole budget for a rig's close. Under Vitest's 5000ms test timeout and far under Playwright's
+// The whole budget for a rig's close. Far under Vitest's test timeout (vitest.config.ts) and Playwright's
 // 30s, so a close that cannot finish fails with what is still open, not with the test timeout. A
 // healthy close takes milliseconds.
 export const CLOSE_TIMEOUT_MS = 3000;
@@ -303,8 +305,9 @@ export async function closeInOrder(steps: CloseStep[], timeoutMs = CLOSE_TIMEOUT
   if (errors.length > 0) throw errors[0];
 }
 
-// Shorter than Vitest's own test timeout, so this error is the one a test reports.
-const WAIT_TIMEOUT_MS = 2000;
+// Long enough for the file rename in a save, which a busy Mac held up for more than 4.8 s (2026-12-29), and shorter than
+// Vitest's own test timeout (vitest.config.ts), so this error is the one a test reports.
+const WAIT_TIMEOUT_MS = 8000;
 
 // Resolves once condition holds. The harness serves Playwright too, so it polls without Vitest.
 async function until(condition: () => boolean, what: string): Promise<void> {
@@ -462,28 +465,34 @@ export function connect<S extends Snapshot = Snapshot>(url: string): Promise<Cli
     }
   });
 
+  const snapshot = (matches: (snapshot: S) => boolean = any): Promise<S> => {
+    const found = received.find(matches);
+    if (found) return Promise.resolve(found);
+    return new Promise((resolve, reject) => {
+      const waiter = {
+        matches,
+        resolve(snapshot: S) {
+          clearTimeout(timer);
+          resolve(snapshot);
+        },
+      };
+      const timer = setTimeout(() => {
+        waiting.splice(waiting.indexOf(waiter), 1);
+        const wanted = matches.name || 'the given predicate';
+        reject(new Error(`Waited ${WAIT_TIMEOUT_MS}ms for a snapshot matching \`${wanted}\`; got ${received.length} that did not.`));
+      }, WAIT_TIMEOUT_MS);
+      waiting.push(waiter);
+    });
+  };
+
   return new Promise((resolve, reject) => {
     socket.once('error', reject);
     socket.once('open', () =>
       resolve({
-        snapshot(matches = any) {
-          const found = received.find(matches);
-          if (found) return Promise.resolve(found);
-          return new Promise((resolve, reject) => {
-            const waiter = {
-              matches,
-              resolve(snapshot: S) {
-                clearTimeout(timer);
-                resolve(snapshot);
-              },
-            };
-            const timer = setTimeout(() => {
-              waiting.splice(waiting.indexOf(waiter), 1);
-              const wanted = matches.name || 'the given predicate';
-              reject(new Error(`Waited ${WAIT_TIMEOUT_MS}ms for a snapshot matching \`${wanted}\`; got ${received.length} that did not.`));
-            }, WAIT_TIMEOUT_MS);
-            waiting.push(waiter);
-          });
+        snapshot,
+        next(matches) {
+          const start = received.length;
+          return snapshot((candidate) => received.indexOf(candidate) >= start && matches(candidate));
         },
         received,
         get heartbeats() {
@@ -525,3 +534,35 @@ export async function writeManifestFile(songs: ManifestSong[]): Promise<string> 
 export async function removeManifestFiles(): Promise<void> {
   await Promise.all(manifestFolders.splice(0).map((folder) => rm(folder, { recursive: true, force: true })));
 }
+
+const logFolders: string[] = [];
+
+// A new, empty folder for a test's lateness log, under dist/, never the OS temp folder.
+export async function newLogDir(): Promise<string> {
+  const dist = resolve(import.meta.dirname, '../dist');
+  await mkdir(dist, { recursive: true });
+  const folder = await mkdtemp(join(dist, 'lateness-'));
+  logFolders.push(folder);
+  return folder;
+}
+
+// Removes every folder newLogDir made, for a test's clean-up. Call it once the rig has closed, since an open rig still writes.
+export async function removeLogDirs(): Promise<void> {
+  await Promise.all(logFolders.splice(0).map((folder) => rm(folder, { recursive: true, force: true })));
+}
+
+// The options of a vi.waitFor on the lateness log: the server moves and writes the file, which a busy Mac holds up for longer
+// than Vitest's default of 1 s.
+export const LOG_WAIT = { timeout: WAIT_TIMEOUT_MS };
+
+// The lateness log's lines, each parsed, or none while there is no file.
+export async function linesOf(path: string): Promise<Record<string, unknown>[]> {
+  const text = await readFile(path, 'utf8').catch(() => '');
+  return text
+    .split('\n')
+    .filter((line) => line !== '')
+    .map((line) => JSON.parse(line) as Record<string, unknown>);
+}
+
+// The log's lines but for each one's wall-clock time.
+export const withoutTime = (lines: Record<string, unknown>[]) => lines.map((line) => Object.fromEntries(Object.entries(line).filter(([key]) => key !== 'time')));

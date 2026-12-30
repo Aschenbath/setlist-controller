@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { CuePoint } from '../src/fake-live/fake-live.ts';
 import { startFakeProPresenter } from './fake-propresenter.ts';
-import { ANCIENT_GATES, armedRig, BEAT_MS, BUTTON_FRAME_MS, CLEAR, closeAfterEach, commandsReceived, FACETIME, HOLY_FOREVER, HOLY_THEN_WORTHY, MC, newFolder, NEXT, NOTHING_TO_MOVE, NOVEMBER_8, NOVEMBER_8_CUE_POINTS, OCTOBER_25, PAST_WINDOW_MS, POLL_MS, press, pressSending, PREVIOUS, pro, proRow, rig, SCRIPTURE_READING, setPro, THERE_IS_FREEDOM, trigger, WORTHY_OF_IT_ALL } from './propresenter-harness.ts';
+import { ANCIENT_GATES, armedRig, BEAT_MS, BUTTON_FRAME_MS, CLEAR, closeAfterEach, commandsReceived, FACETIME, HOLY_FOREVER, HOLY_THEN_WORTHY, MC, newFolder, NEXT, NOTHING_TO_MOVE, NOVEMBER_8, NOVEMBER_8_CUE_POINTS, OCTOBER_25, PAST_WINDOW_MS, POLL_MS, press, pressSending, PREVIOUS, pro, proRow, rig, SCRIPTURE_READING, setPro, slidesRig, THERE_IS_FREEDOM, trigger, WORTHY_OF_IT_ALL } from './propresenter-harness.ts';
 
 // The ProPresenter target (test/propresenter-harness.ts): the manual buttons move the slides.
 
@@ -14,10 +14,8 @@ closeAfterEach();
 // went early, and after a clear, a cue's or Clear slide's, armed or paused (setlist-controller#377).
 describe('the manual buttons move the slides', () => {
   it('moves one slide on with each Next slide and one back with each Previous slide, disarmed, after Fire again put a slide up', async () => {
-    setPro(await startFakeProPresenter());
-    pro!.listNovember8();
     // Inside Ancient Gates' Verse 1, from 16, whose first slide is 1 and second, on 20, is 2.
-    const { producer, row } = await armedRig({ position: 18, playlist: NOVEMBER_8.id, cuePoints: NOVEMBER_8_CUE_POINTS });
+    const { producer, row } = await slidesRig(18, { cuePoints: NOVEMBER_8_CUE_POINTS });
     producer.send({ kind: 'disarm', target: 'propresenter' });
     await row((row) => row.arm === 'disarmed');
     producer.send({ kind: 'fire-again', target: 'propresenter' });
@@ -37,9 +35,7 @@ describe('the manual buttons move the slides', () => {
   });
 
   it('moves one slide on with Next slide while armed and playing between two planned changes, and the screen stays there until the next one', async () => {
-    setPro(await startFakeProPresenter());
-    pro!.listNovember8();
-    const { producer, play, row, sent } = await armedRig({ position: 12, playlist: NOVEMBER_8.id, cuePoints: NOVEMBER_8_CUE_POINTS });
+    const { producer, play, row, sent } = await slidesRig(12, { cuePoints: NOVEMBER_8_CUE_POINTS });
     // Into Verse 1 on 16, its first slide; its second goes on 20.
     await play(4.5, 16.5);
     expect(await sent()).toEqual([trigger(ANCIENT_GATES, 1)]);
@@ -96,9 +92,7 @@ describe('the manual buttons move the slides', () => {
   // Ancient Gates armed from 12: Verse 1's first slide on 16 and its second, slide 2, on 20, then the
   // Turnaround's clear on 24, which leaves no presentation active in ProPresenter.
   const afterTurnaround = async () => {
-    setPro(await startFakeProPresenter());
-    pro!.listNovember8();
-    const started = await armedRig({ position: 12, playlist: NOVEMBER_8.id, cuePoints: NOVEMBER_8_CUE_POINTS });
+    const started = await slidesRig(12, { cuePoints: NOVEMBER_8_CUE_POINTS });
     await pro!.streaming();
     await started.play(4, 16);
     await started.play(4.5, 20.5);
@@ -122,29 +116,8 @@ describe('the manual buttons move the slides', () => {
     expect((await latest()).state).not.toContain(NOTHING_TO_MOVE.next);
   });
 
-  it("sends Previous slide after the Turnaround's clear as the index trigger of the last slide shown, and the screen shows it again", async () => {
-    const { producer, latest } = await afterTurnaround();
-
-    await press(producer, 'previous');
-
-    expect(commandsReceived().slice(3)).toEqual([trigger(ANCIENT_GATES, 2)]);
-    expect(pro!.showing()).toEqual({ uuid: ANCIENT_GATES, index: 2 });
-    expect((await latest()).state).not.toContain(NOTHING_TO_MOVE.previous);
-  });
-
-  it("sends the index trigger for the first Next slide after a clear and active next for the second, two slides on", async () => {
-    const { producer } = await afterTurnaround();
-
-    await press(producer, 'next', 'next');
-
-    expect(commandsReceived().slice(3)).toEqual([trigger(ANCIENT_GATES, 3), NEXT]);
-    expect(pro!.showing()).toEqual({ uuid: ANCIENT_GATES, index: 4 });
-  });
-
   it('moves on after a clear from the slide earlier presses moved to, not the slide the cue showed', async () => {
-    setPro(await startFakeProPresenter());
-    pro!.listNovember8();
-    const { producer, play, sent } = await armedRig({ position: 12, playlist: NOVEMBER_8.id, cuePoints: NOVEMBER_8_CUE_POINTS });
+    const { producer, play, sent } = await slidesRig(12, { cuePoints: NOVEMBER_8_CUE_POINTS });
     await play(4.5, 16.5);
     expect(await sent()).toEqual([trigger(ANCIENT_GATES, 1)]);
 
@@ -152,26 +125,6 @@ describe('the manual buttons move the slides', () => {
 
     expect(commandsReceived().slice(1)).toEqual([NEXT, NEXT, PREVIOUS, NEXT, CLEAR, trigger(ANCIENT_GATES, 4)]);
     expect(pro!.showing()).toEqual({ uuid: ANCIENT_GATES, index: 4 });
-  });
-
-  it("sends Next slide pressed while the Turnaround's clear is still out as the index trigger, once that clear is answered", async () => {
-    setPro(await startFakeProPresenter());
-    pro!.listNovember8();
-    const { producer, play, sent } = await armedRig({ position: 12, playlist: NOVEMBER_8.id, cuePoints: NOVEMBER_8_CUE_POINTS });
-    await play(4, 16);
-    await play(4.5, 20.5);
-    expect(await sent()).toEqual([trigger(ANCIENT_GATES, 1), trigger(ANCIENT_GATES, 2)]);
-    // ProPresenter holds the Turnaround's clear, and the press goes in line behind it.
-    pro!.hang();
-    await play(3.5, 24);
-    await vi.waitFor(() => expect(commandsReceived().slice(2)).toEqual([CLEAR]), { interval: 5 });
-    producer.send({ kind: 'run-button', target: 'propresenter', button: 'next' });
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    pro!.answer();
-
-    await vi.waitFor(() => expect(commandsReceived().slice(2)).toEqual([CLEAR, trigger(ANCIENT_GATES, 3)]), { interval: 5 });
-    await pro!.idle();
-    expect(pro!.showing()).toEqual({ uuid: ANCIENT_GATES, index: 3 });
   });
 
   // Two presses handed while the Turnaround's clear is still out: the first goes as the index trigger
@@ -183,9 +136,7 @@ describe('the manual buttons move the slides', () => {
     { button: 'previous', first: 2, second: 1, path: PREVIOUS, firstFrame: false },
     { button: 'previous', first: 2, second: 1, path: PREVIOUS, firstFrame: true },
   ])("never pauses on the frame of the second of two $button presses made while the Turnaround's clear is still out, the first's frame sent: $firstFrame", async ({ button, first, second, path, firstFrame }) => {
-    setPro(await startFakeProPresenter());
-    pro!.listNovember8();
-    const { producer, play, row, clock, latest, sent } = await armedRig({ position: 12, playlist: NOVEMBER_8.id, cuePoints: NOVEMBER_8_CUE_POINTS });
+    const { producer, play, row, clock, latest, sent } = await slidesRig(12, { cuePoints: NOVEMBER_8_CUE_POINTS });
     await pro!.streaming();
     await play(4, 16);
     await play(4.5, 20.5);
@@ -225,31 +176,10 @@ describe('the manual buttons move the slides', () => {
   });
 
   it.each([
-    { button: 'next', index: 3 },
-    { button: 'previous', index: 2 },
-  ])('moves the slides with $button after a Clear slide press while paused by the Fade out', async ({ button, index }) => {
-    setPro(await startFakeProPresenter());
-    pro!.listNovember8();
-    const { producer, leader, play, row, sent } = await armedRig({ position: 12, playlist: NOVEMBER_8.id, cuePoints: NOVEMBER_8_CUE_POINTS });
-    await play(4, 16);
-    await play(4.5, 20.5);
-    expect(await sent()).toEqual([trigger(ANCIENT_GATES, 1), trigger(ANCIENT_GATES, 2)]);
-    leader.send({ kind: 'fade-out' });
-    await row((row) => row.arm === 'paused');
-
-    await press(producer, 'clear', button);
-
-    expect(commandsReceived().slice(2)).toEqual([CLEAR, trigger(ANCIENT_GATES, index)]);
-    expect(pro!.showing()).toEqual({ uuid: ANCIENT_GATES, index });
-  });
-
-  it.each([
     { button: 'next', index: 2 },
     { button: 'previous', index: 1 },
   ])('moves the slides with $button after a Clear slide press, disarmed, after Fire again put a slide up', async ({ button, index }) => {
-    setPro(await startFakeProPresenter());
-    pro!.listNovember8();
-    const { producer, row } = await armedRig({ position: 18, playlist: NOVEMBER_8.id, cuePoints: NOVEMBER_8_CUE_POINTS });
+    const { producer, row } = await slidesRig(18, { cuePoints: NOVEMBER_8_CUE_POINTS });
     producer.send({ kind: 'disarm', target: 'propresenter' });
     await row((row) => row.arm === 'disarmed');
     producer.send({ kind: 'fire-again', target: 'propresenter' });
@@ -289,9 +219,7 @@ describe('the manual buttons move the slides', () => {
     { button: 'previous', path: PREVIOUS, index: 2, after: 'ProPresenter restarts', make: restarted },
   ])('puts up the slide next to the last one shown for $button after $after, and stays armed', async ({ button, path, index, make }) => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    setPro(await startFakeProPresenter());
-    pro!.listNovember8();
-    const started = await armedRig({ position: 12, playlist: NOVEMBER_8.id, cuePoints: NOVEMBER_8_CUE_POINTS });
+    const started = await slidesRig(12, { cuePoints: NOVEMBER_8_CUE_POINTS });
     const { producer, play, sent, clock, latest } = started;
     await pro!.streaming();
     await play(4, 16);
@@ -321,9 +249,7 @@ describe('the manual buttons move the slides', () => {
     { button: 'previous', path: PREVIOUS },
   ])("says nothing to move for $button after ProPresenter restarts and refuses the next song's trigger, and never shows the song before", async ({ button, path }) => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    setPro(await startFakeProPresenter());
-    pro!.listNovember8();
-    const started = await armedRig({ position: 4, playlist: NOVEMBER_8.id, cuePoints: HOLY_THEN_WORTHY });
+    const started = await slidesRig(4, { cuePoints: HOLY_THEN_WORTHY });
     const { play, producer, row } = started;
     await pro!.streaming();
     producer.send({ kind: 'fire-again', target: 'propresenter' });
@@ -345,9 +271,7 @@ describe('the manual buttons move the slides', () => {
 
   it.each(['next', 'previous'])("says nothing to move for %s after a clear made in ProPresenter when the song before's slide was still out as the next song's was refused", async (button) => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    setPro(await startFakeProPresenter());
-    pro!.listNovember8();
-    const { play, producer, row } = await armedRig({ position: 9, playlist: NOVEMBER_8.id, cuePoints: HOLY_THEN_WORTHY });
+    const { play, producer, row } = await slidesRig(9, { cuePoints: HOLY_THEN_WORTHY });
     await pro!.streaming();
     producer.send({ kind: 'fire-again', target: 'propresenter' });
     await vi.waitFor(() => expect(pro!.showing()?.uuid).toBe(HOLY_FOREVER), { interval: 5 });
@@ -654,9 +578,7 @@ describe('the manual buttons move the slides', () => {
   });
 
   it('moves on from a slide pressed by hand: Next slide after a Clear slide sends the index trigger of the slide after it', async () => {
-    setPro(await startFakeProPresenter());
-    pro!.listNovember8();
-    const { producer, play, row, clock, sent } = await armedRig({ position: 12, playlist: NOVEMBER_8.id, cuePoints: NOVEMBER_8_CUE_POINTS });
+    const { producer, play, row, clock, sent } = await slidesRig(12, { cuePoints: NOVEMBER_8_CUE_POINTS });
     await pro!.streaming();
     await play(4, 16);
     expect(await sent()).toEqual([trigger(ANCIENT_GATES, 1)]);

@@ -1,11 +1,12 @@
 import type { CuePoint } from '../src/fake-live/fake-live.ts';
 import { manualClock } from '../src/server/clock.ts';
-import { startPlaybackController } from '../src/server/playback-controller.ts';
+import { startPlaybackController, type ControllerOutput } from '../src/server/playback-controller.ts';
 
 // The playback controller on its own, for an order of Live's reports the fake Live does not send: a test
 // feeds each report itself, between the presses it chooses. `sent` holds the transport messages for
-// Live, in order.
-export function startController(cuePoints: CuePoint[]) {
+// Live, in order. A test that reads another output, or an output in another form, gives its own in
+// `outputs`. `onChange` is called while the set is fed, before this returns.
+export function startController(cuePoints: CuePoint[], outputs: Partial<ControllerOutput> = {}) {
   const sent: string[] = [];
   const ignore = () => {};
   const clock = manualClock();
@@ -29,6 +30,7 @@ export function startController(cuePoints: CuePoint[]) {
       stopCue: ignore,
       requestClipNames: ignore,
       muteGuide: ignore,
+      ...outputs,
     },
     clock,
   );

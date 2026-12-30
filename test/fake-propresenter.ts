@@ -10,10 +10,6 @@ import { join, resolve } from 'node:path';
 // records every request, in order, and when it came. It answers as the real one did:
 // - GET /version, /v1/playlists, /v1/playlist/{id} and /v1/presentation/{uuid} with the recorded
 //   bodies, and an unknown playlist or presentation with a 404;
-// - a group trigger, GET /v1/presentation/{uuid}/group/{group}/trigger, with a 403 on a presentation
-//   that is not authorized, whatever the group; a 204 when the group, URL-decoded, is exactly the name
-//   of one of its groups, letter case included; and a 404 for a group UUID, a name in the wrong case,
-//   a name it does not have, or an unknown presentation;
 // - an index trigger, GET /v1/presentation/{uuid}/{index}/trigger, as the recordings in
 //   commands-2026-11-02.json did: a 404 for an unknown presentation, a 403 on a presentation that is
 //   not authorized, whatever the index, a 404 for an index that is not a whole number from 0 to its
@@ -25,9 +21,8 @@ import { join, resolve } from 'node:path';
 //   status/slide frame's slide carries its own (setlist-controller#266);
 // - the slide commands as the recordings in commands.json did: it keeps where it is, the active
 //   presentation and the index of its slide showing (showing()), none at start. An index trigger it
-//   answers 204 puts it on that slide, a group trigger it answers 204 on the first slide of the first
-//   group of that name, counted as the index trigger counts, and a slide the test sends with
-//   sendSlide() on that slide, as a press by hand does; a clear puts it nowhere. GET
+//   answers 204 puts it on that slide, and a slide the test sends with sendSlide() on that slide, as a
+//   press by hand does; a clear puts it nowhere. GET
 //   /v1/presentation/active/next/trigger answers 204 and moves one slide on, and /previous/trigger 204
 //   and one slide back, each making that slide the live slide and writing no status/slide frame, as an
 //   index trigger writes none; next answers 404 on the last slide, as at home, and previous 404 on the
@@ -56,41 +51,22 @@ import { join, resolve } from 'node:path';
 //   recorded one. After that it sends only what the test sends: a recorded chunk by its time, a slide
 //   by its index, a heartbeat, or text as it is.
 //   It sends only the frames the request asked for, plus timer/system_time, which ProPresenter adds
-//   unasked. After loseHeartbeat(), a stream opens with no timer/system_time, as the home ProPresenter's
-//   did on 2026-11-03 after it had run for 1 day and 15 hours (setlist-controller#302), until the test
-//   sends one with heartbeat(). After lateOpeningSlide(), a stream opened over a slide with words
-//   sends no status/slide, as one whose opening frame comes later than the live slide read's answer
-//   would.
+//   unasked, but which the home ProPresenter's stream sent no more on 2026-11-03, after it had run for
+//   1 day and 15 hours (setlist-controller#302; loseHeartbeat()).
 // - GET /v1/libraries and GET /v1/library/Default as the home ProPresenter answered them on 2026-11-06
 //   (v1_libraries.json and v1_library_Default.json): a flat list of one library, Default, whose items
 //   are every presentation in it, each with its UUID, its name and its place in the list; a library it
 //   does not hold is a 404, as any path with no recording is;
-// - a read of one presentation, GET /v1/presentation/{uuid}, with the statuses the test gave for its
-//   next reads, one each, in order, and no body, as the home ProPresenter's 500 on a cold read of There
-//   Is Freedom on 2026-11-02 did; after them it answers as recorded. Its triggers are not affected;
-// - once a test turns the session on (serveNovember12()), the reads the lights step of the set build
-//   makes, as the home ProPresenter answered them on 2026-11-12 (the folder 2026-11-12, README "The
-//   2026-11-12 session"), over the older reads of the same paths: the 7 playlists, "November 15,
-//   2026" and "November 8, 2026", six presentations, and the thumbnail of a presentation's cue, GET
-//   /v1/presentation/{uuid}/thumbnail/{index}?quality=400&thumbnail_type=png, on the recorded path
-//   with its query alone: a 200 image/png with the recorded PNG, byte for byte, or the recorded 403
-//   with no body and no content type for a presentation this Mac is not authorized for. A thumbnail
-//   with no recording is a 404, as any path with none is. The session changes no trigger, no slide
-//   and no stream. A test can rename a playlist (renamePlaylist()), an answer here that no
-//   recording holds;
-// - the thumbnail of one presentation's first cue, on the recorded path with its query, with the
-//   answers a test gave for its next requests, one each, in order, and, when the test gave one, with
-//   that answer for every request after them, else as recorded (answerThumbnails()). An answer is a
-//   file of the folder 2026-11-12, served as a recorded thumbnail is, a 200 image/png with its bytes,
-//   or a status, served as the recorded 403 is, with no body and no content type. The bytes are
-//   recorded, or for a file named made-*.png made, but no song's path answered with them in a recording:
-//   the placeholder first and the picture on the next request is a model of the one recorded run
-//   (thumbnail-first-request-then-again.json, on a message's slides), not a recording of a song;
-// The test stops it and starts it again on the same port, as ProPresenter quitting and opening does,
-// and can make it hold every request open with no answer, as a Mac asleep or a network dropping
-// packets does, or hold the stream requests alone, or the live slide reads alone. It can drop every open stream, as a network that fails does, and answer the next
-// stream requests with other statuses. A silent stream is the fake sending nothing while the test moves
-// the adapter's clock.
+// - with answerReads(), a read of one presentation with a status and no body, as the home ProPresenter's
+//   500 on a cold read of There Is Freedom on 2026-11-02;
+// - after serveNovember12(), the reads the lights step of the set build makes, as the home ProPresenter
+//   answered them on 2026-11-12 (the folder 2026-11-12, README "The 2026-11-12 session"): the 7
+//   playlists, two of their reads, six presentations, and the thumbnail of a presentation's cue, a 200
+//   image/png, or a 403 with no body for a presentation this Mac is not authorized for;
+// - with answerThumbnails(), recorded pictures or, from a file named made-*.png, made ones. No song's path
+//   answered with them in a recording: the placeholder first and the picture on the next request is a
+//   model of the one recorded run (thumbnail-first-request-then-again.json, on a message's slides).
+// A silent stream is the fake sending nothing while the test moves the adapter's clock.
 
 export type FakeProPresenter = {
   port: number;
@@ -100,7 +76,7 @@ export type FakeProPresenter = {
   // When each request came, in ms on the test's own performance.now(): one for each entry of
   // `requests`, in the same order, stamped as the request reaches the fake.
   arrivals: number[];
-  // The paths of the group triggers and the index triggers it received, in order.
+  // The paths of the index triggers it received, in order.
   triggers(): string[];
   // The paths of the next, previous and clear slide commands it received, in order.
   slideCommands(): string[];
@@ -162,8 +138,7 @@ export type FakeProPresenter = {
   // Answers GET /v1/libraries with that status and no body from now on, as a ProPresenter that cannot
   // list its libraries would. The library itself still answers.
   refuseLibraries(status: number): void;
-  // Answers the next group and index triggers with these statuses, one each, in order, whatever they
-  // name.
+  // Answers the next index triggers with these statuses, one each, in order, whatever they name.
   answerTriggers(...statuses: number[]): void;
   // Answers the next reads of the presentation, GET /v1/presentation/{uuid}, with these statuses, one
   // each, in order, and no body, then as recorded. Its triggers and other presentations' reads answer
@@ -175,7 +150,7 @@ export type FakeProPresenter = {
   // alone, with that status and no body from now on, as a ProPresenter that has just started again
   // answers 500 for about 7 s after /version is back (2026-12-25), and as before from now on with null.
   refuseReads(status: number | null, paths?: string[]): void;
-  // Renames one group of the presentation, in its body and for its triggers, as an operator who names
+  // Renames one group of the presentation, in its body, as an operator who names
   // a group with characters a URL must encode, such as "Chorus #2", does.
   renameGroup(uuid: string, from: string, to: string): void;
   // Resolves once the adapter has read the answer to every request it sent, one still on its way here
@@ -236,16 +211,12 @@ const NOVEMBER_8_PLAYLISTS = 'v1_playlists-2026-11-02.json';
 // has the same UUID each time it shows, and two slides of one text, such as There Is Freedom's Verse 1
 // slide 2 and Verse 4 slide 2, have two. The presentation read gives slides no UUID, as recorded.
 type Slide = { uuid: string; text: string; notes: string };
-// The recorded presentation's groups, its slides across them in order, and whether it is authorized,
-// by its UUID.
-// Each group's start is the index of its first slide.
-type Presentation = { name: string; authorized: boolean; groups: string[]; starts: number[]; slides: Slide[] };
+// The recorded presentation's slides across its groups in order, and whether it is authorized, by its UUID.
+type Presentation = { name: string; authorized: boolean; slides: Slide[] };
 type RecordedPresentation = { id: { uuid: string; name: string }; is_authorized: boolean; groups: { name: string; slides?: { text?: unknown; notes?: unknown }[] }[] };
 const presentationIn = (presentation: RecordedPresentation): Presentation => ({
   name: presentation.id.name,
   authorized: presentation.is_authorized,
-  groups: presentation.groups.map(({ name }) => name),
-  starts: presentation.groups.map((_, at) => presentation.groups.slice(0, at).reduce((count, { slides }) => count + (slides ?? []).length, 0)),
   slides: presentation.groups
     .flatMap(({ slides }) => slides ?? [])
     .map(({ text, notes }, index) => ({ uuid: slideUuid(presentation.id.uuid, index), text: typeof text === 'string' ? text : '', notes: typeof notes === 'string' ? notes : '' })),
@@ -372,7 +343,6 @@ function recordings(): { bodies: Map<string, Recording>; before: Recording; nove
 const PRESENTATION_READ = /^\/v1\/presentation\/([^/]+)$/;
 // The thumbnail of a presentation's first cue, as the 2026-11-12 session asked for it.
 const FIRST_THUMBNAIL = /^\/v1\/presentation\/([^/]+)\/thumbnail\/0\?quality=400&thumbnail_type=png$/;
-const TRIGGER = /^\/v1\/presentation\/([^/]+)\/group\/([^/]+)\/trigger$/;
 const INDEX_TRIGGER = /^\/v1\/presentation\/([^/]+)\/(-?\d+)\/trigger$/;
 const PLAYLISTS = '/v1/playlists';
 const PLAYLIST_READ = /^\/v1\/playlist\/([^/]+)$/;
@@ -573,16 +543,6 @@ export async function startFakeProPresenter(): Promise<FakeProPresenter> {
       moveTo(at.uuid, at.index - 1);
       return { status: 204 };
     }
-    const trigger = TRIGGER.exec(path);
-    if (trigger) {
-      const triggered = triggerAnswer(trigger);
-      if (triggered.status === 204) {
-        const uuid = trigger[1] ?? '';
-        const presentation = presentations.get(uuid)!;
-        moveTo(uuid, presentation.starts[presentation.groups.indexOf(decodeURIComponent(trigger[2] ?? ''))]!);
-      }
-      return triggered;
-    }
     const indexed = INDEX_TRIGGER.exec(path);
     if (indexed) {
       const triggered = indexAnswer(indexed);
@@ -605,23 +565,6 @@ export async function startFakeProPresenter(): Promise<FakeProPresenter> {
     if (presentation && authorized.has(presentation.id.uuid)) return { status: recording.status, body: { presentation: { ...presentation, is_authorized: true } } };
     return { status: recording.status, body: recording.body };
   };
-  // A group trigger's answer, which makes a presentation active when it is a 204.
-  const triggerAnswer = (trigger: RegExpExecArray): { status: number } => {
-    const forced = statuses.shift();
-    if (forced !== undefined) return { status: forced };
-    const uuid = trigger[1] ?? '';
-    const presentation = presentations.get(uuid);
-    if (!presentation) return { status: 404 };
-    if (!presentation.authorized && !authorized.has(uuid)) return { status: 403 };
-    let group: string;
-    try {
-      group = decodeURIComponent(trigger[2] ?? '');
-    } catch {
-      return { status: 404 };
-    }
-    return { status: presentation.groups.includes(group) ? 204 : 404 };
-  };
-
   // An index trigger's answer, as recorded on 2026-11-02, which makes that slide live when it is a 204.
   const indexAnswer = (trigger: RegExpExecArray): { status: number } => {
     const forced = statuses.shift();
@@ -696,7 +639,7 @@ export async function startFakeProPresenter(): Promise<FakeProPresenter> {
     port,
     requests,
     arrivals,
-    triggers: () => requests.map(({ path }) => path).filter((path) => TRIGGER.test(path) || INDEX_TRIGGER.test(path)),
+    triggers: () => requests.map(({ path }) => path).filter((path) => INDEX_TRIGGER.test(path)),
     slideCommands: () => requests.map(({ path }) => path).filter((path) => SLIDE_COMMANDS.includes(path)),
     stop,
     async start() {
@@ -755,12 +698,10 @@ export async function startFakeProPresenter(): Promise<FakeProPresenter> {
     renameGroup(uuid, from, to) {
       const path = `/v1/presentation/${uuid}`;
       const recording = bodies.get(path);
-      const presentation = presentations.get(uuid);
-      if (!recording || !presentation) throw new Error(`The fake ProPresenter has no presentation ${uuid}.`);
+      if (!recording) throw new Error(`The fake ProPresenter has no presentation ${uuid}.`);
       const body = recording.body as { presentation: { groups: { name: string }[] } };
       const groups = body.presentation.groups.map((group) => (group.name === from ? { ...group, name: to } : group));
       bodies.set(path, { ...recording, body: { ...body, presentation: { ...body.presentation, groups } } });
-      presentations.set(uuid, { ...presentation, groups: presentation.groups.map((name) => (name === from ? to : name)) });
     },
     async idle() {
       const waiting = () => Math.max(requests.length - answered, adapter.unread());

@@ -14,7 +14,6 @@ export let live: FakeLive | undefined;
 export const REPO_ROOT = resolve(import.meta.dirname, '..');
 
 export const START = '/live/song/start_playing';
-export const CONTINUE = '/live/song/continue_playing';
 export const JUMP = '/live/song/cue_point/jump';
 export const STOP = '/live/song/stop_playing';
 export const LOOP = '/live/song/set/loop';
@@ -32,16 +31,8 @@ export const CLIP_NAMES = '/live/track/get/clips/name';
 export const SET_TIME = '/live/song/set/current_song_time';
 export const SET_NAME = '/live/song/cue_point/set/name';
 
-// The contract run against the in-process fake Live, as `main.ts run --target fake` starts it, and
-// interrupted once the fake Live has received a message that matches, by default once the run has
-// started Live playing. The fake Live starts with the metronome and the count-in setting as given,
-// and loses the first message to the address given.
-export async function interruptedRun(
-  interruptOnce: (message: OscMessage) => boolean = (message) => message.address === START,
-  tracks = TEST_SET_TRACKS,
-  timeout = 5000,
-  { metronome = false, lose, countInDuration = TEST_SET_COUNT_IN }: { metronome?: boolean; lose?: string; countInDuration?: number } = {},
-) {
+// The fake Live as `main.ts run --target fake` starts it, the metronome and the count-in setting as given.
+async function startTestSet({ tracks = TEST_SET_TRACKS, metronome = false, countInDuration = TEST_SET_COUNT_IN } = {}): Promise<FakeLive> {
   live = await startFakeLive({
     cuePoints: TEST_SET,
     tempo: TEST_SET_TEMPO,
@@ -53,35 +44,41 @@ export async function interruptedRun(
     clock: 'realtime',
     port: 0,
   });
-  if (lose) live.loseNext(lose);
+  return live;
+}
+
+// Starts the contract run against that fake Live.
+function runAgainst(fake: FakeLive) {
   const interrupted = new AbortController();
   const running = runContractCheck({
-    target: { kind: 'fake', host: '127.0.0.1', port: live.port, replyPort: 0 },
+    target: { kind: 'fake', host: '127.0.0.1', port: fake.port, replyPort: 0 },
     bindHost: '127.0.0.1',
     signal: interrupted.signal,
   });
-  await vi.waitFor(() => expect(live?.received.some(interruptOnce)).toBe(true), { timeout });
   return { running, interrupt: () => interrupted.abort() };
+}
+
+// The contract run against the fake Live, interrupted once the fake Live has received a message that
+// matches, by default once the run has started Live playing. The fake Live starts with the metronome
+// and the count-in setting as given, and loses the first message to the address given.
+export async function interruptedRun(
+  interruptOnce: (message: OscMessage) => boolean = (message) => message.address === START,
+  tracks = TEST_SET_TRACKS,
+  timeout = 5000,
+  { lose, ...setup }: { metronome?: boolean; lose?: string; countInDuration?: number } = {},
+) {
+  const fake = await startTestSet({ tracks, ...setup });
+  if (lose) fake.loseNext(lose);
+  const run = runAgainst(fake);
+  await vi.waitFor(() => expect(fake.received.some(interruptOnce)).toBe(true), { timeout });
+  return run;
 }
 
 // The contract run against the fake Live, with atRename called as the fake Live receives the step's first rename, after
 // it records it and before it acts on it. The run has sent the rename and the locator read after it and is waiting on
 // the reply, so whatever atRename does lands between the step's two renames, with no race against the run's timers.
 export async function runAtRename(atRename: (fake: FakeLive, interrupt: () => void) => void) {
-  live = await startFakeLive({
-    cuePoints: TEST_SET,
-    tempo: TEST_SET_TEMPO,
-    signature: TEST_SET_SIGNATURE,
-    loop: { on: false, ...TEST_SET_LOOP },
-    tracks: TEST_SET_TRACKS,
-    metronome: false,
-    countInDuration: TEST_SET_COUNT_IN,
-    clock: 'realtime',
-    port: 0,
-  });
-  const fake = live;
-  const interrupted = new AbortController();
-  const interrupt = () => interrupted.abort();
+  const fake = await startTestSet();
   // The fake Live records each message it receives with received.push before it acts on it.
   const record = fake.received.push.bind(fake.received);
   let renamed = false;
@@ -89,23 +86,18 @@ export async function runAtRename(atRename: (fake: FakeLive, interrupt: () => vo
     const count = record(...messages);
     if (!renamed && messages.some((message) => message.address === SET_NAME)) {
       renamed = true;
-      atRename(fake, interrupt);
+      atRename(fake, () => run.interrupt());
     }
     return count;
   };
-  const running = runContractCheck({
-    target: { kind: 'fake', host: '127.0.0.1', port: fake.port, replyPort: 0 },
-    bindHost: '127.0.0.1',
-    signal: interrupted.signal,
-  });
-  return { live: fake, running, interrupt };
+  const run = runAgainst(fake);
+  return { live: fake, ...run };
 }
 
 // Matches a message of the listen step, the step after the rename step.
 export const listening = (message: OscMessage) => message.address.startsWith('/live/song/start_listen/');
 
-export const observation = (record: Awaited<ReturnType<typeof runContractCheck>>, key: { step: string; observation: string }) =>
-  record.steps.find((step) => step.name === key.step)?.observations[key.observation];
+export const observation = (record: RunRecord, key: { step: string; observation: string }) => observationsOf(record, key.step)?.[key.observation];
 
 // The test set's tracks at the volumes the fake Live starts them at.
 export const START_VOLUMES = [0.75, 0.5, 1, 1];

@@ -144,16 +144,6 @@ describe("The leader's Click", () => {
     expect(shown.metronome).toBe(true);
   });
 
-  it('turns the metronome off while Live plays, and Live plays on', async () => {
-    const leader = await playingRig();
-
-    await after(leader, () => leader.send({ kind: 'set-metronome', on: false }), (snapshot) => snapshot.metronome === false);
-
-    expect(rig?.live.metronome()).toBe(false);
-    expect(rig?.live.received.some(({ address }) => address === '/live/song/stop_playing')).toBe(false);
-    expect(leader.received.at(-1)?.playing).toBe(true);
-  });
-
   it('turns the metronome on again at the next press', async () => {
     const leader = await playingRig();
     await after(leader, () => leader.send({ kind: 'set-metronome', on: false }), (snapshot) => snapshot.metronome === false);

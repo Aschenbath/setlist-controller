@@ -2,8 +2,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TEST_SET_TRACKS } from '../src/contract/test-set.ts';
 import { JUMP, SET_TIME, START, closeLive, interruptedRun, live } from './contract-harness.ts';
 
-// The contract check against the in-process fake Live: a set current_song_time while stopped. This run takes about 32 s
-// of Live's own time, the longest of the suite, so it has a file of its own and runs beside the others.
+// The contract check against the in-process fake Live: a jump and continue_playing, and a set current_song_time while
+// stopped. This run takes about 32 s of Live's own time, the longest of the suite, so it has a file of its own and runs
+// beside the others.
 
 afterEach(async () => {
   vi.restoreAllMocks();
@@ -30,6 +31,9 @@ describe('the contract check, a set current_song_time while stopped', () => {
     const record = await running;
 
     const observed = (step: string, observation: string) => record.steps.find((candidate) => candidate.name === step)?.observations[observation];
+    // The steps before the seek steps: a jump then start_playing, and a stop, a jump and continue_playing.
+    expect(observed('jump-then-start', 'plays from the locator')).toBe('yes');
+    expect(observed('continue-after-stop', 'resumes at the stop point')).toBe('yes');
     expect(observed('set-while-stopped', 'reports the sought beat at once')).toBe('yes');
     expect(observed('set-while-stopped', 'leaves the loop on')).toBe('yes');
     expect(observed('set-while-stopped', 'continue_playing resumes at the stop point')).toBe('yes');

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { CuePoint } from '../src/fake-live/fake-live.ts';
 import { startFakeProPresenter } from './fake-propresenter.ts';
 import { loaded } from './harness.ts';
-import { ANCIENT_GATES, armedRig, CHORUS, CHORUS_TEXT, CLEAR, closeAfterEach, commandsReceived, COUNTDOWN, CUE_PATH, FACETIME, HOLY_FOREVER, HOLY_THEN_WORTHY, MC, NEXT, NOTHING_TO_MOVE, NOVEMBER_8, NOVEMBER_8_CUE_POINTS, OCTOBER_25, PAST_WINDOW_MS, POLL_MS, press, pressSending, PREVIOUS, pro, proRig, proRow, rig, sameLines, SCRIPTURE_READING, setPro, streamRequests, streamRig, THERE_IS_FREEDOM, trigger, VERSE_3, VERSE_3_TEXT, WORTHY_OF_IT_ALL, WORTHY_OF_IT_ALL_CUE_POINTS } from './propresenter-harness.ts';
+import { ANCIENT_GATES, armedRig, CHORUS, CHORUS_TEXT, CLEAR, closeAfterEach, commandsReceived, COUNTDOWN, CUE_PATH, FACETIME, HOLY_FOREVER, HOLY_THEN_WORTHY, MC, NEXT, NOTHING_TO_MOVE, NOVEMBER_8, NOVEMBER_8_CUE_POINTS, OCTOBER_25, PAST_WINDOW_MS, POLL_MS, press, pressSending, PREVIOUS, pro, proRig, proRow, rig, sameLines, SCRIPTURE_READING, setPro, slidesRig, streamRequests, streamRig, THERE_IS_FREEDOM, trigger, VERSE_3, VERSE_3_TEXT, WORTHY_OF_IT_ALL, WORTHY_OF_IT_ALL_CUE_POINTS } from './propresenter-harness.ts';
 
 // The ProPresenter target (test/propresenter-harness.ts): the manual buttons, and Next slide and Previous slide across
 // the picked playlist.
@@ -179,20 +179,6 @@ describe('the manual buttons', () => {
     expect(await row((row) => sameLines(row.state, CHORUS_TEXT))).toMatchObject({ connection: 'online', state: CHORUS_TEXT });
   });
 
-  it("words a press's line so it never reads as the stream's next slide line", async () => {
-    const { producer, row, latest } = await streamRig();
-    await pro!.send(CHORUS);
-    await row((row) => sameLines(row.state, CHORUS_TEXT));
-
-    // No presentation is active in the fake, so next has nothing to move.
-    await press(producer, 'next');
-    await row((row) => row.state.length > CHORUS_TEXT.length);
-
-    const { state } = await latest();
-    expect(state.filter((line) => line.startsWith('Next slide:'))).toEqual([CHORUS_TEXT[1]]);
-    expect(state).toContain(NOTHING_TO_MOVE.next);
-  });
-
   it('shows no slide text from before a drop with the line of a press made after the reconnect', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const { producer, clock, row, next } = await streamRig();
@@ -302,8 +288,6 @@ const SAMPLE_MESSAGE_B = '2D24702C-9B33-4140-9D97-72E2701C955C';
 const DISMISSAL = '1D17EA27-82A0-4706-B6AC-2298AA4112A1';
 // Worthy Of It All's slide count: its last slide is 32.
 const WORTHY_SLIDES = 33;
-// Holy Forever's slide count: its last slide is 24.
-const HOLY_SLIDES = 25;
 
 describe('Next slide and Previous slide across the picked playlist', () => {
   // Worthy Of It All, the last song of the set, armed inside its first Chorus, its slide 5 up by Fire
@@ -321,33 +305,6 @@ describe('Next slide and Previous slide across the picked playlist', () => {
     expect(pro!.showing()).toEqual({ uuid: WORTHY_OF_IT_ALL, index: WORTHY_SLIDES - 1 });
     return started;
   };
-
-  it("moves Next slide on a song's last slide onto slide 1 of the next presentation item, past the header between them", async () => {
-    const { producer } = await onWorthysLastSlide();
-
-    await pressSending(producer, 'next', 2);
-
-    expect(commandsReceived().slice(1)).toEqual([NEXT, trigger(FACETIME, 0)]);
-    expect(pro!.showing()).toEqual({ uuid: FACETIME, index: 0 });
-  });
-
-  it('moves Previous slide on the first slide of an item onto the last slide of the item before it, so one Next and one Previous come back to the same slide', async () => {
-    const { producer } = await onWorthysLastSlide();
-    await pressSending(producer, 'next', 2);
-
-    await pressSending(producer, 'previous', 2);
-
-    expect(commandsReceived().slice(3)).toEqual([PREVIOUS, trigger(WORTHY_OF_IT_ALL, WORTHY_SLIDES - 1)]);
-    expect(pro!.showing()).toEqual({ uuid: WORTHY_OF_IT_ALL, index: WORTHY_SLIDES - 1 });
-  });
-
-  it('pauses ProPresenter armed when Next slide crosses into an item that is no song of the set, and the row names the item', async () => {
-    const { producer, row } = await onWorthysLastSlide();
-
-    await pressSending(producer, 'next', 2);
-
-    expect(await row((row) => row.arm === 'paused')).toMatchObject({ arm: 'paused', pause: 'moved', movedTo: 'Facetime' });
-  });
 
   // Decided 2026-11-13: a move back into a song of the set does not end the pause, which holds until
   // Arm or the next song's Count Off.
@@ -405,11 +362,9 @@ describe('Next slide and Previous slide across the picked playlist', () => {
   });
 
   it("ends the pause a crossing made on the next song's Count Off cue, which then sends its slide, as a Fade out's pause ends", async () => {
-    setPro(await startFakeProPresenter());
-    pro!.listNovember8();
     // Inside Ancient Gates' Count Off, where Fire again sends its slide 1, index 0. Previous slide on it
     // crosses back into Countdown, the item before it, which is no song of the set.
-    const { producer, play, row, sent } = await armedRig({ position: 6, playlist: NOVEMBER_8.id, cuePoints: NOVEMBER_8_CUE_POINTS });
+    const { producer, play, row, sent } = await slidesRig(6, { cuePoints: NOVEMBER_8_CUE_POINTS });
     producer.send({ kind: 'fire-again', target: 'propresenter' });
     await vi.waitFor(() => expect(pro!.triggers()).toEqual([trigger(ANCIENT_GATES, 0)]), { interval: 5 });
     await pro!.idle();
@@ -427,23 +382,6 @@ describe('Next slide and Previous slide across the picked playlist', () => {
 
     expect(await row((row) => row.arm === 'armed')).toMatchObject({ arm: 'armed', pause: null, movedTo: null });
     expect((await sent()).at(-1)).toBe(trigger(HOLY_FOREVER, 0));
-  });
-
-  it('stays armed when Next slide crosses into another song of the set', async () => {
-    setPro(await startFakeProPresenter());
-    pro!.listNovember8();
-    // Inside Holy Forever's Verse 1, whose slides start at 1.
-    const { producer, latest } = await armedRig({ position: 4, playlist: NOVEMBER_8.id, cuePoints: HOLY_THEN_WORTHY });
-    producer.send({ kind: 'fire-again', target: 'propresenter' });
-    await vi.waitFor(() => expect(pro!.triggers()).toHaveLength(1), { interval: 5 });
-    await pro!.idle();
-    pro!.lastSlide();
-    expect(pro!.showing()).toEqual({ uuid: HOLY_FOREVER, index: HOLY_SLIDES - 1 });
-
-    await pressSending(producer, 'next', 2);
-
-    expect(pro!.showing()).toEqual({ uuid: WORTHY_OF_IT_ALL, index: 0 });
-    expect(await latest()).toMatchObject({ arm: 'armed', pause: null, movedTo: null });
   });
 
   it("stays armed when Next slide crosses into a song of the set matched by its playlist item's name (setlist-controller#579)", async () => {

@@ -35,17 +35,6 @@ afterEach(async () => {
 });
 
 describe("each song's timing in the snapshot", () => {
-  it('takes every song the set manifest times from the build, before Live plays in it', async () => {
-    rig = await startRig(SET, { position: 0 }, { setManifest: await writeManifestFile(BUILT) });
-    const leader = await rig.connectLeader();
-    const snapshot = await leader.snapshot((found: Snapshot) => loaded(found) && found.songTimings[2] !== undefined);
-
-    expect(snapshot.songTimings).toEqual({
-      1: { sections: [4, 9.5], gap: 4.25, source: 'build' },
-      2: { sections: [8, 8], gap: null, source: 'build' },
-    });
-  });
-
   it("times a song by Live's tempo when its locators no longer match the build's beats, and keeps a gap only while its beats match", async () => {
     const moved: ManifestSong[] = [
       // The Verse is 16 beats in Live, not 12, and the gap 8, not 4.

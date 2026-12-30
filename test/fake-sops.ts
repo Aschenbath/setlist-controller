@@ -1,5 +1,6 @@
 import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { FakeRig } from './fake-launchctl.ts';
 
 // A fake sops, first on a command's PATH, so no test runs the real one, decrypts the secrets repo or asks for a key.
 // Each run appends one line to the record: the folder it ran in, then its arguments, each on its own line after a tab.
@@ -57,3 +58,16 @@ export async function fakeSops(folder: string): Promise<FakeSops> {
         }),
   };
 }
+
+// Values no output may hold.
+export const LEADER = '0f1e2d3c4b5a69788796a5b4c3d2e1f0';
+export const PRODUCER = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
+export const CLIENT_ID = 'client-id-5e7a9c';
+export const PCO_SECRET = 'pco-secret-3b8d1f';
+export const VALUES = [LEADER, PRODUCER, CLIENT_ID, PCO_SECRET];
+
+export const support = (rig: FakeRig) => join(rig.home, 'Library/Application Support/setlist-controller');
+export const leaderFile = (rig: FakeRig) => join(support(rig), 'leader-secret');
+export const producerFile = (rig: FakeRig) => join(support(rig), 'producer-secret');
+export const tokenFile = (rig: FakeRig) => join(rig.home, '.config/setlist-controller/pco.env');
+export const sopsFile = (envs: string) => join(envs, 'setlist-controller/local.env');

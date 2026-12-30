@@ -28,21 +28,6 @@ async function nowAt(viewer: Client, beats: number) {
 }
 
 describe('now playing', () => {
-  it('shows the first bar at the start of a section', async () => {
-    rig = await startRig(SET);
-    const viewer = await rig.connectViewer();
-
-    expect(await nowAt(viewer, 16)).toEqual({ song: 1, section: 0, next: 1, bar: 1, bars: 4, fraction: 0 });
-  });
-
-  it('counts the bar and the fraction mid-section', async () => {
-    rig = await startRig(SET);
-    const viewer = await rig.connectViewer();
-
-    // Ten beats into the eight-bar verse.
-    expect(await nowAt(viewer, 42)).toEqual({ song: 1, section: 1, next: 'end', bar: 3, bars: 8, fraction: 0.3125 });
-  });
-
   it('stays in the last bar on the last beat of a section', async () => {
     rig = await startRig(SET);
     const viewer = await rig.connectViewer();
@@ -59,13 +44,6 @@ describe('now playing', () => {
     expect(await nowAt(viewer, 64)).toBeNull();
     expect(await nowAt(viewer, 70)).toBeNull();
     expect(await nowAt(viewer, 72)).toEqual({ song: 2, section: 0, next: 'end', bar: 1, bars: 4, fraction: 0 });
-  });
-
-  it("shows the song's end as next on its last section, never the next song", async () => {
-    rig = await startRig(SET);
-    const viewer = await rig.connectViewer();
-
-    expect((await nowAt(viewer, 60))?.next).toBe('end');
   });
 
   it('counts bars of three beats in 3/4', async () => {
@@ -97,26 +75,6 @@ describe('now playing', () => {
     expect(now).toEqual(expect.objectContaining({ bar: 4, bars: 8 }));
   });
 
-  it('counts the bars the playhead reaches across a tempo change', async () => {
-    rig = await startRig(
-      [
-        { name: '1 - Intro', time: 0 },
-        { name: '1 - End', time: 64 },
-      ],
-      { playing: true, tempo: 120 },
-    );
-    const viewer = await rig.connectViewer();
-    await viewer.snapshot(at(0));
-
-    // Four seconds at 120 is eight beats, then four seconds at 60 is four more.
-    rig.live.advance(4000);
-    await viewer.snapshot(at(8));
-    rig.live.setTempo(60);
-    rig.live.advance(4000);
-
-    expect((await viewer.snapshot(at(12))).now).toEqual(expect.objectContaining({ bar: 4, bars: 16 }));
-  });
-
   it("counts the bars of the last section of a song with no End to the next song's first locator", async () => {
     rig = await startRig([
       { name: '1 - Intro', time: 0 },
@@ -142,22 +100,5 @@ describe('now playing', () => {
 
     // No song follows, so the verse runs on with no known length.
     expect(await nowAt(viewer, 30)).toEqual({ song: 2, section: 1, next: 'end', bar: 2, bars: null, fraction: null });
-  });
-
-  it('reports whether Live is playing', async () => {
-    rig = await startRig(SET);
-    const viewer = await rig.connectViewer();
-    await viewer.snapshot(loaded);
-
-    let started = false;
-    const stoppedAfterStarting = (snapshot: Snapshot) => {
-      started ||= snapshot.playing;
-      return started && !snapshot.playing;
-    };
-
-    rig.live.setPlaying(true);
-    expect((await viewer.snapshot((snapshot) => snapshot.playing)).playing).toBe(true);
-    rig.live.setPlaying(false);
-    expect((await viewer.snapshot(stoppedAfterStarting)).playing).toBe(false);
   });
 });

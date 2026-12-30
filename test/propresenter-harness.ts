@@ -15,10 +15,6 @@ import { loaded, startRig, type LiveSetup, type Rig } from './harness.ts';
 // all their time is waiting, and one file runs its tests one after the other. Each test file calls closeAfterEach. A
 // test checks only the requests the fake ProPresenter received and what the producer's row shows.
 
-// The ProPresenter target, through the real server against the fake Live and the fake ProPresenter
-// (fake-propresenter.ts), configured through a connections config file the test writes. A test
-// checks only the requests the fake ProPresenter received and what the producer's row shows.
-
 export let rig: Rig | undefined;
 export let pro: FakeProPresenter | undefined;
 // The folder a test's connections config and picks file go in, inside the worktree's dist, never the
@@ -186,7 +182,7 @@ export const trigger = (presentation: string, index: number) => `/v1/presentatio
 // The clear of the slide layer, which Clear slide sends and a cue sends for a section with no group of
 // its name after the song's first section with one.
 export const CLEAR = '/v1/clear/layer/slide';
-// A group trigger, an index trigger, or the clear, as the cue paths ProPresenter received.
+// An index trigger, or a group trigger, which the adapter never sends: a test that got one would show it.
 export const CUE_PATH = /^\/v1\/presentation\/[^/]+\/(group\/[^/]+|-?\d+)\/trigger$/;
 // The second song of listNovember8(), whose groups start at Intro 0, a slide with no words, Verse 1 1
 // and Chorus 1 9, and close on Ending 24.
@@ -327,6 +323,42 @@ export async function armedRig({
   };
 }
 
+// An armed rig on the November 8 playlist, as listNovember8() lists it.
+export async function slidesRig(position: number, { cuePoints = SLIDES_CUE_POINTS, latenessLog }: { cuePoints?: CuePoint[]; latenessLog?: { path: string } } = {}) {
+  setPro(await startFakeProPresenter());
+  pro!.listNovember8();
+  return armedRig({ position, playlist: NOVEMBER_8.id, cuePoints, latenessLog });
+}
+
+// An armed rig on October 25 with the stream open, played 8 beats on to landsOn, whose cue triggered There Is Freedom's
+// slide at that index and nothing else.
+export async function playedInto(landsOn: number, index: number, cuePoints?: CuePoint[]) {
+  const started = await armedRig({ position: landsOn - 8, playlist: OCTOBER_25.id, cuePoints });
+  await pro!.streaming();
+  await started.play(8, landsOn);
+  expect(await started.triggers()).toEqual([trigger(THERE_IS_FREEDOM, index)]);
+  return started;
+}
+
+// Presses Arm, and waits until the producer sees ProPresenter armed.
+export async function arm({ producer, next }: Pick<Awaited<ReturnType<typeof proRig>>, 'producer' | 'next'>) {
+  const armed = next((snapshot) => proRow(snapshot)?.arm === 'armed');
+  producer.send({ kind: 'arm', target: 'propresenter' });
+  await armed;
+}
+
+// The stream dropped, `during` run while ProPresenter is offline, and the stream opened again.
+export async function reconnect({ next, clock }: Pick<Awaited<ReturnType<typeof proRig>>, 'next' | 'clock'>, during = () => {}) {
+  const offline = next((snapshot) => proRow(snapshot)?.connection === 'offline');
+  pro!.dropStreams();
+  await offline;
+  during();
+  const online = next((snapshot) => proRow(snapshot)?.connection === 'online');
+  clock.advance(POLL_MS);
+  await online;
+  await pro!.streaming();
+}
+
 export const NEXT = '/v1/presentation/active/next/trigger';
 export const PREVIOUS = '/v1/presentation/active/previous/trigger';
 // A press's line opens with "Pressed", so it never reads as the stream's "Next slide:" line.
@@ -388,10 +420,10 @@ export const sameCheck = (check: PreServiceCheck) => (row: Connection) => JSON.s
 export const beforePick = (row: Connection) => row.check.kind === 'unmatched' && row.check.problems[0] === 'no playlist picked' && row.check.names.length === 0 && row.check.notes.length === 0;
 
 // A rig on the set given, ProPresenter online with its playlists listed, and the producer's pick of
-// the playlist, once ProPresenter's row shows a check run after it. slideTiming and setup are as for
-// proRig.
-export async function pickedRig(playlist: string, cuePoints: CuePoint[] = CHECKED_SET, slideTiming?: string, setup?: LiveSetup) {
-  const started = await proRig({ cuePoints, slideTiming, ...(setup && { setup }) });
+// the playlist, once ProPresenter's row shows a check run after it. slideTiming, setup and leadBeats
+// are as for proRig.
+export async function pickedRig(playlist: string, cuePoints: CuePoint[] = CHECKED_SET, slideTiming?: string, setup?: LiveSetup, leadBeats?: number | 'default') {
+  const started = await proRig({ cuePoints, slideTiming, leadBeats, ...(setup && { setup }) });
   await started.row((row) => row.connection === 'online' && (row.pick?.options.length ?? 0) > 0 && beforePick(row));
   started.producer.send({ kind: 'pick', target: 'propresenter', choice: playlist });
   const shown = await started.row((row) => row.pick?.picked?.id === playlist && row.check.kind !== 'not-checked' && !beforePick(row));
@@ -429,6 +461,13 @@ export const latenessLines = async (path: string) =>
     .split('\n')
     .filter((line) => line !== '')
     .map((line) => Object.fromEntries(Object.entries(JSON.parse(line) as Record<string, unknown>).filter(([key]) => key !== 'time')));
+
+// The same lines once the rig is closed, which writes the ones still held.
+export const closedLog = async (path: string) => {
+  await rig!.close();
+  setRig(undefined);
+  return latenessLines(path);
+};
 
 // The check's notes for Holy Forever's groups with no name, which hold words.
 export const UNNAMED_11 = 'Holy Forever: unnamed group 11 (1 slide), no section shows it';

@@ -1,19 +1,9 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { CuePoint, FakeLiveOptions } from '../src/fake-live/fake-live.ts';
+import { describe, expect, it, vi } from 'vitest';
+import type { CuePoint } from '../src/fake-live/fake-live.ts';
 import type { Cue } from '../src/server/cues.ts';
-import type { ProducerSnapshot } from '../src/shared/snapshot.ts';
-import { fakeTarget } from './fake-target.ts';
-import { loaded, startRig, type Rig } from './harness.ts';
+import { armedRig, closeAfterEach, near, rig } from './armed-rig.ts';
 
-let rig: Rig | undefined;
-
-afterEach(async () => {
-  await rig?.close();
-  rig = undefined;
-});
-
-// At 120 BPM in 4/4 a beat is 500 ms and a bar is 4 beats.
-const BEAT_MS = 500;
+closeAfterEach();
 
 // One song, as connections.test.ts has it.
 const SONG: CuePoint[] = [
@@ -27,70 +17,6 @@ const cue = (section: number | 'end', name: string, cause: Cue['cause']): Cue =>
 const verse = (cause: Cue['cause']) => cue(1, 'Verse', cause);
 const chorus = (cause: Cue['cause']) => cue(2, 'Chorus', cause);
 const end = (cause: Cue['cause']) => cue('end', 'End', cause);
-
-// Live reports the playhead as float32, so a position is compared within a hair.
-const near = (a: number | null, b: number) => a !== null && Math.abs(a - b) < 1e-3;
-
-// A rig whose fake Live starts where `setup` puts it, with one fake target armed by the producer and a
-// leader connected, once both pages see the set. Every helper waits for the producer to see the change
-// it makes, and a cue reaches the target before the pages hear of the change that raised it.
-async function armedRig(cuePoints: CuePoint[], setup: Pick<FakeLiveOptions, 'playing' | 'position'>) {
-  const target = fakeTarget({ name: 'propresenter', label: 'ProPresenter' });
-  const started = await startRig(cuePoints, setup, { targets: [target] });
-  rig = started;
-  const producer = await started.connectProducer();
-  const leader = await started.connectLeader();
-  const online = (snapshot: ProducerSnapshot) => loaded(snapshot) && snapshot.connections[0]?.connection === 'online';
-  await producer.snapshot((snapshot) => online(snapshot) && near(snapshot.position, setup.position ?? 0));
-  await leader.snapshot(loaded);
-
-  // Resolves with the first snapshot the producer receives from now on that matches.
-  const next = (matches: (snapshot: ProducerSnapshot) => boolean) => {
-    const start = producer.received.length;
-    return producer.snapshot((snapshot) => producer.received.indexOf(snapshot) >= start && matches(snapshot));
-  };
-  const armed = next((snapshot) => snapshot.connections[0]?.arm === 'armed');
-  producer.send({ kind: 'arm', target: 'propresenter' });
-  await armed;
-
-  return {
-    target,
-    live: started.live,
-    // The leader's command, once the producer sees the snapshot it gives.
-    async lead(command: unknown, gives: (snapshot: ProducerSnapshot) => boolean) {
-      const seen = next(gives);
-      leader.send(command);
-      return seen;
-    },
-    // The leader's command, for one the server ignores, which gives no snapshot to wait for.
-    send(command: unknown) {
-      leader.send(command);
-    },
-    // The snapshot can reach a page before the OSC reaches the fake Live, so a test that moves Live's
-    // playhead after a command waits for Live to hold every message sent to that address so far.
-    async liveHas(address: string, count: number) {
-      await vi.waitFor(() => expect(started.received(address)).toHaveLength(count));
-    },
-    // Plays on for that many beats, and waits for the playhead where Live then puts it.
-    async play(beats: number, landsOn: number) {
-      const seen = next((snapshot) => near(snapshot.position, landsOn));
-      started.live.advance(beats * BEAT_MS);
-      await seen;
-    },
-    // Moves the playhead at once, as a drag at the laptop does.
-    async moveTo(beats: number) {
-      const seen = next((snapshot) => near(snapshot.position, beats));
-      started.live.setPosition(beats);
-      await seen;
-    },
-    // Starts or stops Live at the laptop.
-    async setPlaying(playing: boolean) {
-      const seen = next((snapshot) => snapshot.playing === playing);
-      started.live.setPlaying(playing);
-      await seen;
-    },
-  };
-}
 
 const JUMP = '/live/song/cue_point/jump';
 
@@ -106,49 +32,9 @@ describe('nothing while stopped', () => {
 
     expect(target.cues).toEqual([verse('played-into')]);
   });
-
-  // The jump the page's Previous song and Next song send while Live is stopped.
-  it("fires nothing on a jump to another song's Count Off while stopped, and starts nothing", async () => {
-    const { target, lead, liveHas } = await armedRig(
-      [
-        { name: '1 - Count Off', time: 0 },
-        { name: '1 - Verse', time: 8 },
-        { name: '1 - End', time: 24 },
-        { name: '2 - Count Off', time: 32 },
-        { name: '2 - Verse', time: 40 },
-        { name: '2 - End', time: 56 },
-      ],
-      { playing: false, position: 8 },
-    );
-    const landedOn = (song: number, position: number) => (snapshot: ProducerSnapshot) =>
-      near(snapshot.position, position) && snapshot.now?.song === song && snapshot.now.section === 0 && snapshot.jump === null;
-
-    const forward = await lead({ kind: 'jump', song: 2, section: 0 }, landedOn(2, 32));
-    const back = await lead({ kind: 'jump', song: 1, section: 0 }, landedOn(1, 0));
-    await liveHas(JUMP, 2);
-
-    expect(forward.playing).toBe(false);
-    expect(back.playing).toBe(false);
-    // Song 2's Count Off is Live's fourth cue point, and song 1's its first.
-    expect(rig!.received(JUMP)).toEqual([
-      { address: JUMP, args: [3], types: 'i' },
-      { address: JUMP, args: [0], types: 'i' },
-    ]);
-    expect(rig!.received('/live/song/start_playing')).toEqual([]);
-    expect(rig!.received('/live/song/continue_playing')).toEqual([]);
-    expect(target.cues).toEqual([]);
-  });
 });
 
 describe("a song's End", () => {
-  it('fires a cue named End when the playhead plays into it', async () => {
-    const { target, play } = await armedRig(SONG, { playing: true, position: 40 });
-
-    await play(8, 48);
-
-    expect(target.cues).toEqual([end('played-into')]);
-  });
-
   it('fires End with the cause jump when Next on the last section lands there', async () => {
     const { target, lead, liveHas, play } = await armedRig(SONG, { playing: true, position: 40 });
 
@@ -259,14 +145,6 @@ const TWO_SONGS: CuePoint[] = [
 const COUNT_OFF_2: Cue = { song: 2, title: 'Trust', section: 0, name: 'Count Off', cause: 'play-from-start' };
 
 describe('Play from start, and a start from the start of a section', () => {
-  it("fires the song's Count Off with the cause Play from start while stopped", async () => {
-    const { target, lead } = await armedRig(TWO_SONGS, { playing: false, position: 28 });
-
-    await lead({ kind: 'play-from-start', song: 2 }, (snapshot) => snapshot.playing && near(snapshot.position, 40));
-
-    expect(target.cues).toEqual([COUNT_OFF_2]);
-  });
-
   // Which of the jump and the start Live reports first is unconfirmed. Losing the jump on its way to
   // the fake Live has it start where it sat; the move after stands in for the jump reported late.
   it('fires the Count Off alone while stopped when Live reports the start before the jump', async () => {
@@ -296,12 +174,12 @@ describe('Play from start, and a start from the start of a section', () => {
     { what: 'a Play', command: { kind: 'play' } },
     { what: 'a Count in', command: { kind: 'count-in', song: 2, section: 2 } },
   ])('keeps the cause play-from-start when $what comes before Live reports a start from stopped', async ({ command }) => {
-    const { target, live, lead, send, liveHas, play } = await armedRig(TWO_SONGS, { playing: false, position: 28 });
+    const { target, live, leader, lead, liveHas, play } = await armedRig(TWO_SONGS, { playing: false, position: 28 });
     live.holdReplies();
 
-    send({ kind: 'play-from-start', song: 2 });
+    leader.send({ kind: 'play-from-start', song: 2 });
     await liveHas('/live/song/start_playing', 1);
-    send(command);
+    leader.send(command);
     // The server handles one connection's commands in order, so this snapshot comes after the press.
     await lead({ kind: 'set-safe-mode', enabled: false }, (snapshot) => !snapshot.safeMode);
     live.releaseReplies();
@@ -311,42 +189,18 @@ describe('Play from start, and a start from the start of a section', () => {
   });
 
   it('keeps the cause play-from-start when a Play the server ignores comes while the jump waits', async () => {
-    const { target, lead, send, liveHas, play } = await armedRig(TWO_SONGS, { playing: true, position: 28 });
+    const { target, lead, leader, liveHas, play } = await armedRig(TWO_SONGS, { playing: true, position: 28 });
 
     await lead({ kind: 'set-safe-mode', enabled: false }, (snapshot) => !snapshot.safeMode);
     await lead({ kind: 'play-from-start', song: 2 }, (snapshot) => snapshot.jump?.song === 2);
     await liveHas(JUMP, 1);
-    send({ kind: 'play' });
+    leader.send({ kind: 'play' });
     // The server handles one connection's commands in order, so this snapshot comes after the Play.
     await lead({ kind: 'set-safe-mode', enabled: true }, (snapshot) => snapshot.safeMode);
     await play(5, 41);
     await play(4, 45);
 
     expect(target.cues).toEqual([COUNT_OFF_2]);
-  });
-
-  it('fires nothing on the tap and the Count Off on the bar line while playing', async () => {
-    const { target, lead, liveHas, play } = await armedRig(TWO_SONGS, { playing: true, position: 28 });
-
-    await lead({ kind: 'set-safe-mode', enabled: false }, (snapshot) => !snapshot.safeMode);
-    await lead({ kind: 'play-from-start', song: 2 }, (snapshot) => snapshot.jump?.song === 2);
-    await liveHas(JUMP, 1);
-    expect(target.cues).toEqual([]);
-    // The bar line is beat 32, so Live lands on song 2's Count Off, 40, and plays on a beat.
-    await play(5, 41);
-    await play(4, 45);
-
-    expect(target.cues).toEqual([COUNT_OFF_2]);
-  });
-
-  it('fires the section a jump while stopped put the playhead on once Live starts, as played into', async () => {
-    const { target, lead, setPlaying } = await armedRig(SONG, { playing: false, position: 0 });
-
-    await lead({ kind: 'jump', song: 1, section: 2 }, (snapshot) => near(snapshot.position, 32));
-    expect(target.cues).toEqual([]);
-    await setPlaying(true);
-
-    expect(target.cues).toEqual([chorus('played-into')]);
   });
 
   // Which of the playhead moving on and the start Live reports first is unconfirmed. The move while

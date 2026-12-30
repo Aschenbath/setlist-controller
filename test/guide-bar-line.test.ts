@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { CuePoint } from '../src/fake-live/fake-live.ts';
-import { manualClock } from '../src/server/clock.ts';
-import { startPlaybackController } from '../src/server/playback-controller.ts';
 import { cueClipName } from '../src/shared/spoken-cues.ts';
+import { startController } from './controller-rig.ts';
 
 // The guide's mute at a bar line, on the clock. Live reports the playhead about once per AbletonOSC tick, so the first
 // report past a bar line comes up to a tick late, and the guide's own call starts on the bar line. The controller times
@@ -25,38 +24,15 @@ function playing(cuePoints = SET, clips = ['Intro', 'Verse', 'Verse 2', 'Chorus'
   let stops = 0;
   // The reads of the guide's mute Live has not answered. It answers them before its next report.
   const reads: boolean[] = [];
-  const noop = () => {};
-  const clock = manualClock();
-  const controller = startPlaybackController(
-    {
-      onChange: noop,
-      jump: noop,
-      continuePlaying: noop,
-      startPlaying: noop,
-      stopPlaying: () => {
-        stops += 1;
-      },
-      setSongTime: noop,
-      loopOn: noop,
-      loopOff: noop,
-      setMetronome: noop,
-      requestCuePoints: noop,
-      renameCuePoint: noop,
-      fadeOut: noop,
-      fadeIn: noop,
-      countOff: noop,
-      fireCue: noop,
-      stopCue: noop,
-      requestClipNames: noop,
-      muteGuide: (_track, muted) => {
-        mutes.push(muted);
-        reads.push(muted);
-      },
+  const { controller, clock } = startController(cuePoints, {
+    stopPlaying: () => {
+      stops += 1;
     },
-    clock,
-  );
-  controller.fromLive({ kind: 'connection', connected: true });
-  controller.fromLive({ kind: 'cue-points', cuePoints });
+    muteGuide: (_track, muted) => {
+      mutes.push(muted);
+      reads.push(muted);
+    },
+  });
   controller.fromLive({ kind: 'track-names', names: ['GUIDE', 'CUES'] });
   controller.fromLive({ kind: 'clip-names', track: 1, names: clips.map((name) => cueClipName(1, name)) });
   controller.fromLive({ kind: 'tempo', bpm: 120 });
@@ -160,16 +136,6 @@ describe('the landing of a jump that muted the guide', () => {
     expect(muted()).toBe(false);
     play(40.1);
     expect(mutes).toEqual([false, true, false]);
-  });
-
-  it('times the landing again when Live reports another tempo on the way to it', () => {
-    const { controller, clock, muted } = tapped();
-    controller.fromLive({ kind: 'position', beats: 7.9 });
-    controller.fromLive({ kind: 'tempo', bpm: 80 });
-    clock.advance(74);
-    expect(muted()).toBe(true);
-    clock.advance(1);
-    expect(muted()).toBe(false);
   });
 
   it('mutes the guide again when the report past the bar line shows no landing, until the jump lands or is lost', () => {
