@@ -18,6 +18,7 @@ import {
   removeWorkspaces,
   setPath,
   tempoAt,
+  TRUST,
   type Workspace,
 } from './set-builder-harness.ts';
 
@@ -106,6 +107,14 @@ describe("a build's song durations", () => {
     // 4 bars of Great Are You Lord's 3/4 at its 72 BPM.
     expect(first!.gap).toEqual({ beats: 12, seconds: expect.closeTo(10, 9) });
     expect(second!.gap).toBeNull();
+    expectClose(result.durations, await measuredDurations(workspace));
+  });
+
+  it('times each gap of a set of three songs, and none after the last', async () => {
+    const workspace = await createWorkspace();
+    const result = await build(workspace, [GOODNESS, TRUST, GRACE]);
+
+    expect(result.durations.map(({ gap }) => gap?.beats)).toEqual([12, 16, undefined]);
     expectClose(result.durations, await measuredDurations(workspace));
   });
 
