@@ -220,8 +220,8 @@ describe('pnpm build-set', { timeout: 30_000 }, () => {
     // A value's own problem comes before the song it repeats.
     { songs: TWO, flags: ['--pad', '1', '--pad', '1=H'], problem: `--pad 1=H: "H" is not a key. ${KEY_FORM}` },
     ...['0', '3', 'two', '1.0', '=G', '9=H'].map((value) => ({ songs: TWO, flags: ['--pad', value], problem: `--pad must name a song by its position, a whole number from 1 to 2, not "${value}".` })),
-    { songs: THREE, flags: ['--overlap', '4'], problem: '--overlap must name a song by its position, a whole number from 1 to 3, not "4".' },
-    { songs: TWO, flags: ['--gap', '3'], problem: '--gap must name a song by its position, a whole number from 1 to 2, not "3".' },
+    ...['0', '4', 'two'].map((value) => ({ songs: THREE, flags: ['--overlap', value], problem: `--overlap must name a song by its position, a whole number from 1 to 3, not "${value}".` })),
+    ...['0', '3'].map((value) => ({ songs: TWO, flags: ['--gap', value], problem: `--gap must name a song by its position, a whole number from 1 to 2, not "${value}".` })),
     { songs: THREE, flags: ['--overlap', '3'], problem: '--overlap 3 names the last song, which has no song after it to overlap into.' },
     { songs: TWO, flags: ['--gap', '1', '--overlap', '1'], problem: 'Song 1 has both --gap and --overlap. Give each song change one transition.' },
     { songs: TWO, flags: ['--gap', '1', '--pad', '1'], problem: 'Song 1 has both --gap and --pad. Give each song change one transition.' },
@@ -400,6 +400,17 @@ describe('pnpm build-set', { timeout: 30_000 }, () => {
       expect(result.stderr).toBe('');
       expect(result.code).toBe(0);
       expect(existsSync(setPath(workspace, NOVEMBER_1))).toBe(true);
+    });
+
+    it('stops --list with a usage message, exit 2, on two --replace flags, though both name the set folder', async () => {
+      const workspace = await createWorkspace();
+      const folder = await builtBefore(workspace);
+
+      const result = await run(['--list', '--library', workspace.library, '--date', NOVEMBER_1, '--output-root', workspace.outputRoot, '--replace', folder, '--replace', folder]);
+
+      expect(result.code).toBe(2);
+      expect(result.stdout).toBe('');
+      expect(result.stderr.startsWith(`--replace is given 2 times. ${RELIST}\n\nUsage:`), result.stderr).toBe(true);
     });
 
     it('stops --list with a usage message, exit 2, and prints no song line when --replace names another set folder', async () => {

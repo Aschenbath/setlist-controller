@@ -88,6 +88,9 @@ describe('the planned loops', () => {
     // Chorus, Chorus on one Chorus.
     const chorus = plannedLoops({ sections: ['Verse', 'Chorus', 'Bridge'], order: ['Verse', 'Chorus', 'Chorus', 'Bridge'], notes: [] });
     expect(chorus).toEqual({ loops: new Map([[1, { passes: 2 }]]), warnings: [] });
+    // Bridge 2 four times on one Bridge 2.
+    const bridge = plannedLoops({ sections: ['Bridge 1', 'Bridge 2', 'Outro'], order: ['Bridge 1', 'Bridge 2', 'Bridge 2', 'Bridge 2', 'Bridge 2', 'Outro'], notes: [] });
+    expect(bridge.loops).toEqual(new Map([[1, { passes: 4 }]]));
   });
 
   it('takes a second part of a repeat run, then loops it', () => {
