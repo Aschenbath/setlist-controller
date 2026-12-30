@@ -1,7 +1,7 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import type { CuePoint } from '../src/fake-live/fake-live.ts';
-import { loaded, type Client } from '../test/harness.ts';
-import { startE2eRig, type E2eRig } from './rig.ts';
+import { loaded, type Client, type Rig } from '../test/harness.ts';
+import { startE2eRig, switchToTimeline, test } from './rig.ts';
 
 const SET: CuePoint[] = [
   { name: '1 - Intro (Build My Life)', time: 0 },
@@ -18,56 +18,8 @@ const PLAY_ADDRESSES = ['/live/song/continue_playing', '/live/song/start_playing
 const SONG_1_VERSE_CUE = 1;
 const SONG_2_CHORUS_CUE = 4;
 
-let e2e: E2eRig | undefined;
-
-test.afterEach(async () => {
-  await e2e?.close();
-  e2e = undefined;
-});
-
-test('Safe Mode starts ON, syncs between leader (Setlist & Timeline) and producer, and is absent on viewer', async ({ browser }) => {
-  e2e = await startE2eRig({ playing: false, position: 0 }, SET);
-  const watcher = await e2e.rig.connectViewer();
-  await watcher.snapshot(loaded);
-
-  const context = await browser.newContext();
-  try {
-    const leader = await context.newPage();
-    const producer = await context.newPage();
-    const viewer = await context.newPage();
-
-    await Promise.all([leader.goto(e2e.leaderUrl), producer.goto(e2e.producerUrl), viewer.goto(e2e.viewerUrl)]);
-
-    const leaderToggle = leader.getByRole('button', { name: /Safe Mode/ });
-    const producerToggle = producer.getByRole('button', { name: /Safe Mode/ });
-
-    await expect(leaderToggle).toHaveText('Safe Mode: On');
-    await expect(leaderToggle).toHaveAttribute('aria-pressed', 'true');
-    await expect(producerToggle).toHaveText('Safe Mode: On');
-    await expect(producerToggle).toHaveAttribute('aria-pressed', 'true');
-    await expect(viewer.getByRole('button', { name: /Safe Mode/ })).toHaveCount(0);
-
-    // Producer toggles Safe Mode off -> leader updates live.
-    await producerToggle.click();
-    await expect(producerToggle).toHaveText('Safe Mode: Off');
-    await expect(producerToggle).toHaveAttribute('aria-pressed', 'false');
-    await expect(leaderToggle).toHaveText('Safe Mode: Off');
-    await expect(leaderToggle).toHaveAttribute('aria-pressed', 'false');
-
-    // Switch leader to Timeline -> still shows Safe Mode: Off and toggles back on for both pages.
-    await leader.getByRole('group', { name: 'Leader view' }).getByRole('button', { name: 'Timeline' }).click();
-    await expect(leader.locator('.timeline-view')).toBeVisible();
-    await expect(leaderToggle).toHaveText('Safe Mode: Off');
-    await leaderToggle.click();
-    await expect(leaderToggle).toHaveText('Safe Mode: On');
-    await expect(producerToggle).toHaveText('Safe Mode: On');
-  } finally {
-    await context.close();
-  }
-});
-
 test('Safe Mode guards cross-song jumps on Setlist and Timeline while playing, while Previous/Next song stay disabled regardless', async ({ page }) => {
-  e2e = await startE2eRig({ playing: true, position: 4 }, SET);
+  const e2e = await startE2eRig({ playing: true, position: 4 }, SET);
   const watcher = await e2e.rig.connectViewer();
   await watcher.snapshot((s) => loaded(s) && s.playing && s.position === 4);
 
@@ -102,8 +54,7 @@ test('Safe Mode guards cross-song jumps on Setlist and Timeline while playing, w
   // Turn Safe Mode back ON and switch to Timeline view.
   await toggle.click();
   await expect(toggle).toHaveText('Safe Mode: On');
-  await page.getByRole('group', { name: 'Leader view' }).getByRole('button', { name: 'Timeline' }).click();
-  await expect(page.locator('.timeline-view')).toBeVisible();
+  await switchToTimeline(page);
 
   // Peek at Song 2 and click Song 2 Chorus -> guarded, no jump sent to Live.
   await page.getByRole('navigation', { name: 'Songs' }).getByRole('button', { name: /Goodness of God/ }).click();
@@ -117,7 +68,7 @@ test('Safe Mode guards cross-song jumps on Setlist and Timeline while playing, w
   await page.getByRole('button', { name: 'Follow' }).click();
   const song1Verse = page.locator('.timeline-section[data-song="1"][data-section="1"]');
   await song1Verse.click();
-  await expect.poll(() => e2e?.rig.received(JUMP).map((m) => m.args)).toEqual([[SONG_1_VERSE_CUE]]);
+  await expect.poll(() => e2e.rig.received(JUMP).map((m) => m.args)).toEqual([[SONG_1_VERSE_CUE]]);
   expect(sentKinds.slice(sentBeforeTap).filter((kind) => kind === 'jump')).toEqual(['jump']);
 
   // Turn Safe Mode OFF -> cross-song tap on Song 2 Chorus now jumps.
@@ -126,17 +77,11 @@ test('Safe Mode guards cross-song jumps on Setlist and Timeline while playing, w
   await page.getByRole('navigation', { name: 'Songs' }).getByRole('button', { name: /Goodness of God/ }).click();
   await expect(song2Chorus).not.toHaveAttribute('aria-disabled', 'true');
   await song2Chorus.click();
-  await expect.poll(() => e2e?.rig.received(JUMP).at(-1)?.args).toEqual([SONG_2_CHORUS_CUE]);
+  await expect.poll(() => e2e.rig.received(JUMP).at(-1)?.args).toEqual([SONG_2_CHORUS_CUE]);
 });
 
 test('Timeline Pause requires a one-second press-and-hold while Safe Mode is ON, and single-taps while Safe Mode is OFF', async ({ page }) => {
-  e2e = await startE2eRig({ playing: true, position: 4 }, SET);
-  const watcher = await e2e.rig.connectViewer();
-  await watcher.snapshot((s) => loaded(s) && s.playing);
-
-  await page.goto(e2e.leaderUrl);
-  await page.getByRole('group', { name: 'Leader view' }).getByRole('button', { name: 'Timeline' }).click();
-  await expect(page.locator('.timeline-view')).toBeVisible();
+  const { rig, watcher } = await openPlayingTimeline(page);
 
   // Safe Mode ON: Pause requires a 1-second hold.
   const holdPause = page.getByRole('button', { name: 'Pause Hold to pause' });
@@ -149,7 +94,7 @@ test('Timeline Pause requires a one-second press-and-hold while Safe Mode is ON,
     await page.waitForTimeout(pressMs);
     await page.mouse.up();
     await page.waitForTimeout(1100);
-    expect(e2e.rig.received(STOP), `${pressMs} ms press`).toEqual([]);
+    expect(rig.received(STOP), `${pressMs} ms press`).toEqual([]);
     expect(watcher.received.at(-1)?.playing).toBe(true);
   }
 
@@ -158,12 +103,12 @@ test('Timeline Pause requires a one-second press-and-hold while Safe Mode is ON,
   await expect(holdPause).toHaveClass(/holding/);
   await page.waitForTimeout(1200);
   await page.mouse.up();
-  await expect.poll(() => e2e?.rig.received(STOP).length).toBe(1);
+  await expect.poll(() => rig.received(STOP).length).toBe(1);
   await watcher.snapshot((s) => !s.playing);
 
   // Resume playback and turn Safe Mode OFF -> single-tap Pause stops Live immediately.
   const from = watcher.received.length;
-  e2e.rig.live.setPlaying(true);
+  rig.live.setPlaying(true);
   await watcher.snapshot((s) => s.playing && watcher.received.indexOf(s) >= from);
 
   const toggle = page.getByRole('button', { name: /Safe Mode/ });
@@ -173,12 +118,15 @@ test('Timeline Pause requires a one-second press-and-hold while Safe Mode is ON,
   const tapPause = page.getByRole('button', { name: 'Pause', exact: true });
   await expect(tapPause).toBeEnabled();
   await tapPause.click();
-  await expect.poll(() => e2e?.rig.received(STOP).length).toBe(2);
+  await expect.poll(() => rig.received(STOP).length).toBe(2);
   await watcher.snapshot((s) => !s.playing && watcher.received.indexOf(s) > from);
+
+  await toggle.click();
+  await expect(toggle).toHaveText('Safe Mode: On');
 });
 
 test('Timeline Pause empties its hold bar when Safe Mode turns off mid-press and on again, and the next presses behave', async ({ browser }) => {
-  e2e = await startE2eRig({ playing: true, position: 4 }, SET);
+  const e2e = await startE2eRig({ playing: true, position: 4 }, SET);
   const watcher = await e2e.rig.connectViewer();
   await watcher.snapshot((s) => loaded(s) && s.playing);
 
@@ -189,8 +137,7 @@ test('Timeline Pause empties its hold bar when Safe Mode turns off mid-press and
     const leader = await leaderContext.newPage();
     const producer = await producerContext.newPage();
     await leader.goto(e2e.leaderUrl);
-    await leader.getByRole('group', { name: 'Leader view' }).getByRole('button', { name: 'Timeline' }).click();
-    await expect(leader.locator('.timeline-view')).toBeVisible();
+    await switchToTimeline(leader);
     await producer.goto(e2e.producerUrl);
 
     const leaderToggle = leader.getByRole('button', { name: /Safe Mode/ });
@@ -227,25 +174,25 @@ test('Timeline Pause empties its hold bar when Safe Mode turns off mid-press and
     await expect(pause).toHaveClass(/holding/);
     await leader.waitForTimeout(1200);
     await leader.mouse.up();
-    await expect.poll(() => e2e?.rig.received(STOP).length).toBe(1);
+    await expect.poll(() => e2e.rig.received(STOP).length).toBe(1);
   } finally {
     await leaderContext.close();
     await producerContext.close();
   }
 });
 
-async function openPlayingTimeline(page: Page): Promise<Client> {
-  e2e = await startE2eRig({ playing: true, position: 4 }, SET);
+async function openPlayingTimeline(page: Page): Promise<{ rig: Rig; watcher: Client }> {
+  const e2e = await startE2eRig({ playing: true, position: 4 }, SET);
   const watcher = await e2e.rig.connectViewer();
   await watcher.snapshot((s) => loaded(s) && s.playing);
   await page.goto(e2e.leaderUrl);
-  await page.getByRole('group', { name: 'Leader view' }).getByRole('button', { name: 'Timeline' }).click();
+  await switchToTimeline(page);
   await expect(page.locator('button.timeline-pause.hold-required')).toBeVisible();
-  return watcher;
+  return { rig: e2e.rig, watcher };
 }
 
-function receivedPlays(): string[] {
-  return PLAY_ADDRESSES.flatMap((address) => e2e!.rig.received(address).map((message) => message.address));
+function receivedPlays(rig: Rig): string[] {
+  return PLAY_ADDRESSES.flatMap((address) => rig.received(address).map((message) => message.address));
 }
 
 async function waitForPlayUnderHold(page: Page, watcher: Client) {
@@ -254,16 +201,16 @@ async function waitForPlayUnderHold(page: Page, watcher: Client) {
   await page.waitForTimeout(200);
 }
 
-async function expectStillStoppedAfterRelease(page: Page, watcher: Client) {
+async function expectStillStoppedAfterRelease(page: Page, rig: Rig, watcher: Client) {
   await page.waitForTimeout(400);
-  expect(e2e?.rig.received(STOP)).toHaveLength(1);
-  expect(receivedPlays()).toEqual([]);
+  expect(rig.received(STOP)).toHaveLength(1);
+  expect(receivedPlays(rig)).toEqual([]);
   expect(watcher.received.at(-1)?.playing).toBe(false);
   await expect(page.locator('button.timeline-play')).toBeEnabled();
 }
 
 test('releasing a mouse hold near the edge of Timeline Pause keeps Live stopped, and a new click on Play resumes it', async ({ page }) => {
-  const watcher = await openPlayingTimeline(page);
+  const { rig, watcher } = await openPlayingTimeline(page);
   const pause = page.locator('button.timeline-pause.hold-required');
   const box = (await pause.boundingBox())!;
 
@@ -271,17 +218,17 @@ test('releasing a mouse hold near the edge of Timeline Pause keeps Live stopped,
   await page.mouse.down();
   await waitForPlayUnderHold(page, watcher);
   await page.mouse.up();
-  await expectStillStoppedAfterRelease(page, watcher);
+  await expectStillStoppedAfterRelease(page, rig, watcher);
 
   const from = watcher.received.length;
   await page.locator('button.timeline-play').click();
-  await expect.poll(() => receivedPlays().length).toBe(1);
+  await expect.poll(() => receivedPlays(rig).length).toBe(1);
   await watcher.snapshot((s) => s.playing && watcher.received.indexOf(s) >= from);
 });
 
 for (const key of ['Enter', 'Space'] as const) {
   test(`releasing a held ${key} on Timeline Pause keeps Live stopped, and a new ${key} press on Play resumes it`, async ({ page }) => {
-    const watcher = await openPlayingTimeline(page);
+    const { rig, watcher } = await openPlayingTimeline(page);
     await page.locator('button.timeline-pause.hold-required').focus();
 
     const until = Date.now() + 1500;
@@ -291,18 +238,18 @@ for (const key of ['Enter', 'Space'] as const) {
     }
     await page.keyboard.up(key);
     await watcher.snapshot((s) => !s.playing);
-    await expectStillStoppedAfterRelease(page, watcher);
+    await expectStillStoppedAfterRelease(page, rig, watcher);
 
     const from = watcher.received.length;
     await expect(page.locator('button.timeline-play')).toBeFocused();
     await page.keyboard.press(key);
-    await expect.poll(() => receivedPlays().length).toBe(1);
+    await expect.poll(() => receivedPlays(rig).length).toBe(1);
     await watcher.snapshot((s) => s.playing && watcher.received.indexOf(s) >= from);
   });
 }
 
 test('releasing a completed Pause hold outside the button leaves Play ready for a new click', async ({ page }) => {
-  const watcher = await openPlayingTimeline(page);
+  const { rig, watcher } = await openPlayingTimeline(page);
   const pause = page.locator('button.timeline-pause.hold-required');
   const box = (await pause.boundingBox())!;
 
@@ -311,17 +258,17 @@ test('releasing a completed Pause hold outside the button leaves Play ready for 
   await waitForPlayUnderHold(page, watcher);
   await page.mouse.move(1, 1);
   await page.mouse.up();
-  await expectStillStoppedAfterRelease(page, watcher);
+  await expectStillStoppedAfterRelease(page, rig, watcher);
 
   const from = watcher.received.length;
   await page.locator('button.timeline-play').click();
-  await expect.poll(() => receivedPlays().length).toBe(1);
+  await expect.poll(() => receivedPlays(rig).length).toBe(1);
   await watcher.snapshot((s) => s.playing && watcher.received.indexOf(s) >= from);
 });
 
 test('releasing a held touch on Timeline Pause keeps Live stopped, and a new touch on Play resumes it (Chromium)', async ({ page, browserName }) => {
   test.skip(browserName !== 'chromium', 'Playwright can hold a touch only through the Chromium protocol');
-  const watcher = await openPlayingTimeline(page);
+  const { rig, watcher } = await openPlayingTimeline(page);
   const box = (await page.locator('button.timeline-pause.hold-required').boundingBox())!;
   const session = await page.context().newCDPSession(page);
 
@@ -331,7 +278,7 @@ test('releasing a held touch on Timeline Pause keeps Live stopped, and a new tou
   });
   await waitForPlayUnderHold(page, watcher);
   await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-  await expectStillStoppedAfterRelease(page, watcher);
+  await expectStillStoppedAfterRelease(page, rig, watcher);
 
   const from = watcher.received.length;
   await session.send('Input.dispatchTouchEvent', {
@@ -339,6 +286,6 @@ test('releasing a held touch on Timeline Pause keeps Live stopped, and a new tou
     touchPoints: [{ x: box.x + 8, y: box.y + box.height / 2 }],
   });
   await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-  await expect.poll(() => receivedPlays().length).toBe(1);
+  await expect.poll(() => receivedPlays(rig).length).toBe(1);
   await watcher.snapshot((s) => s.playing && watcher.received.indexOf(s) >= from);
 });

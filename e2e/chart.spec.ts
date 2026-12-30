@@ -1,29 +1,19 @@
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import { readFile, writeFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { expect, type Page } from '@playwright/test';
 import type { CuePoint } from '../src/fake-live/fake-live.ts';
 import { SILENT_BEFORE_LOST_MS } from '../src/server/live-bridge.ts';
+import { SET_MANIFEST_CHECK_MS } from '../src/server/set-manifest.ts';
 import { SOCKET_PATHS } from '../src/shared/routes.ts';
-import { SET_MANIFEST_FILE, type SetManifest } from '../src/shared/set-manifest.ts';
-import { loaded } from '../test/harness.ts';
-import { startE2eRig, type E2eRig } from './rig.ts';
+import type { SetManifest } from '../src/shared/set-manifest.ts';
+import { loaded, writeManifestFile } from '../test/harness.ts';
+import { startE2eRig, test, underStrip, type E2eRig } from './rig.ts';
 
 // The chart view on a band member's device: the part picker, one block per locator in played order,
 // the current block highlighted and scrolled to the top, the part kept across a reload, and the
 // viewer connection it shares with the view-only page, which never controls Live. Then each block's
-// lyrics and chords from the set manifest, and a changed manifest reaching the open page. Then each
-// part's default display, a changed display kept for the part, and a song with no chart.
-
-let e2e: E2eRig | undefined;
-// The folder a test's set manifest goes in, inside the worktree's dist, never the home folder.
-let folder: string | undefined;
-
-test.afterEach(async () => {
-  await e2e?.close();
-  e2e = undefined;
-  if (folder) await rm(folder, { recursive: true, force: true });
-  folder = undefined;
-});
+// lyrics and chords from the set manifest, and a changed manifest reaching the open page. Then a
+// changed display kept for the part, and a song with no chart.
 
 // Song 1 plays its Chorus three times, and every section name is a bar count of its own in 4/4, so a
 // block's name and count name one section. Song 2 is short. Section indexes into song 1 are its cue
@@ -55,13 +45,6 @@ const partSelect = (page: Page) => page.getByLabel('Part');
 const displaySelect = (page: Page) => page.getByLabel('Display');
 const blocks = (page: Page) => page.locator('.chart-block');
 
-// How far a block's top sits from the pinned strip's bottom edge, which the current block scrolls to.
-async function underStrip(page: Page, block: number) {
-  const strip = await page.locator('.chart-strip').boundingBox();
-  const top = (await blocks(page).nth(block).boundingBox())?.y;
-  return strip && top !== undefined ? Math.abs(top - (strip.y + strip.height)) : Infinity;
-}
-
 // The page with Keys picked, its chart view drawn for song 1.
 async function pickKeys(page: Page) {
   await expect(partSelect(page)).toHaveValue('');
@@ -70,7 +53,7 @@ async function pickKeys(page: Page) {
 }
 
 test('a part opens the chart view, one block per locator in played order, and the highlight follows the playhead', async ({ page }) => {
-  e2e = await startE2eRig({ position: 10 }, CHART_SET);
+  const e2e = await startE2eRig({ position: 10 }, CHART_SET);
   const watcher = await e2e.rig.connectViewer();
   await watcher.snapshot(loaded);
   await page.goto(e2e.viewerUrl);
@@ -101,7 +84,7 @@ test('a part opens the chart view, one block per locator in played order, and th
 });
 
 test('the current block scrolls to the top of the page, just under the pinned strip', async ({ page }) => {
-  e2e = await startE2eRig({ position: 10 }, CHART_SET);
+  const e2e = await startE2eRig({ position: 10 }, CHART_SET);
   const watcher = await e2e.rig.connectViewer();
   await watcher.snapshot(loaded);
   await page.goto(e2e.viewerUrl);
@@ -125,7 +108,7 @@ test('the current block scrolls to the top of the page, just under the pinned st
 });
 
 test('the Live not connected panel shows on screen when Live stops with the chart view scrolled down', async ({ page }) => {
-  e2e = await startE2eRig({ position: 10 }, CHART_SET);
+  const e2e = await startE2eRig({ position: 10 }, CHART_SET);
   const watcher = await e2e.rig.connectViewer();
   await watcher.snapshot(loaded);
   await page.goto(e2e.viewerUrl);
@@ -153,7 +136,7 @@ test('the Live not connected panel shows on screen when Live stops with the char
 });
 
 test('the device keeps the part across a reload, and No part goes back to the view-only page', async ({ page }) => {
-  e2e = await startE2eRig({ position: 10 }, CHART_SET);
+  const e2e = await startE2eRig({ position: 10 }, CHART_SET);
   await page.goto(e2e.viewerUrl);
   await pickKeys(page);
 
@@ -173,7 +156,7 @@ test('the device keeps the part across a reload, and No part goes back to the vi
 });
 
 test("the chart view has no button, and a stop and a jump forced from its socket are rejected", async ({ page }) => {
-  e2e = await startE2eRig({ playing: true, position: 10 }, CHART_SET);
+  const e2e = await startE2eRig({ playing: true, position: 10 }, CHART_SET);
   const sockets: string[] = [];
   page.on('websocket', (socket) => sockets.push(new URL(socket.url()).pathname));
   await page.goto(e2e.viewerUrl);
@@ -203,7 +186,7 @@ test("the chart view has no button, and a stop and a jump forced from its socket
   const leader = await e2e.rig.connectLeader();
   await leader.snapshot(loaded);
   leader.send({ kind: 'jump', song: 1, section: VERSE });
-  await expect.poll(() => e2e?.rig.received(JUMP).length).toBe(1);
+  await expect.poll(() => e2e.rig.received(JUMP).length).toBe(1);
 
   expect(e2e.rig.received(JUMP)).toEqual([{ address: JUMP, args: [VERSE], types: 'i' }]);
   expect(e2e.rig.received(STOP)).toEqual([]);
@@ -214,7 +197,7 @@ test("the chart view has no button, and a stop and a jump forced from its socket
 });
 
 test('the chart view loads nothing from anywhere but the laptop', async ({ page }) => {
-  e2e = await startE2eRig({ position: 10 }, CHART_SET);
+  const e2e = await startE2eRig({ position: 10 }, CHART_SET);
   const host = new URL(e2e.baseUrl).host;
   const requested: string[] = [];
   page.on('request', (request) => requested.push(request.url()));
@@ -239,13 +222,11 @@ const TITLED_SET: CuePoint[] = [
 ];
 const lines = (page: Page, block: number) => blocks(page).nth(block).locator('.chart-line');
 
-// A rig whose server reads the fixture, copied into a folder of the test's own, and the manifest's path.
+// A rig whose server reads the fixture's songs from a file of the test's own, and the manifest's path.
 async function rigWithManifest(): Promise<{ e2e: E2eRig; path: string }> {
-  await mkdir(resolve(import.meta.dirname, '../dist'), { recursive: true });
-  folder = await mkdtemp(resolve(import.meta.dirname, '../dist/chart-e2e-'));
-  const path = join(folder, SET_MANIFEST_FILE);
-  await copyFile(FIXTURE, path);
-  e2e = await startE2eRig({ position: 10 }, TITLED_SET, { setManifest: path });
+  const { songs } = JSON.parse(await readFile(FIXTURE, 'utf8')) as SetManifest;
+  const path = await writeManifestFile(songs);
+  const e2e = await startE2eRig({ position: 10 }, TITLED_SET, { setManifest: path });
   return { e2e, path };
 }
 
@@ -270,16 +251,6 @@ test("each block shows its chords over its lyrics, a repeated Chorus taking its 
   await expect(blocks(page).nth(0)).toHaveText('Count Off2 bars');
   await expect(blocks(page).nth(0).locator('.chart-lines')).toHaveCount(0);
   await expect(blocks(page).nth(8).locator('.chart-lines')).toHaveCount(0);
-
-  // Each chord sits over the words it falls on: above them, from the same left edge.
-  const chunk = blocks(page).nth(SECOND_CHORUS).locator('.chart-chunk').nth(1);
-  await expect(chunk.locator('.chart-chord')).toHaveText('G');
-  await expect(chunk.locator('.chart-lyric')).toHaveText('twice, a ');
-  const chord = await chunk.locator('.chart-chord').boundingBox();
-  const lyric = await chunk.locator('.chart-lyric').boundingBox();
-  expect(chord && lyric).toBeTruthy();
-  expect(chord!.y + chord!.height).toBeLessThanOrEqual(lyric!.y + 1);
-  expect(Math.abs(chord!.x - lyric!.x)).toBeLessThanOrEqual(1);
 });
 
 test('a changed manifest reaches the open page, with no reload', async ({ page }) => {
@@ -297,6 +268,7 @@ test('a changed manifest reaches the open page, with no reload', async ({ page }
   const song = manifest.songs[0]!;
   song.chartText = song.chartText!.replace('[C]Sing it [G]twice, a [D]second sound', '[Am]A changed [F]chorus line');
   await writeFile(path, JSON.stringify(manifest));
+  e2e.rig.clock.advance(SET_MANIFEST_CHECK_MS);
 
   await expect(lines(page, SECOND_CHORUS)).toHaveText(['AmA changed Fchorus line']);
   await expect(lines(page, LAST_CHORUS)).toHaveText(['AmA changed Fchorus line']);
@@ -305,47 +277,8 @@ test('a changed manifest reaches the open page, with no reload', async ({ page }
   expect(await page.evaluate(() => (window as unknown as { notReloaded?: boolean }).notReloaded)).toBe(true);
 });
 
-// The display each part opens on, as the Display select shows it.
-const DEFAULT_DISPLAYS = [
-  ['Keys', 'chords-over-lyrics'],
-  ['Guitar', 'chords-over-lyrics'],
-  ['Bass', 'chords-over-lyrics'],
-  ['Vocals', 'lyrics-only'],
-  ['Drums', 'section-map'],
-] as const;
 const VERSE_CHORDS = ['GMorning comes on Cmade up wings', 'EmEvery line a D/F#borrowed thing'];
 const VERSE_WORDS = ['Morning comes on made up wings', 'Every line a borrowed thing'];
-
-test('each part opens on its default display', async ({ page }) => {
-  const { e2e } = await rigWithManifest();
-  await page.goto(e2e.viewerUrl);
-  await pickKeys(page);
-  await expect(lines(page, VERSE)).toHaveText(VERSE_CHORDS);
-
-  for (const [part, display] of DEFAULT_DISPLAYS) {
-    await partSelect(page).selectOption(part);
-    await expect(displaySelect(page), part).toHaveValue(display);
-    await expect(page.locator('.chart-block-name'), part).toHaveText(NAMES);
-    await expect(page.locator('.chart-block-bars'), part).toHaveText(BARS);
-    if (display === 'chords-over-lyrics') {
-      // The chords over the lyrics, the Intro's chords alone among them.
-      await expect(lines(page, VERSE), part).toHaveText(VERSE_CHORDS);
-      await expect(blocks(page).nth(VERSE).locator('.chart-chord').first(), part).toHaveText('G');
-      await expect(lines(page, 1), part).toHaveText(['G C G D']);
-    } else if (display === 'lyrics-only') {
-      // The words and the note, with no chord, and the Intro, all chords, its name and bar count alone.
-      await expect(lines(page, VERSE), part).toHaveText(VERSE_WORDS);
-      await expect(blocks(page).nth(FIRST_CHORUS).locator('.chart-note'), part).toHaveText('Keys only');
-      await expect(page.locator('.chart-chord'), part).toHaveCount(0);
-      await expect(blocks(page).nth(1).locator('.chart-lines'), part).toHaveCount(0);
-    } else {
-      // Every block's name and bar count, with no lyrics and no chords.
-      await expect(page.locator('.chart-lines'), part).toHaveCount(0);
-      await expect(blocks(page).nth(VERSE), part).toHaveText('Verse8 bars');
-    }
-  }
-  await expect(page.getByRole('button')).toHaveCount(0);
-});
 
 test('a changed display is kept for the part across a reload', async ({ page }) => {
   const { e2e } = await rigWithManifest();

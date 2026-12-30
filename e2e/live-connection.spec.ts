@@ -1,16 +1,9 @@
-import { expect, test } from '@playwright/test';
+import { expect } from '@playwright/test';
 import { PROBE_INTERVAL_MS, SILENT_BEFORE_LOST_MS } from '../src/server/live-bridge.ts';
-import { startE2eRig, type E2eRig } from './rig.ts';
-
-let e2e: E2eRig | undefined;
-
-test.afterEach(async () => {
-  await e2e?.close();
-  e2e = undefined;
-});
+import { startE2eRig, test } from './rig.ts';
 
 test('every page says Live is not connected once Live stops, and shows the set again once it starts', async ({ context }) => {
-  e2e = await startE2eRig({ position: 4 });
+  const e2e = await startE2eRig({ position: 4 });
   const pages = [];
   for (const url of [e2e.viewerUrl, e2e.leaderUrl, e2e.setupUrl]) {
     const page = await context.newPage();

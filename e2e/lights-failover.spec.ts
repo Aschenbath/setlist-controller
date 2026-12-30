@@ -1,43 +1,20 @@
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { join } from 'node:path';
+import { expect, type Locator, type Page } from '@playwright/test';
 import { manualClock } from '../src/server/clock.ts';
 import { eosKind } from '../src/server/eos.ts';
 import { proPresenterKind } from '../src/server/propresenter.ts';
 import { SILENCE_MS } from '../src/shared/heartbeat.ts';
-import { connectionsConfigs, startFakeEos, type FakeEos } from '../test/fake-eos.ts';
-import { startFakeProPresenter, type FakeProPresenter } from '../test/fake-propresenter.ts';
-import { SET, startE2eRig, startProxiedE2eRig, type E2eRig, type ProxiedE2eRig } from './rig.ts';
+import { startFakeEos, type FakeEos } from '../test/fake-eos.ts';
+import { startFakeProPresenter } from '../test/fake-propresenter.ts';
+import { closeAfterTest, newFolder, SET, startE2eRig, startProxiedE2eRig, test, writeConnections, type ProxiedE2eRig } from './rig.ts';
 
 // The lights' pick of a Mac on the producer page: two fake Eos (test/fake-eos.ts) on ports the OS
 // assigns, never Eos's default 3032, the iMac then the Production Mac. A pick of the other Mac asks
 // its question on the row first, and the page goes on while it is open. The connections config is written at test time, inside the
 // worktree's dist.
 
-const REPO_ROOT = resolve(import.meta.dirname, '..');
 const OCTOBER_25 = { id: '49F3C197-E743-45AB-8670-C53959B82BDC', name: 'Series One - October 25, 2026' };
 const QUESTION = 'Move the lights to Production Mac? Move the Gadget II and open the show file there first.';
-
-let e2e: E2eRig | undefined;
-let first: FakeEos | undefined;
-let second: FakeEos | undefined;
-let pro: FakeProPresenter | undefined;
-let folder: string | undefined;
-const configs = connectionsConfigs();
-
-test.afterEach(async () => {
-  await e2e?.close();
-  e2e = undefined;
-  await first?.close();
-  first = undefined;
-  await second?.close();
-  second = undefined;
-  await pro?.close();
-  pro = undefined;
-  if (folder) await rm(folder, { recursive: true, force: true });
-  folder = undefined;
-  await configs.remove();
-});
 
 // The eos section with a "hosts" list of the iMac, then the Production Mac, on these fakes.
 const hostsOn = (iMac: FakeEos, production: FakeEos) => ({
@@ -51,13 +28,10 @@ const hostsOn = (iMac: FakeEos, production: FakeEos) => ({
 // Starts the two fake Eos and the rig on the lights alone, through a proxy, and opens the producer page.
 // Returns the Lights row, its Mac pick and its question.
 async function lightsOnTwoMacs(page: Page) {
-  const iMac = await startFakeEos();
-  first = iMac;
-  const production = await startFakeEos();
-  second = production;
-  const path = await configs.write({ eos: hostsOn(iMac, production) });
+  const iMac = closeAfterTest('the iMac', await startFakeEos());
+  const production = closeAfterTest('the Production Mac', await startFakeEos());
+  const path = await writeConnections({ eos: hostsOn(iMac, production) });
   const proxied = await startProxiedE2eRig({}, SET, { connectionsConfig: path, targetKinds: { eos: eosKind({ clock: manualClock() }) } });
-  e2e = proxied;
   return { iMac, production, proxied, ...(await openLights(page, proxied)) };
 }
 
@@ -311,16 +285,12 @@ test('picking the iMac again asks while Live plays, when another producer page m
 });
 
 test("the ProPresenter row's playlist pick still sends at once, with no question, and its menu keeps the focus", async ({ page }) => {
-  pro = await startFakeProPresenter();
-  const iMac = await startFakeEos();
-  first = iMac;
-  const production = await startFakeEos();
-  second = production;
-  await mkdir(join(REPO_ROOT, 'dist'), { recursive: true });
-  folder = await mkdtemp(join(REPO_ROOT, 'dist/e2e-lights-failover-'));
-  const path = await configs.write({ propresenter: { host: '127.0.0.1', port: pro.port }, eos: hostsOn(iMac, production) });
-  const kinds = { propresenter: proPresenterKind({ statePath: join(folder, 'propresenter-picks.json'), clock: manualClock() }), eos: eosKind({ clock: manualClock() }) };
-  e2e = await startE2eRig({}, SET, { connectionsConfig: path, targetKinds: kinds });
+  const pro = closeAfterTest('the fake ProPresenter', await startFakeProPresenter());
+  const iMac = closeAfterTest('the iMac', await startFakeEos());
+  const production = closeAfterTest('the Production Mac', await startFakeEos());
+  const path = await writeConnections({ propresenter: { host: '127.0.0.1', port: pro.port }, eos: hostsOn(iMac, production) });
+  const kinds = { propresenter: proPresenterKind({ statePath: join(await newFolder(), 'propresenter-picks.json'), clock: manualClock() }), eos: eosKind({ clock: manualClock() }) };
+  const e2e = await startE2eRig({}, SET, { connectionsConfig: path, targetKinds: kinds });
   await page.goto(e2e.producerUrl);
   const connections = page.getByRole('region', { name: 'Connections' });
   const row = connections.getByRole('listitem', { name: 'ProPresenter' });
@@ -345,5 +315,5 @@ test("the ProPresenter row's playlist pick still sends at once, with no question
   await expect(playlist).toHaveValue(OCTOBER_25.id);
   await expect(playlist).toBeFocused();
   expect(await blurs.jsonValue()).toEqual([]);
-  await expect.poll(() => pro?.requests.some(({ path }) => path === `/v1/playlist/${OCTOBER_25.id}`)).toBe(true);
+  await expect.poll(() => pro.requests.some(({ path }) => path === `/v1/playlist/${OCTOBER_25.id}`)).toBe(true);
 });

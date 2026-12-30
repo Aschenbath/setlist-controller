@@ -154,6 +154,10 @@ describe('the pages that pin the stage status line', () => {
     expect(markup.search(STATUS_LINE)).toBeLessThan(markup.indexOf('aria-label="Now playing"'));
   });
 
+  it('names a waiting jump on the leader page', () => {
+    expect(page('leader', { jump: { song: 1, section: 3 } })).toMatch(/<span class="stage-status-state[^>]*>Jumping to Chorus</);
+  });
+
   it("opens the leader's timeline view, and the leader page with no set yet", () => {
     expect(page('leader', {}, { leaderView: 'timeline' })).toMatch(new RegExp(`^<main class="timeline-page leader-page"><div class="page-top">${STATUS_LINE.source}`));
     expect(text(page('leader', { set: null, now: null }))).toMatch(/^Waiting for Live/);

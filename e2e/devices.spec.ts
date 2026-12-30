@@ -1,15 +1,5 @@
-import { expect, test, type Browser, type Page } from '@playwright/test';
-import { startE2eRig, type E2eRig } from './rig.ts';
-
-let e2e: E2eRig | undefined;
-
-// Playwright closes only the contexts its own fixtures make, and one left open keeps its pages running
-// for the rest of the run, each trying to reach a server that is gone.
-test.afterEach(async ({ browser }) => {
-  await Promise.all(browser.contexts().map((context) => context.close()));
-  await e2e?.close();
-  e2e = undefined;
-});
+import { expect, type Browser, type Page } from '@playwright/test';
+import { openTab, startE2eRig, test } from './rig.ts';
 
 // Each device opens in a context of its own, since pages of one role in one context share the
 // browser's storage and so its client ID: one context is one device. The battery is stubbed, since no
@@ -22,10 +12,7 @@ async function device(browser: Browser, url: string, battery: number | null = nu
       Object.defineProperty(navigator, 'getBattery', { value: () => Promise.resolve(Object.assign(new EventTarget(), { level })) });
     }, battery);
   }
-  const page = await context.newPage();
-  await page.goto(url);
-  await expect(page.getByText('Intro').first()).toBeVisible();
-  return page;
+  return openTab(context, url);
 }
 
 const devicesPanel = (page: Page) => page.getByRole('region', { name: 'Devices' });
@@ -36,7 +23,7 @@ const mark = (page: Page) => page.evaluate(() => Object.assign(window, { notRelo
 const notReloaded = (page: Page) => page.evaluate(() => 'notReloaded' in window);
 
 test("a phone named on its page is listed on the producer's Devices panel with its battery, and keeps its name and its one row after a reload", async ({ browser }) => {
-  e2e = await startE2eRig();
+  const e2e = await startE2eRig();
   const producer = await device(browser, e2e.producerUrl);
   const phone = await device(browser, e2e.viewerUrl, 0.42);
 
@@ -57,17 +44,11 @@ test("a phone named on its page is listed on the producer's Devices panel with i
 });
 
 test('one browser is one device for each page role, and a name typed in one tab reaches its other tabs', async ({ browser }) => {
-  e2e = await startE2eRig();
+  const e2e = await startE2eRig();
   const context = await browser.newContext();
-  const tab = async (url: string) => {
-    const page = await context.newPage();
-    await page.goto(url);
-    await expect(page.getByText('Intro').first()).toBeVisible();
-    return page;
-  };
-  const producer = await tab(e2e.producerUrl);
-  const first = await tab(e2e.viewerUrl);
-  const second = await tab(e2e.viewerUrl);
+  const producer = await openTab(context, e2e.producerUrl);
+  const first = await openTab(context, e2e.viewerUrl);
+  const second = await openTab(context, e2e.viewerUrl);
 
   await first.getByLabel('Device name').fill('Stage left');
 
@@ -82,7 +63,7 @@ test('one browser is one device for each page role, and a name typed in one tab 
 });
 
 test('Reload on a device reloads that browser alone, and the producer has no Reload on its own row', async ({ browser }) => {
-  e2e = await startE2eRig();
+  const e2e = await startE2eRig();
   const producer = await device(browser, e2e.producerUrl);
   const keys = await device(browser, e2e.viewerUrl);
   const bass = await device(browser, e2e.viewerUrl);
@@ -103,7 +84,7 @@ test('Reload on a device reloads that browser alone, and the producer has no Rel
 });
 
 test('a device that leaves stays listed Offline with when it was last seen, on the producer page and the setup screen, until Clear offline', async ({ browser }) => {
-  e2e = await startE2eRig();
+  const e2e = await startE2eRig();
   const producer = await device(browser, e2e.producerUrl);
   const setup = await producer.context().newPage();
   await setup.goto(e2e.setupUrl);

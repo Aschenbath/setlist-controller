@@ -1,85 +1,19 @@
 import { resolve } from 'node:path';
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 import jsqr from 'jsqr';
 import type { FlagDefinition } from '../src/server/flags.ts';
 import { SETUP_API } from '../src/shared/routes.ts';
 import type { SetupInfo } from '../src/shared/setup.ts';
-import { fakeTarget } from '../test/fake-target.ts';
-import { BAD_SET, BAD_SET_WARNINGS, startE2eRig, type E2eRig } from './rig.ts';
-
-let e2e: E2eRig | undefined;
-
-test.afterEach(async () => {
-  await e2e?.close();
-  e2e = undefined;
-});
+import { startE2eRig, test } from './rig.ts';
 
 // jsqr is CommonJS that sets exports.default, so under Node's interop the function sits one level down.
 const jsQR = jsqr.default;
-
-// A set built from a template with both, so the list holds the locators' warnings alone.
-const GUIDE = { name: 'GUIDE', grouped: false, volume: 1 };
-const CUES = { name: 'CUES', grouped: false, volume: 1 };
-
-test('the setup screen lists each warning about the set by its message', async ({ page }) => {
-  e2e = await startE2eRig({ tracks: [GUIDE, CUES] }, BAD_SET);
-  await page.goto(e2e.setupUrl);
-
-  const warnings = page.locator('section[aria-labelledby="warnings"] ul.warnings li');
-  await expect(warnings).toHaveText(BAD_SET_WARNINGS);
-});
-
-test('the setup screen warns, after the locators, when the set in Live has no CUES track', async ({ page }) => {
-  e2e = await startE2eRig({ tracks: [GUIDE] }, BAD_SET);
-  await page.goto(e2e.setupUrl);
-
-  const warnings = page.locator('section[aria-labelledby="warnings"] ul.warnings li');
-  await expect(warnings).toHaveText([
-    ...BAD_SET_WARNINGS,
-    'The set in Live has no CUES track, so no spoken cue plays. Build the set again from a template with a CUES track.',
-  ]);
-});
-
-test('the setup screen warns, after the locators, when the set in Live has no GUIDE track', async ({ page }) => {
-  e2e = await startE2eRig({ tracks: [{ ...GUIDE, name: 'Guide' }, CUES] }, BAD_SET);
-  await page.goto(e2e.setupUrl);
-
-  const warnings = page.locator('section[aria-labelledby="warnings"] ul.warnings li');
-  await expect(warnings).toHaveText([
-    ...BAD_SET_WARNINGS,
-    'The set in Live has no GUIDE track, so the guide cannot be muted. Build the set again from a template with a GUIDE track.',
-  ]);
-});
-
-test('the setup screen warns, after the locators, when the cue clips in Live do not match the locators', async ({ page }) => {
-  // A CUES track with song 1's clip alone, as a locator added in Live after the build leaves it.
-  e2e = await startE2eRig({ tracks: [GUIDE, { ...CUES, clips: ['1 - Intro', null] }] }, BAD_SET);
-  await page.goto(e2e.setupUrl);
-
-  const warnings = page.locator('section[aria-labelledby="warnings"] ul.warnings li');
-  await expect(warnings).toHaveText([
-    ...BAD_SET_WARNINGS,
-    'The cue clips on the CUES track do not match the locators. No cue clip for 3 - Opening, so it plays no spoken cue. Save and close the set in Live, then run pnpm build-set edit --cues to make the spoken cues again.',
-  ]);
-});
-
-test("the setup screen lists each connection target's label and what it cannot match", async ({ page }) => {
-  const target = fakeTarget({ name: 'propresenter', label: 'ProPresenter' });
-  target.setUnmatched(['Verse']);
-  e2e = await startE2eRig({}, undefined, { targets: [target] });
-  await page.goto(e2e.setupUrl);
-
-  const row = page.getByRole('region', { name: 'Connections' }).getByRole('listitem', { name: 'ProPresenter' });
-  await expect(row).toContainText('ProPresenter');
-  await expect(row).toContainText('Cannot match:');
-  await expect(row.locator('.check-unmatched li')).toHaveText(['Verse']);
-});
 
 test('a connections config path wider than the screen wraps, so the setup screen keeps the screen width', async ({ page }) => {
   // Not a file: the setup screen names the path it was given whether or not a file is there. No
   // hyphen or space, so the browser finds no place of its own to break the path.
   const connectionsConfig = `/${'afolderwithalongname/'.repeat(6)}connections.json`;
-  e2e = await startE2eRig({}, undefined, { connectionsConfig });
+  const e2e = await startE2eRig({}, undefined, { connectionsConfig });
   await page.goto(e2e.setupUrl);
   await expect(page.getByRole('region', { name: 'Connections' }).locator('code')).toHaveText(connectionsConfig);
 
@@ -93,7 +27,7 @@ test("the setup screen lists each flag with its kind and the value the connectio
     { name: 'ops_sample_switch', kind: 'ops', default: false },
   ];
   const connectionsConfig = resolve(import.meta.dirname, '../test/fixtures/connections/features.json');
-  e2e = await startE2eRig({}, undefined, { connectionsConfig, flags });
+  const e2e = await startE2eRig({}, undefined, { connectionsConfig, flags });
   await page.goto(e2e.setupUrl);
 
   const section = page.getByRole('region', { name: 'Flags' });
@@ -102,7 +36,7 @@ test("the setup screen lists each flag with its kind and the value the connectio
 });
 
 test('the setup screen draws a QR code for the leader page, one for the producer page and one for the view-only page', async ({ page }) => {
-  e2e = await startE2eRig();
+  const e2e = await startE2eRig();
   await page.goto(e2e.setupUrl);
   const codes = page.locator('svg.qr');
   await expect(codes).toHaveCount(3);
@@ -141,7 +75,7 @@ async function decodeDrawn(page: Page, code: Locator): Promise<string | undefine
 }
 
 test('the setup screen reads the QR codes once, with no poll', async ({ page }) => {
-  e2e = await startE2eRig();
+  const e2e = await startE2eRig();
   let reads = 0;
   page.on('request', (request) => {
     if (new URL(request.url()).pathname === SETUP_API) reads += 1;

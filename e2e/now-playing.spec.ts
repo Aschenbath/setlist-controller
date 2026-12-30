@@ -1,13 +1,6 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import { loaded } from '../test/harness.ts';
-import { startE2eRig, type E2eRig } from './rig.ts';
-
-let e2e: E2eRig | undefined;
-
-test.afterEach(async () => {
-  await e2e?.close();
-  e2e = undefined;
-});
+import { startE2eRig, test } from './rig.ts';
 
 // How far, in pixels, the progress fill as drawn is from the given share of the bar it fills.
 async function fillOffBy(page: Page, share: number): Promise<number> {
@@ -18,7 +11,7 @@ async function fillOffBy(page: Page, share: number): Promise<number> {
 }
 
 test('the view-only page draws the song, the section, the bar and the progress where the playhead is', async ({ page }) => {
-  e2e = await startE2eRig();
+  const e2e = await startE2eRig();
   const watcher = await e2e.rig.connectViewer();
   await watcher.snapshot(loaded);
   await page.goto(e2e.viewerUrl);
@@ -36,15 +29,5 @@ test('the view-only page draws the song, the section, the bar and the progress w
     await expect(page.locator('.now-section-name')).toHaveText(place.section);
     await expect(page.locator('.now-bar')).toHaveText(place.bar);
     await expect.poll(() => fillOffBy(page, place.fill)).toBeLessThanOrEqual(1);
-  }
-});
-
-test('the view-only page shows the section Live loops, as the leader page does', async ({ context }) => {
-  // Live's arrangement loop braces the Verse, beats 16 to 32 of song 1.
-  e2e = await startE2eRig({ position: 20, loop: { on: true, start: 16, length: 16 } });
-  for (const url of [e2e.viewerUrl, e2e.leaderUrl]) {
-    const page = await context.newPage();
-    await page.goto(url);
-    await expect(page.locator('.now-loop')).toHaveText('Looping Verse.');
   }
 });

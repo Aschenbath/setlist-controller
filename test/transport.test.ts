@@ -425,6 +425,21 @@ describe('play', () => {
     expect(rig.received(JUMP)).toEqual([]);
   });
 
+  it('ignores a play from a view-only connection', async () => {
+    rig = await startRig(SET, { playing: false, position: 20 });
+    const viewer = await rig.connectViewer();
+    const leader = await rig.connectLeader();
+    await viewer.snapshot(at(20));
+
+    viewer.send({ kind: 'play' });
+    await viewer.flush();
+    // Live gets its messages in order, so a play sent for the viewer would reach it before this jump.
+    leader.send({ kind: 'jump', song: 2, section: 0 });
+    await vi.waitFor(() => expect(rig?.received(JUMP)).toHaveLength(1));
+
+    expect(transport()).toEqual([{ address: JUMP, args: [SONG_2_INTRO_CUE], types: 'i' }]);
+  });
+
   // Live resumes continue_playing from where it last stopped and ignores a jump made while stopped
   // (setlist-controller#13, setlist-controller-archive#569): rehearsal stop mid-song, talk, carry on.
   it('resumes at the stop point even after a jump while stopped, and clears a waiting stopped jump', async () => {

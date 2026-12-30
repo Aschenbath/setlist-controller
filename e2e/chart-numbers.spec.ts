@@ -1,24 +1,14 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { expect, type Page } from '@playwright/test';
 import type { CuePoint } from '../src/fake-live/fake-live.ts';
-import { SET_MANIFEST_FILE, type SetManifest } from '../src/shared/set-manifest.ts';
-import { startE2eRig, type E2eRig } from './rig.ts';
+import type { SetManifest } from '../src/shared/set-manifest.ts';
+import { writeManifestFile } from '../test/harness.ts';
+import { startE2eRig, test, type E2eRig } from './rig.ts';
 
 // The chart view's Nashville numbers and a capo per song, both kept by the device across a reload:
 // numbers count from the stems key and ignore the capo, and a capo shows the letters in its shapes
 // with a "Capo n" label on that song only.
-
-let e2e: E2eRig | undefined;
-// The folder the test's set manifest goes in, inside the worktree's dist, never the home folder.
-let folder: string | undefined;
-
-test.afterEach(async () => {
-  await e2e?.close();
-  e2e = undefined;
-  if (folder) await rm(folder, { recursive: true, force: true });
-  folder = undefined;
-});
 
 // Made Up Song and Short Song, each with its title on its first locator so its chart matches it.
 const SET: CuePoint[] = [
@@ -37,20 +27,15 @@ const VERSE = 2;
 // The fixture's Made Up Song, its chart typed in G, as is its stems key.
 const FIXTURE = resolve(import.meta.dirname, '../test/fixtures/set-manifest/set-manifest.json');
 
-// A rig whose server reads the fixture with a chart in D given to Short Song, from a folder of the
-// test's own, so the second song has chords of its own and could show a label.
+// A rig whose server reads the fixture with a chart in D given to Short Song, so the second
+// song has chords of its own and could show a label.
 async function rigWithTwoCharts(verseText?: string): Promise<E2eRig> {
   const manifest = JSON.parse(await readFile(FIXTURE, 'utf8')) as SetManifest;
   const [made, short] = manifest.songs;
   expect([made?.title, made?.chartKey, made?.stemsKey, short?.title]).toEqual(['Made Up Song', 'G', 'G', 'Short Song']);
   if (verseText) made!.chartText = 'VERSE\n' + verseText;
   manifest.songs[1] = { title: 'Short Song', stemsKey: 'D', chartKey: 'D', chartText: 'INTRO\n[D]Short song [G]words' };
-  await mkdir(resolve(import.meta.dirname, '../dist'), { recursive: true });
-  folder = await mkdtemp(resolve(import.meta.dirname, '../dist/chart-numbers-e2e-'));
-  const path = join(folder, SET_MANIFEST_FILE);
-  await writeFile(path, JSON.stringify(manifest));
-  e2e = await startE2eRig({ position: 10 }, SET, { setManifest: path });
-  return e2e;
+  return startE2eRig({ position: 10 }, SET, { setManifest: await writeManifestFile(manifest.songs) });
 }
 
 // A label's text runs on into its select's options, so each select is found by a part of it.
@@ -169,12 +154,8 @@ test('a capo set on a later song in the whole-set view keeps the page scrolled t
   const chartText = 'VERSE\n[G]Line one of the [C]verse\n[Em]Line two of the [D]verse\n[G]Line three of the [C]verse\n\nCHORUS\n[C]Line one of the [G]chorus\n[D]Line two of the [Em]chorus\n[C]Line three of the [D]chorus';
   expect(manifest.songs[0]?.title).toBe('Made Up Song');
   manifest.songs.splice(1, Infinity, ...LONG_SONGS.map((title) => ({ title, stemsKey: 'G', chartKey: 'G', chartText })));
-  await mkdir(resolve(import.meta.dirname, '../dist'), { recursive: true });
-  folder = await mkdtemp(resolve(import.meta.dirname, '../dist/chart-numbers-e2e-'));
-  const path = join(folder, SET_MANIFEST_FILE);
-  await writeFile(path, JSON.stringify(manifest));
   // Live stopped in Made Up Song's Intro, the current block at the top of the set.
-  e2e = await startE2eRig({ position: 10 }, LONG_SET, { setManifest: path });
+  const e2e = await startE2eRig({ position: 10 }, LONG_SET, { setManifest: await writeManifestFile(manifest.songs) });
 
   await page.goto(e2e.viewerUrl);
   await page.getByLabel('Part').selectOption('Keys');
