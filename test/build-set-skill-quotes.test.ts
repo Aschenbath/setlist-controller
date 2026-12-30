@@ -328,6 +328,10 @@ const flags = (text: string) => [...new Set(text.match(/--[a-z][a-z-]*/g) ?? [])
 const flagsNotInUsage = (text: string, usage: string) => flags(text).filter((flag) => !flags(usage).includes(flag));
 
 describe('the build-set skill\'s flags', () => {
+  it('are read whole, so neither the start of a real flag nor a longer one passes for it', () => {
+    expect(flagsNotInUsage('--lights --light --lights-only', 'Usage: --lights')).toEqual(['--light', '--lights-only']);
+  });
+
   // The skill composes commands from the flags it names, so a flag it names that the command does not have is a command
   // that exits 2 on Nick (setlist-controller#504).
   it('are flags the usage text names, each one', () => {
