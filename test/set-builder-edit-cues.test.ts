@@ -1,7 +1,6 @@
 import { existsSync } from 'node:fs';
-import { readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import { gzipSync } from 'node:zlib';
 import type { XmlElement } from '@rgrove/parse-xml';
 import { afterEach, describe, expect, it } from 'vitest';
 import { parseSet } from '../src/server/set-parser.ts';
@@ -18,6 +17,7 @@ import {
   addPadTrack,
   createWorkspace,
   DATE,
+  editSet as editSavedSet,
   element,
   elements,
   GOODNESS,
@@ -51,12 +51,7 @@ async function build(workspace: Workspace, songs: string[], extras: BuildExtras 
 }
 
 // A change made in Live and saved: `edit` on the set's XML.
-async function saveInLive(workspace: Workspace, edit: (xml: string) => string): Promise<void> {
-  const xml = await readSetXml(setPath(workspace));
-  const next = edit(xml);
-  if (next === xml) throw new Error('The change left the set as it was');
-  await writeFile(setPath(workspace), gzipSync(next));
-}
+const saveInLive = (workspace: Workspace, edit: (xml: string) => string) => editSavedSet(setPath(workspace), edit);
 
 const LOCATOR = /\n\t*<Locator Id="\d+">[\s\S]*?<\/Locator>/g;
 const nameOf = (block: string) => /<Name Value="([^"]*)" \/>/.exec(block)?.[1];

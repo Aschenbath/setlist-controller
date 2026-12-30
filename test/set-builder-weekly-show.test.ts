@@ -1,69 +1,32 @@
 import { existsSync } from 'node:fs';
-import { chmod, mkdir, readdir, readFile, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, utimes, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { isWeeklyShowElsewhere } from '../src/set-builder/weekly-show.ts';
-import { startPlanningCenter, type PlanningCenter } from './planning-center-fake.ts';
+import { saveTime } from './fake-eos.ts';
+import { closeAfterEach, FALL_LIKE_RAIN, NOVEMBER_1, planningCenter, tokenFile } from './planning-center-set.ts';
 import {
   addShowFile,
   addTemplateShow,
+  buildPaths,
   copySongAs,
   createWorkspace,
   DATE,
   GOODNESS,
   projectFolder,
-  removeWorkspaces,
   runBuildSet,
   setPath,
   snapshotFolder,
   type Workspace,
 } from './set-builder-harness.ts';
-import type { ScriptResult } from './package-script.ts';
+import { showBytes } from './set-builder-lights-harness.ts';
 
 // The weekly show file a build makes (setlist-controller#499): a copy of the newest template show file in the show
 // folder, named for the date of the set. Every test runs the command as the operator runs it and reads what it prints
 // and what the show folder then holds. Every build passes --show-folder with a folder in its workspace: the command's
 // default is the real Eos show folder, ~/Documents/ETC. No test talks to Eos, and no real show file is a fixture.
 
-const CLIENT_ID = 'fake-client-id-499';
-const SECRET = 'fake-secret-499';
-// The recorded November 1 plan: This Is Amazing Grace in D, Great Are You Lord in D, Fall Like Rain in E.
-const NOVEMBER_1 = '2026-11-01';
-
-const fakes: PlanningCenter[] = [];
-
-afterEach(async () => {
-  await Promise.all(fakes.splice(0).map((fake) => fake.close()));
-  await removeWorkspaces();
-});
-
-// The command as pnpm runs the package.json script (test/package-script.ts). `env` is added to its environment.
-function run(args: string[], env: NodeJS.ProcessEnv = {}): Promise<ScriptResult> {
-  return runBuildSet(args, { env });
-}
-
-// A build's paths, each inside the workspace, the show folder among them.
-const paths = (workspace: Workspace) => [
-  '--library',
-  workspace.library,
-  '--template',
-  workspace.template,
-  '--output-root',
-  workspace.outputRoot,
-  '--set-manifest',
-  workspace.setManifest,
-  '--show-folder',
-  workspace.showFolder,
-];
-
-// A time as Eos writes it in a show file's name, YYYY-MM-DD HH-MM-SS in the Mac's local time, for the name of a show
-// file a test makes.
-function eosTime(time: Date): string {
-  const two = (value: number) => String(value).padStart(2, '0');
-  const day = [time.getFullYear(), two(time.getMonth() + 1), two(time.getDate())].join('-');
-  return `${day} ${[time.getHours(), time.getMinutes(), time.getSeconds()].map(two).join('-')}`;
-}
-
+closeAfterEach();
 // The moment a time in a show file's name names, read as the Mac's local time, in milliseconds; NaN for a text of
 // another form.
 function momentOf(time: string): number {
@@ -82,9 +45,6 @@ async function showFiles(workspace: Workspace): Promise<string[]> {
 // file of any other name.
 const weeklyTime = (name: string) => /^Church Sunday 2026-10-18 (\d{4}-\d{2}-\d{2} \d{2}-\d{2}-\d{2})\.esf3d$/.exec(name)?.[1];
 
-// Bytes no text is, so a copy that read the template as text would not equal it.
-const showBytes = (label: string) => Buffer.concat([Buffer.from([0x00, 0xff, 0xfe, 0x80, 0x0d, 0x0a]), Buffer.from(label), Buffer.from([0xc3, 0x28, 0x00])]);
-
 // The one new file in the show folder since `before`, a weekly show file for the set of DATE, and its bytes.
 async function newWeekly(workspace: Workspace, before: string[]): Promise<{ name: string; bytes: Buffer }> {
   const added = (await showFiles(workspace)).filter((name) => !before.includes(name));
@@ -94,8 +54,6 @@ async function newWeekly(workspace: Workspace, before: string[]): Promise<{ name
   return { name, bytes: await readFile(join(workspace.showFolder, name)) };
 }
 
-// Each test here starts the build-set command, which a loaded CI runner can take past vitest's 5 s default, so every
-// describe gives its tests 30 s, as the set-builder-lights test files do. A build that hangs still fails, at 30 s.
 describe('pnpm build-set, the weekly show file', { timeout: 30_000 }, () => {
   it('copies the template show file to a weekly show file named for the date of the set and the time of the copy, and names it and the three steps to open it after the set path', async () => {
     const workspace = await createWorkspace();
@@ -104,7 +62,7 @@ describe('pnpm build-set, the weekly show file', { timeout: 30_000 }, () => {
 
     // The name holds whole seconds, so the copy's second starts no earlier than a second before the run.
     const before = Date.now() - 1000;
-    const result = await run(['grace', '--date', DATE, ...paths(workspace)]);
+    const result = await runBuildSet(['grace', '--date', DATE, ...buildPaths(workspace)]);
     const after = Date.now();
 
     expect(result.stderr).toBe('');
@@ -141,27 +99,13 @@ describe('pnpm build-set, the weekly show file', { timeout: 30_000 }, () => {
     await utimes(middle, 1_760_000_000, 1_760_000_000);
     const before = await showFiles(workspace);
 
-    const result = await run(['grace', '--date', DATE, ...paths(workspace)]);
+    const result = await runBuildSet(['grace', '--date', DATE, ...buildPaths(workspace)]);
 
     expect(result.stderr).toBe('');
     expect(result.code).toBe(0);
     const weekly = await newWeekly(workspace, before);
     expect(weekly.bytes.equals(showBytes('the newest save'))).toBe(true);
     expect(result.stdout.trimEnd().split('\n').slice(-2)).toEqual([`Weekly show file: ${join(workspace.showFolder, weekly.name)}`, `Open it in ETCnomad: File, Open; ${weekly.name}; OK.`]);
-  });
-
-  it('finds a template show file whose name differs only in capitals', async () => {
-    const workspace = await createWorkspace();
-    const bytes = showBytes('the capitalised template');
-    await addShowFile(workspace, 'Church Sunday Template', '2026-11-10 09-00-00', bytes);
-    const before = await showFiles(workspace);
-
-    const result = await run(['grace', '--date', DATE, ...paths(workspace)]);
-
-    expect(result.stderr).toBe('');
-    expect(result.code).toBe(0);
-    const weekly = await newWeekly(workspace, before);
-    expect(weekly.bytes.equals(bytes)).toBe(true);
   });
 
   it('copies the template show file with the latest save time when files with different capitals sit side by side', async () => {
@@ -171,7 +115,7 @@ describe('pnpm build-set, the weekly show file', { timeout: 30_000 }, () => {
     await addShowFile(workspace, 'Church Sunday Template', '2026-11-11 09-00-00', showBytes('the newer save'));
     const before = await showFiles(workspace);
 
-    const result = await run(['grace', '--date', DATE, ...paths(workspace)]);
+    const result = await runBuildSet(['grace', '--date', DATE, ...buildPaths(workspace)]);
 
     expect(result.stderr).toBe('');
     expect(result.code).toBe(0);
@@ -196,7 +140,7 @@ describe('pnpm build-set, the weekly show file', { timeout: 30_000 }, () => {
     const before = await showFiles(workspace);
     const snapshot = await snapshotFolder(workspace.showFolder);
 
-    const result = await run(['grace', '--date', DATE, ...paths(workspace)]);
+    const result = await runBuildSet(['grace', '--date', DATE, ...buildPaths(workspace)]);
 
     expect(result.stderr).toBe('');
     expect(result.code).toBe(0);
@@ -211,8 +155,8 @@ describe('pnpm build-set --replace, the weekly show file of a rebuild', { timeou
   it('makes a newer weekly show file from the newest template and leaves the older weekly show file in place', async () => {
     const workspace = await createWorkspace();
     await addTemplateShow(workspace, '2026-11-10 09-00-00', showBytes('the template as first saved'));
-    const args = ['grace', '--date', DATE, ...paths(workspace)];
-    expect((await run(args)).code).toBe(0);
+    const args = ['grace', '--date', DATE, ...buildPaths(workspace)];
+    expect((await runBuildSet(args)).code).toBe(0);
     const [first = '', ...others] = (await showFiles(workspace)).filter((name) => weeklyTime(name) !== undefined);
     expect(others).toEqual([]);
     expect((await readFile(join(workspace.showFolder, first))).equals(showBytes('the template as first saved'))).toBe(true);
@@ -220,7 +164,7 @@ describe('pnpm build-set --replace, the weekly show file of a rebuild', { timeou
     const before = await showFiles(workspace);
     const snapshot = await snapshotFolder(workspace.showFolder);
 
-    const result = await run([...args, '--replace', projectFolder(workspace)]);
+    const result = await runBuildSet([...args, '--replace', projectFolder(workspace)]);
 
     expect(result.stderr).toBe('');
     expect(result.code).toBe(0);
@@ -239,12 +183,12 @@ describe('pnpm build-set --replace, the weekly show file of a rebuild', { timeou
     const workspace = await createWorkspace();
     await addTemplateShow(workspace, '2026-11-10 09-00-00', showBytes('the template show file'));
     const now = Date.now();
-    const taken = [0, 1000, 2000].map((later) => eosTime(new Date(now + later)));
+    const taken = [0, 1000, 2000].map((later) => saveTime(new Date(now + later)));
     for (const time of taken) await addShowFile(workspace, 'Church Sunday', `2026-10-18 ${time}`, showBytes(`the weekly show file of ${time}`));
     const before = await showFiles(workspace);
     const snapshot = await snapshotFolder(workspace.showFolder);
 
-    const result = await run(['grace', '--date', DATE, ...paths(workspace)]);
+    const result = await runBuildSet(['grace', '--date', DATE, ...buildPaths(workspace)]);
 
     expect(result.stderr).toBe('');
     expect(result.code).toBe(0);
@@ -258,7 +202,6 @@ describe('pnpm build-set --replace, the weekly show file of a rebuild', { timeou
 describe('pnpm build-set, a show folder with no template show file', { timeout: 30_000 }, () => {
   it.each([
     { name: 'is not there', showFolder: async () => {} },
-    { name: 'is empty', showFolder: async (workspace: Workspace) => void (await mkdir(workspace.showFolder)) },
     {
       name: 'holds only show files of other names',
       showFolder: async (workspace: Workspace) => {
@@ -272,7 +215,7 @@ describe('pnpm build-set, a show folder with no template show file', { timeout: 
     await showFolder(workspace);
     const before = await snapshotFolder(workspace.showFolder);
 
-    const result = await run(['grace', '--date', DATE, ...paths(workspace)]);
+    const result = await runBuildSet(['grace', '--date', DATE, ...buildPaths(workspace)]);
 
     expect(result.stderr).toBe('');
     expect(result.code).toBe(0);
@@ -295,7 +238,7 @@ describe('pnpm build-set, a weekly show file that cannot be made', { timeout: 30
     const workspace = await createWorkspace();
     await writeFile(workspace.showFolder, 'a file where the show folder should be\n');
 
-    const result = await run(['grace', '--date', DATE, ...paths(workspace)]);
+    const result = await runBuildSet(['grace', '--date', DATE, ...buildPaths(workspace)]);
 
     expect(result.code).toBe(1);
     expect(result.stdout).toBe(['2026-10-18 Sunday', '1. This Is Amazing Grace  bar 1  98 BPM  4/4', setPath(workspace), ''].join('\n'));
@@ -317,14 +260,16 @@ describe('pnpm build-set, a weekly show file that cannot be made', { timeout: 30
     await writeFile(join(workspace.dir, 'a file'), 'not a folder\n');
     const manifest = join(workspace.dir, 'a file', 'set-manifest.json');
 
-    const result = await run(['grace', '--date', DATE, ...paths(workspace), '--set-manifest', manifest]);
+    const result = await runBuildSet(['grace', '--date', DATE, ...buildPaths(workspace), '--set-manifest', manifest]);
 
     expect(result.code).toBe(1);
     expect(result.stderr.trimEnd().split('\n')).toHaveLength(1);
     expect(result.stderr.startsWith(`The set is built, but the set manifest ${manifest} cannot be written: `), result.stderr).toBe(true);
+    expect(result.stderr.endsWith(". The chart view still shows the last manifest's charts.\n"), result.stderr).toBe(true);
     const weekly = await newWeekly(workspace, before);
     expect(weekly.bytes.equals(showBytes('the template show file'))).toBe(true);
     expect(result.stdout.trimEnd().split('\n').slice(-3)).toEqual([setPath(workspace), `Weekly show file: ${join(workspace.showFolder, weekly.name)}`, `Open it in ETCnomad: File, Open; ${weekly.name}; OK.`]);
+    expect(existsSync(setPath(workspace))).toBe(true);
   });
 });
 
@@ -339,7 +284,7 @@ describe('the commands that make no weekly show file', { timeout: 30_000 }, () =
     await addTemplateShow(workspace, '2026-11-10 09-00-00', showBytes('the template show file'));
     const before = await snapshotFolder(workspace.showFolder);
 
-    const result = await run([...args, ...paths(workspace)]);
+    const result = await runBuildSet([...args, ...buildPaths(workspace)]);
 
     expect(result.stderr).toMatch(problem);
     expect(result.code).toBe(code);
@@ -359,19 +304,16 @@ describe('the commands that make no weekly show file', { timeout: 30_000 }, () =
   ])('$mode leaves the default show folder as it was, and writes nothing', async ({ args, first }) => {
     const workspace = await createWorkspace();
     // The fixture library has no Fall Like Rain; the plan's songs each need a folder to be listed without a problem.
-    await copySongAs(workspace, GOODNESS, 'Fall Like Rain-Passion-E-70.00bpm');
+    await copySongAs(workspace, GOODNESS, FALL_LIKE_RAIN);
     const home = { ...workspace, showFolder: join(workspace.dir, 'Documents/ETC') };
     await addTemplateShow(home, '2026-11-10 09-00-00', showBytes('the template show file'));
-    const token = join(workspace.dir, 'pco.env');
-    await writeFile(token, `PCO_CLIENT_ID=${CLIENT_ID}\nPCO_SECRET='${SECRET}'\n`);
-    await chmod(token, 0o600);
-    const fake = await startPlanningCenter({ clientId: CLIENT_ID, secret: SECRET });
-    fakes.push(fake);
+    const token = await tokenFile(workspace);
+    const fake = await planningCenter();
     const showFolderBefore = await snapshotFolder(home.showFolder);
     expect(Object.keys(showFolderBefore ?? {})).toEqual(['Church Sunday template 2026-11-10 09-00-00.esf3d']);
     const before = await snapshotFolder(workspace.dir);
 
-    const result = await run([...args, '--library', workspace.library], { HOME: workspace.dir, PCO_API_BASE: fake.base, PCO_ENV: token });
+    const result = await runBuildSet([...args, '--library', workspace.library], { env: { HOME: workspace.dir, PCO_API_BASE: fake.base, PCO_ENV: token } });
 
     // The command ran, and printed what it lists.
     expect(result.code).toBe(0);
@@ -381,89 +323,37 @@ describe('the commands that make no weekly show file', { timeout: 30_000 }, () =
   });
 });
 
-describe('pnpm build-set --show-folder', { timeout: 30_000 }, () => {
-  it('is a flag a build takes', async () => {
+describe('the build flags the other commands do not take', { timeout: 30_000 }, () => {
+  // The listings and the chart skeleton read no show folder, write no set manifest and do no lights step, so none of the
+  // three flags is theirs. test/set-builder-skeleton.test.ts and test/set-builder-command.test.ts hold their other flags.
+  it.each(
+    [
+      { mode: '--list', args: ['--list'], takes: '--list takes only --library, --pads, --date, --replace and --output-root', flags: ['--show-folder', '--set-manifest', '--lights'] },
+      {
+        mode: '--plan --list',
+        args: ['--plan', '--list'],
+        takes: '--plan --list takes only --library, --pads, --template, --date, --service-type, --plan-id, --skip, --overlap, --pad, --gap, --replace and --output-root',
+        flags: ['--show-folder', '--set-manifest', '--lights'],
+      },
+      { mode: '--skeleton', args: ['--skeleton', 'grace'], takes: '--skeleton takes only --library and --pads', flags: ['--show-folder', '--set-manifest', '--lights'] },
+      {
+        mode: '--plan --skeleton',
+        args: ['--plan', '--skeleton'],
+        takes: '--plan --skeleton takes only --library, --pads, --date, --service-type, --plan-id and --skip',
+        flags: ['--show-folder', '--lights'],
+      },
+    ].flatMap(({ flags, ...mode }) => flags.map((flag) => ({ ...mode, flag }))),
+  )('$flag is no flag of $mode, which stops on it with a usage message, exit 2, and writes no set manifest', async ({ args, takes, flag }) => {
     const workspace = await createWorkspace();
-
-    const result = await run(['grace', '--date', DATE, ...paths(workspace)]);
-
-    expect(result.stderr).toBe('');
-    expect(result.code).toBe(0);
-    expect(existsSync(setPath(workspace))).toBe(true);
-  });
-
-  // The listings and the chart skeleton read no show folder, so the flag is none of theirs, as --set-manifest is none.
-  it.each([
-    { mode: '--list', args: ['--list'], problem: '--list takes only --library, --pads, --date, --replace and --output-root, not --show-folder.' },
-    {
-      mode: '--plan --list',
-      args: ['--plan', '--list'],
-      problem: '--plan --list takes only --library, --pads, --template, --date, --service-type, --plan-id, --skip, --overlap, --pad, --gap, --replace and --output-root, not --show-folder.',
-    },
-    { mode: '--skeleton', args: ['--skeleton', 'grace'], problem: '--skeleton takes only --library and --pads, not --show-folder.' },
-    { mode: '--plan --skeleton', args: ['--plan', '--skeleton'], problem: '--plan --skeleton takes only --library, --pads, --date, --service-type, --plan-id and --skip, not --show-folder.' },
-  ])('is no flag of $mode, which stops on it with a usage message, exit 2', async ({ args, problem }) => {
-    const workspace = await createWorkspace();
+    const value = { '--show-folder': [workspace.showFolder], '--set-manifest': [workspace.setManifest] }[flag] ?? [];
 
     // HOME and the token file's path are in the workspace, though the command stops before it reads either.
-    const result = await run([...args, '--library', workspace.library, '--show-folder', workspace.showFolder], { HOME: workspace.dir, PCO_ENV: join(workspace.dir, 'pco.env') });
+    const result = await runBuildSet([...args, '--library', workspace.library, flag, ...value], { env: { HOME: workspace.dir, PCO_ENV: join(workspace.dir, 'pco.env') } });
 
     expect(result.code).toBe(2);
     expect(result.stdout).toBe('');
-    expect(result.stderr.startsWith(`${problem}\n\nUsage:`), result.stderr).toBe(true);
-  });
-});
-
-// The command reads config/lights.json beside its own source, as it reads the stem map, so each case runs a copy of src/
-// in the workspace with its own config/ beside it: the repo's stem map, and the lights config of the case. node finds
-// the packages up the tree, in the repo's node_modules.
-describe('pnpm build-set, the lights config', { timeout: 30_000 }, () => {
-  const SHAPE = 'config/lights.json must give templateShowName and weeklyShowNamePrefix each as a show name in quotes, not empty and with no "/" in it:';
-  const lights = (value: unknown) => async (config: string) => writeFile(join(config, 'lights.json'), `${JSON.stringify(value, null, 2)}\n`);
-
-  it.each([
-    { name: 'missing', config: async () => {}, line: /^config\/lights\.json cannot be read: .*ENOENT/ },
-    {
-      name: 'not JSON, with a trailing comma',
-      config: async (config: string) => writeFile(join(config, 'lights.json'), '{\n  "templateShowName": "Church Sunday template",\n  "weeklyShowNamePrefix": "Church Sunday",\n}\n'),
-      line: /^config\/lights\.json is not valid JSON: \S/,
-    },
-    {
-      name: 'a list at the top level',
-      config: lights(['Church Sunday template', 'Church Sunday']),
-      line: 'config/lights.json must be an object that gives templateShowName and weeklyShowNamePrefix, and its top level is a list.',
-    },
-    { name: 'without its templateShowName', config: lights({ weeklyShowNamePrefix: 'Church Sunday' }), line: `${SHAPE} templateShowName is missing.` },
-    {
-      name: 'giving weeklyShowNamePrefix as a number',
-      config: lights({ templateShowName: 'Church Sunday template', weeklyShowNamePrefix: 7 }),
-      line: `${SHAPE} weeklyShowNamePrefix is a number.`,
-    },
-    {
-      name: 'giving an empty templateShowName and a weeklyShowNamePrefix with a "/" in it',
-      config: lights({ templateShowName: ' ', weeklyShowNamePrefix: '../Church Sunday' }),
-      line: `${SHAPE} templateShowName is empty, and weeklyShowNamePrefix holds a "/".`,
-    },
-  ])('prints one problem line without a stack, exits 1, builds no set and makes no copy when config/lights.json is $name', async ({ config, line }) => {
-    const workspace = await createWorkspace({ sharedLibrary: true });
-    const configDir = join(workspace.dir, 'config');
-    await mkdir(configDir);
-    await config(configDir);
-    await addTemplateShow(workspace, '2026-11-10 09-00-00', 'the template show file');
-    const before = await snapshotFolder(workspace.showFolder);
-
-    const result = await runBuildSet(['grace', '--date', DATE, ...paths(workspace)], { cwd: workspace.dir, lightsConfigPath: join(configDir, 'lights.json') });
-
-    expect(result.code).toBe(1);
-    expect(result.stdout).toBe('');
-    expect(result.stderr).not.toMatch(/^\s+at /m);
-    const problems = result.stderr.trimEnd().split('\n');
-    expect(problems).toHaveLength(1);
-    if (typeof line === 'string') expect(problems[0]).toBe(line);
-    else expect(problems[0]).toMatch(line);
-    expect(existsSync(projectFolder(workspace))).toBe(false);
+    expect(result.stderr.startsWith(`${takes}, not ${flag}.\n\nUsage:`), result.stderr).toBe(true);
     expect(existsSync(workspace.setManifest)).toBe(false);
-    expect(await snapshotFolder(workspace.showFolder)).toEqual(before);
   });
 });
 

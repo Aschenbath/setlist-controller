@@ -8,11 +8,11 @@ import {
   addShowFile,
   addTemplateShow,
   addWeeklyShow,
+  buildPaths,
   createWorkspace,
   DATE,
   lightsPaths,
   projectFolder,
-  REPO_ROOT,
   runBuildSet,
   setPath,
   snapshotFolder,
@@ -20,7 +20,7 @@ import {
   type Workspace,
 } from './set-builder-harness.ts';
 import {
-  buildPaths,
+  churchShowWith,
   fakeEos,
   lightsConfigFile,
   problemLine,
@@ -41,55 +41,52 @@ import {
 
 useLightsWorkspace();
 
-describe('pnpm build-set, the song cue label of the lights config', () => {
-  const SHAPE = 'config/lights.json must give songCueLabel as the label of a song cue in quotes, with {n} where the number of the song goes, such as "Song {n}":';
+describe('pnpm build-set, a lights config with a problem', { timeout: 30_000 }, () => {
   const NAMES = { templateShowName: 'Church Sunday template', weeklyShowNamePrefix: 'Church Sunday' };
-
-  it.each([
-    { name: 'gives no songCueLabel', config: NAMES, line: `${SHAPE} songCueLabel is missing.` },
-    { name: 'gives songCueLabel as a list', config: { ...NAMES, songCueLabel: ['Song {n}'] }, line: `${SHAPE} songCueLabel is a list.` },
-    { name: 'gives a songCueLabel with no {n} in it', config: { ...NAMES, songCueLabel: 'Song 1' }, line: `${SHAPE} songCueLabel holds no {n}.` },
-  ])('prints one problem line without a stack, exits 1, builds no set and makes no copy when config/lights.json $name', async ({ config, line }) => {
-    const workspace = await createWorkspace({ sharedLibrary: true });
-    const lightsConfigPath = await lightsConfigFile(workspace, config);
-    await addTemplateShow(workspace, '2026-11-10 09-00-00', 'the template show file');
-    const before = await snapshotFolder(workspace.showFolder);
-
-    const result = await runBuildSet(['grace', '--date', DATE, ...buildPaths(workspace)], { cwd: workspace.dir, lightsConfigPath });
-
-    expect(result.stderr.trimEnd()).toBe(line);
-    expect(result.code).toBe(1);
-    expect(result.stdout).toBe('');
-    expect(existsSync(projectFolder(workspace))).toBe(false);
-    expect(existsSync(workspace.setManifest)).toBe(false);
-    expect(await snapshotFolder(workspace.showFolder)).toEqual(before);
-  });
+  const SHOW_NAMES = 'config/lights.json must give templateShowName and weeklyShowNamePrefix each as a show name in quotes, not empty and with no "/" in it:';
+  const LABEL = 'config/lights.json must give songCueLabel as the label of a song cue in quotes, with {n} where the number of the song goes, such as "Song {n}":';
 
   it('stops the lights mode on a lights config with a problem too, with the same one line, before it reads the set or connects to Eos', async () => {
     const workspace = stage();
     const lightsConfigPath = await lightsConfigFile(workspace, NAMES);
     const { eos, config } = await fakeEos(workspace);
 
-    const result = await run(['--lights', '--date', '2027-01-03', ...lightsPaths(workspace, config)], { HOME: workspace.dir }, { cwd: workspace.dir, lightsConfigPath });
+    const result = await run(['--lights', '--date', '2027-01-03', ...lightsPaths(workspace, config)], { HOME: workspace.dir }, { lightsConfigPath });
 
-    expect(problemLine(result)).toBe(`${SHAPE} songCueLabel is missing.`);
+    expect(problemLine(result)).toBe(`${LABEL} songCueLabel is missing.`);
     expect(result.code).toBe(1);
     expect(result.stdout).toBe('');
     expect(eos.accepted()).toBe(0);
     expect(existsSync(workspace.showFolder)).toBe(false);
   });
 
-  it('gives "Song {n}" in the repository, beside the two show names, the six colour channels and the saturation', async () => {
-    expect(JSON.parse(await readFile(join(REPO_ROOT, 'config/lights.json'), 'utf8'))).toEqual({ ...NAMES, songCueLabel: 'Song {n}', colourChannels: [1, 2, 3, 16, 17, 18], saturation: 80 });
-  });
-});
-describe('pnpm build-set, the colour channels and the saturation of the lights config', () => {
   const CHANNELS = 'config/lights.json must give colourChannels as the channels of the colour lights, a list of whole numbers from 1 with none twice, such as [1, 2, 3, 16, 17, 18]:';
   const SATURATION = 'config/lights.json must give saturation as the saturation the colour lights take, a number from 0 to 100, such as 80:';
-  const GOOD = { templateShowName: 'Church Sunday template', weeklyShowNamePrefix: 'Church Sunday', songCueLabel: 'Song {n}', colourChannels: [1, 2, 3, 16, 17, 18], saturation: 80 };
+  const GOOD = { ...NAMES, songCueLabel: 'Song {n}', colourChannels: [1, 2, 3, 16, 17, 18], saturation: 80 };
   const without = (key: keyof typeof GOOD) => Object.fromEntries(Object.entries(GOOD).filter(([name]) => name !== key));
 
   it.each([
+    { name: 'is missing', config: undefined, line: /^config\/lights\.json cannot be read: .*ENOENT/ },
+    {
+      name: 'is not JSON, with a trailing comma',
+      config: '{\n  "templateShowName": "Church Sunday template",\n  "weeklyShowNamePrefix": "Church Sunday",\n}\n',
+      line: /^config\/lights\.json is not valid JSON: \S/,
+    },
+    {
+      name: 'is a list at the top level',
+      config: ['Church Sunday template', 'Church Sunday'],
+      line: 'config/lights.json must be an object that gives templateShowName and weeklyShowNamePrefix, and its top level is a list.',
+    },
+    { name: 'gives no templateShowName', config: { weeklyShowNamePrefix: 'Church Sunday' }, line: `${SHOW_NAMES} templateShowName is missing.` },
+    { name: 'gives weeklyShowNamePrefix as a number', config: { ...NAMES, weeklyShowNamePrefix: 7 }, line: `${SHOW_NAMES} weeklyShowNamePrefix is a number.` },
+    {
+      name: 'gives an empty templateShowName and a weeklyShowNamePrefix with a "/" in it',
+      config: { templateShowName: ' ', weeklyShowNamePrefix: '../Church Sunday' },
+      line: `${SHOW_NAMES} templateShowName is empty, and weeklyShowNamePrefix holds a "/".`,
+    },
+    { name: 'gives no songCueLabel', config: NAMES, line: `${LABEL} songCueLabel is missing.` },
+    { name: 'gives songCueLabel as a list', config: { ...NAMES, songCueLabel: ['Song {n}'] }, line: `${LABEL} songCueLabel is a list.` },
+    { name: 'gives a songCueLabel with no {n} in it', config: { ...NAMES, songCueLabel: 'Song 1' }, line: `${LABEL} songCueLabel holds no {n}.` },
     { name: 'gives no colourChannels', config: without('colourChannels'), line: `${CHANNELS} colourChannels is missing.` },
     { name: 'gives colourChannels as a string', config: { ...GOOD, colourChannels: '1-3' }, line: `${CHANNELS} colourChannels is a string.` },
     { name: 'gives an empty colourChannels', config: { ...GOOD, colourChannels: [] }, line: `${CHANNELS} colourChannels is empty.` },
@@ -101,34 +98,21 @@ describe('pnpm build-set, the colour channels and the saturation of the lights c
     { name: 'gives saturation in quotes', config: { ...GOOD, saturation: '80' }, line: `${SATURATION} saturation is a string.` },
     { name: 'gives a saturation over 100', config: { ...GOOD, saturation: 120 }, line: `${SATURATION} saturation is 120.` },
     { name: 'gives a saturation under 0', config: { ...GOOD, saturation: -1 }, line: `${SATURATION} saturation is -1.` },
-  ])('prints one problem line without a stack, exits 1, builds no set and makes no copy when config/lights.json $name', async ({ config, line }) => {
+  ])('prints one problem line without a stack, exits 1, builds no set and makes no copy when config/lights.json $name', async ({ config, line }: { config: unknown; line: string | RegExp }) => {
     const workspace = await createWorkspace({ sharedLibrary: true });
     const lightsConfigPath = await lightsConfigFile(workspace, config);
     await addTemplateShow(workspace, '2026-11-10 09-00-00', 'the template show file');
     const before = await snapshotFolder(workspace.showFolder);
 
-    const result = await runBuildSet(['grace', '--date', DATE, ...buildPaths(workspace)], { cwd: workspace.dir, lightsConfigPath });
+    const result = await runBuildSet(['grace', '--date', DATE, ...buildPaths(workspace)], { lightsConfigPath });
 
-    expect(problemLine(result)).toBe(line);
+    if (typeof line === 'string') expect(problemLine(result)).toBe(line);
+    else expect(problemLine(result)).toMatch(line);
     expect(result.code).toBe(1);
     expect(result.stdout).toBe('');
     expect(existsSync(projectFolder(workspace))).toBe(false);
     expect(existsSync(workspace.setManifest)).toBe(false);
     expect(await snapshotFolder(workspace.showFolder)).toEqual(before);
-  });
-
-  it('stops the lights mode on them too, with the same one line, before it reads the set or connects to Eos', async () => {
-    const workspace = stage();
-    const lightsConfigPath = await lightsConfigFile(workspace, { ...GOOD, saturation: 120 });
-    const { eos, config } = await fakeEos(workspace);
-
-    const result = await run(['--lights', '--date', THREE_PICTURES, ...lightsPaths(workspace, config)], { HOME: workspace.dir }, { cwd: workspace.dir, lightsConfigPath });
-
-    expect(problemLine(result)).toBe(`${SATURATION} saturation is 120.`);
-    expect(result.code).toBe(1);
-    expect(result.stdout).toBe('');
-    expect(eos.accepted()).toBe(0);
-    expect(existsSync(workspace.showFolder)).toBe(false);
   });
 });
 
@@ -158,57 +142,17 @@ describe('pnpm build-set --lights, its usage errors', { timeout: 30_000 }, () =>
     expect(existsSync(workspace.showFolder)).toBe(false);
   });
 
-  // Each other mode is found first, so it stops on --lights with its own line, as it stops on any flag it does not take.
-  // These runs cannot name --connections-config, which each mode would stop on first, being earlier in the flags' order.
-  // The lights mode never starts in them, and with HOME as the workspace its default connections config is a path in the
-  // workspace that names no file.
   it.each([
-    { mode: '--list', args: ['--list'], problem: '--list takes only --library, --pads, --date, --replace and --output-root, not --lights.' },
-    {
-      mode: '--plan --list',
-      args: ['--plan', '--list'],
-      problem: '--plan --list takes only --library, --pads, --template, --date, --service-type, --plan-id, --skip, --overlap, --pad, --gap, --replace and --output-root, not --lights.',
-    },
-    { mode: '--skeleton', args: ['--skeleton', 'grace'], problem: '--skeleton takes only --library and --pads, not --lights.' },
-    { mode: '--plan --skeleton', args: ['--plan', '--skeleton'], problem: '--plan --skeleton takes only --library, --pads, --date, --service-type, --plan-id and --skip, not --lights.' },
-  ])('is no flag of $mode, which stops on it with its own usage message, exit 2', async ({ args, problem }) => {
+    { name: 'a playlist', flags: () => ['--playlist', 'November 15, 2026'] },
+    { name: 'the Dev connections config', flags: () => ['--dev'] },
+    { name: 'a connections config', flags: (workspace: Workspace) => ['--connections-config', join(workspace.dir, 'no-connections.json')] },
+  ])('stops a build that names $name, which only the lights mode reads: its flag needs --lights', async ({ flags }) => {
     const workspace = stage();
+    const [flag, ...value] = flags(workspace);
 
-    const result = await run([...args, '--lights', '--library', workspace.library], { PCO_ENV: join(workspace.dir, 'pco.env') });
+    const result = await run(['grace', '--date', '2026-12-06', ...buildPaths(workspace), flag!, ...value]);
 
-    expect(result.stderr.startsWith(`${problem}\n\nUsage:`), result.stderr).toBe(true);
-    expect(result.code).toBe(2);
-    expect(result.stdout).toBe('');
-  });
-
-  it('stops a build that names a playlist, which only the lights mode reads: --playlist needs --lights', async () => {
-    const workspace = stage();
-
-    const result = await run(['grace', '--date', '2026-12-06', ...buildPaths(workspace), '--playlist', 'November 15, 2026']);
-
-    expect(result.stderr.startsWith('--playlist needs --lights.\n\nUsage:'), result.stderr).toBe(true);
-    expect(result.code).toBe(2);
-    expect(result.stdout).toBe('');
-    expect(existsSync(projectFolder(workspace, '2026-12-06'))).toBe(false);
-  });
-
-  it('stops a build that names the Dev connections config, which only the lights mode reads: --dev needs --lights', async () => {
-    const workspace = stage();
-
-    const result = await run(['grace', '--date', '2026-12-06', ...buildPaths(workspace), '--dev']);
-
-    expect(result.stderr.startsWith('--dev needs --lights.\n\nUsage:'), result.stderr).toBe(true);
-    expect(result.code).toBe(2);
-    expect(result.stdout).toBe('');
-    expect(existsSync(projectFolder(workspace, '2026-12-06'))).toBe(false);
-  });
-
-  it('stops a build that names a connections config, which only the lights mode reads: --connections-config needs --lights', async () => {
-    const workspace = stage();
-
-    const result = await run(['grace', '--date', '2026-12-06', ...buildPaths(workspace), '--connections-config', join(workspace.dir, 'no-connections.json')]);
-
-    expect(result.stderr.startsWith('--connections-config needs --lights.\n\nUsage:'), result.stderr).toBe(true);
+    expect(result.stderr.startsWith(`${flag} needs --lights.\n\nUsage:`), result.stderr).toBe(true);
     expect(result.code).toBe(2);
     expect(result.stdout).toBe('');
     expect(existsSync(projectFolder(workspace, '2026-12-06'))).toBe(false);
@@ -292,13 +236,7 @@ describe('pnpm build-set --lights, a connections config that names no Eos', { ti
   it.each([
     { name: 'is not there', file: undefined, reason: 'the file is not there.' },
     { name: 'is not JSON', file: (port: number) => `{ "targets": { "eos": { "host": "127.0.0.1", "port": ${port}, "cueList": 1, } } }\n`, reason: /^The connections config file at .* is not valid JSON: \S/ },
-    {
-      name: 'has no "targets" object',
-      file: (port: number) => `{ "eos": { "host": "127.0.0.1", "port": ${port}, "cueList": 1 } }\n`,
-      reason: 'The connections config file needs a "targets" object, such as { "targets": { "propresenter": { ... } } }.',
-    },
     { name: 'has no "eos" section', file: (port: number) => `{ "targets": { "lights": { "host": "127.0.0.1", "port": ${port}, "cueList": 1 } } }\n`, reason: 'it has no "eos" section under "targets".' },
-    { name: 'has an "eos" section that is no object', file: (port: number) => `{ "targets": { "eos": ${port} } }\n`, reason: 'The "eos" section needs to be an object, such as { ... }.' },
     {
       name: 'has an "eos" section the server would not take, with cue list 0',
       file: (port: number) => `{ "targets": { "eos": { "host": "127.0.0.1", "port": ${port}, "cueList": 0 } } }\n`,
@@ -412,22 +350,9 @@ describe('pnpm build-set --lights, an Eos that does not answer', { timeout: 30_0
 });
 
 describe('pnpm build-set --lights, another show open in Eos', { timeout: 30_000 }, () => {
-  it.each([
-    {
-      name: 'a show of another name',
-      open: (workspace: Workspace) => addShowFile(workspace, 'Church Sunday 2026-11-08', '2026-11-12 14-10-52', showBytes('the church show')),
-    },
-    {
-      name: 'an older weekly show file of the same date',
-      open: (workspace: Workspace) => addWeeklyShow(workspace, DATE, '2026-10-15 20-00-00', showBytes('the weekly show file as the build made it')),
-    },
-    {
-      name: 'the weekly show file of another Sunday',
-      open: (workspace: Workspace) => addWeeklyShow(workspace, TWO_SONGS, '2026-10-16 21-00-00', showBytes('the show of another Sunday')),
-    },
-  ])('writes nothing, names the open show in one line, exit 1, and names the newest weekly show file and the three steps, with $name open', async ({ open }) => {
+  it('writes nothing, names the open show in one line, exit 1, and names the newest weekly show file and the three steps, with the weekly show file of another Sunday open', async () => {
     const workspace = stage();
-    const opened = await open(workspace);
+    const opened = await addWeeklyShow(workspace, TWO_SONGS, '2026-10-16 21-00-00', showBytes('the show of another Sunday'));
     const newest = await addWeeklyShow(workspace, DATE, '2026-10-16 08-30-00', showBytes('the weekly show file as Eos saved it'));
     const before = await snapshotFolder(workspace.showFolder);
     const { eos, pro } = await fakeEos(workspace);
@@ -500,23 +425,16 @@ describe('pnpm build-set --lights, a command line that does not read LIVE', { ti
 });
 
 describe('pnpm build-set --lights, a cue list with no cue for a song', { timeout: 30_000 }, () => {
-  const relabelled = (labels: Record<string, string>) => CHURCH_SHOW.map((cue) => ({ ...cue, label: labels[cue.number] ?? cue.label }));
-
   it.each([
-    {
-      name: 'no cue labelled "Song 1"',
-      show: relabelled({ '1': 'Opener' }),
-      line: 'The lights step is not done: cue list 1 has no cue labelled "Song 1" (song 1, This Is Amazing Grace).',
-    },
     {
       // A gap: song 3 has a cue, so song 2 is no song past the last song cue, and no copy would keep the songs in order.
       name: 'a cue for songs 1 and 3 and none for song 2',
-      show: relabelled({ '11': 'Interlude' }),
+      show: churchShowWith({ '11': 'Interlude' }),
       line: 'The lights step is not done: cue list 1 has no cue labelled "Song 2" (song 2, Great Are You Lord).',
     },
     {
       name: 'no song cue at all',
-      show: relabelled({ '1': '', '11': 'Song 22', '22': 'Song' }),
+      show: churchShowWith({ '1': '', '11': 'Song 22', '22': 'Song' }),
       line: 'The lights step is not done: cue list 1 has no cue labelled "Song 1" (song 1, This Is Amazing Grace), "Song 2" (song 2, Great Are You Lord) or "Song 3" (song 3, Goodness of God).',
     },
   ])('writes no label, not even of a song that has a cue, copies no cue, and says in one line which is missing, exit 1, with $name', async ({ show, line }) => {

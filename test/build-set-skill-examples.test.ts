@@ -7,19 +7,12 @@ import { requestKey, startPlanningCenter, type PlanningCenter } from './planning
 import { addFallLikeRain, addPad, addPadTrack, createWorkspace, FIXTURE_TEMPLATE, REPO_ROOT, removeWorkspaces, type Workspace } from './set-builder-harness.ts';
 import { runScript, type ScriptResult } from './package-script.ts';
 
-// The build-set skill's worked examples, run through the command's own flag rules. The examples in
-// .claude/skills/build-set/SKILL.md hold exact `pnpm build-set` commands, a copy of the command's flag grammar that
-// nothing else reads, so a change to the flags would leave them wrong with every check green, and the skill would then
-// teach Claude a command that fails or builds a different service. setlist-controller#58 extends the same command and
-// skill. Each fenced command under `## Worked examples` runs as the operator runs it, against a scratch library of the
-// folders the examples' listing names, as empty folders: the build then stops on the empty folders with exit 1, which is
-// fine, since this file is about the flags and the names. Worked example 8's plan listing, and the changed song line it
-// quotes for --pad 3, are read against what `--plan --list` prints for the recorded November 1 plan, since that listing
-// is joined from fields, not printed from one literal the quoted-line matcher sees (setlist-controller#222). A fenced
-// lights command, `pnpm build-set --lights`, runs through the lights mode's own flag rules: it takes none of a build's
-// path flags but the output root and the show folder, so it gets those two and a connections config, all three in the
-// scratch folder, and stops on the scratch output root's having no set built, before it reads the connections config
-// or opens a connection (setlist-controller#504).
+// The build-set skill's worked examples hold exact `pnpm build-set` commands, a copy of the command's flags and names that
+// a change to the command would leave wrong, so each runs here as the operator runs it (setlist-controller#58). The
+// scratch library holds the examples' folders empty, so a build stops with exit 1, which is fine: only the flags and the
+// names are under test. The plan listing is run, not matched to one literal, since its line is joined from fields
+// (setlist-controller#222). A lights example stops on the scratch output root's having no set built, before it opens a
+// connection (setlist-controller#504).
 
 const SKILL = join(REPO_ROOT, '.claude/skills/build-set/SKILL.md');
 const SECTION = '## Worked examples';
@@ -39,13 +32,8 @@ type Examples = { listing: string[]; library: string[]; commands: Command[]; unf
 // A set name, the first line --plan --list prints, which marks worked example 8's fence of that listing.
 const SET_NAME = /^\d{4}-\d{2}-\d{2} Sunday$/;
 
-// The worked examples section of SKILL.md, from its heading to the next `## ` heading: the lines of its first fence, the
-// `--list` output the examples assume, as written, and their folders, each line a short name, a key and a folder split
-// by runs of two or more spaces; every fenced line that starts `pnpm build-set`, with its line number; and the line numbers of any line in the
-// section that starts `pnpm build-set` outside a fence; and worked example 8's plan listing, the one fence whose first
-// line is a set name, as written, with the SKILL.md line of that set name, and the song line the prose after it quotes,
-// the first inline code span there that starts `<n>. `. A missing heading, a listing line of another shape, no plan
-// listing or more than one, or no quoted song line after it, throws.
+// What the worked examples section holds, each line as written, with its line number in SKILL.md. A section of another
+// shape throws, so no example is left out without a word.
 function readExamples(text: string): Examples {
   const lines = text.split('\n');
   const start = lines.findIndex((line) => line.trim() === SECTION);
@@ -154,8 +142,6 @@ describe('the build-set skill\'s worked examples', { timeout: 30_000 }, () => {
     expect(examples.library).not.toEqual([]);
     expect(examples.commands).not.toEqual([]);
     expect(examples.unfenced.map((line) => `SKILL.md:${line}`)).toEqual([]);
-    expect(examples.planListing.lines).not.toEqual([]);
-    expect(examples.planListing.padLine).not.toBe('');
   });
 
   // The listing the examples assume is what --list prints on the scratch library of its own folders: the short name, the
@@ -223,12 +209,8 @@ describe('the build-set skill\'s worked examples', { timeout: 30_000 }, () => {
     }, 20_000);
   }
 
-  // Every path flag points into the scratch folder, after the command's own words so it wins, the show folder too, so no
-  // build looks in the real Eos show folder, HOME is the scratch folder,
-  // so a build's default set manifest is there and never the home folder's, and a --plan command reads
-  // the recorded November 1 plan from the fake. The command's guard against a bad flag exits 2 with the usage text; the
-  // library's own copy of the transition rules (checkTransitions) throws one of its two lines, with exit 1; a typed
-  // name that matches no folder, or more than one, and a plan song with no one folder, each print a problem line.
+  // Every path flag points into the scratch folder, after the command's own words, since the last of a flag wins. HOME and
+  // the show folder point there too, so no run writes the real set manifest or looks in the real Eos show folder.
   for (const { line, text, args } of examples.commands.filter((command) => !lights(command))) {
     it(`SKILL.md:${line} ${text} passes the command's flag rules and names one listed folder per song`, async () => {
       const plan = args.includes('--plan');

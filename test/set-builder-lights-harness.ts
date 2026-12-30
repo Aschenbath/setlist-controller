@@ -6,6 +6,7 @@ import { CHURCH_SHOW, startFakeEos, type FakeEos, type FakeEosCue, type FakeEosL
 import { startFakeProPresenter, type FakeProPresenter } from './fake-propresenter.ts';
 import {
   addWeeklyShow,
+  buildPaths,
   copySongAs,
   createWorkspace,
   DATE,
@@ -23,15 +24,10 @@ import {
 } from './set-builder-harness.ts';
 import type { ScriptResult } from './package-script.ts';
 
-// The lights mode of the set builder, `pnpm build-set --lights` (setlist-controller#500, setlist-controller#501): for the
-// set built for a date, it labels each song cue of the weekly show file open in Eos with its song's title, gives the
-// colour lights in it the colour of the song's ProPresenter background, saves the show and prints a summary. Every test
-// runs the command as the operator runs it, against the fake Eos and the fake ProPresenter, each on a port the OS
-// assigns, and reads what it prints, its exit code, what the show folder then holds and what the fake Eos holds and
-// received. Every run of the mode passes --output-root and --show-folder with paths in its workspace, and
-// --connections-config with one unless HOME is a folder of the test's own: the command's defaults are the Production
-// connections config in the home folder's settings folder, which points at the stage's Eos and ProPresenter, and Nick's
-// own show folder. No test reaches a real Eos or a real ProPresenter, and no real show file is a fixture.
+// What the test files of the lights mode, `pnpm build-set --lights`, share. Every run passes --output-root, --show-folder
+// and --connections-config with paths in its workspace, unless HOME is a folder of the test's own: the command's defaults
+// are the maintainer's own show folder and the Production connections config, which points at the stage's Eos and
+// ProPresenter.
 
 // One workspace for each test file that calls useLightsWorkspace, made once: the mode only reads a built set, so the
 // tests share the sets built in it, and each takes a show folder of its own (stage).
@@ -49,12 +45,9 @@ export const THREE_PICTURES = '2026-11-15';
 export const ONE_PICTURE = '2026-11-08';
 // The shared workspace with the output root a set of two songs with pictures is built under, for THREE_PICTURES too.
 export const twoPictures = (workspace: Workspace): Workspace => ({ ...workspace, outputRoot: join(shared.dir, 'Sets of two') });
-// The shared workspace with the output root of one of the other sets built for THREE_PICTURES (setlist-controller#503).
-// The recorded playlist "November 15, 2026" links three songs, so a larger set takes its other songs from the fixture
-// library, songs that playlist does not link, which keep the template's colour. Four songs: Trust In God, This Is
-// Amazing Grace, Yes and Amen and I Speak Jesus, the fourth with a picture. Five: Trust In God, Goodness of God, This Is
-// Amazing Grace, Yes and Amen and I Speak Jesus, the fourth and the fifth with a picture. Four with the last unlinked:
-// This Is Amazing Grace, Yes and Amen, I Speak Jesus and Trust In God. One title twice: This Is Amazing Grace, twice.
+// The shared workspace with the output root of one of the other sets built for THREE_PICTURES. The recorded playlist
+// "November 15, 2026" links This Is Amazing Grace, Yes and Amen and I Speak Jesus, so Trust In God and Goodness of God in a
+// larger set have no presentation and keep the template's colour.
 export const fourSongs = (workspace: Workspace): Workspace => ({ ...workspace, outputRoot: join(shared.dir, 'Sets of four') });
 export const fiveSongs = (workspace: Workspace): Workspace => ({ ...workspace, outputRoot: join(shared.dir, 'Sets of five') });
 export const fourLastUnlinked = (workspace: Workspace): Workspace => ({ ...workspace, outputRoot: join(shared.dir, 'Sets of four, the last unlinked') });
@@ -62,11 +55,8 @@ export const oneTitleTwice = (workspace: Workspace): Workspace => ({ ...workspac
 
 // Makes the shared workspace once for the test file that calls it, builds its sets, and closes each test's fakes after it.
 export function useLightsWorkspace(): void {
-  // The sets are built by the command, with a show folder that is not there, so no build makes a weekly show file. The
-  // first two are for the tests that stop before ProPresenter is read. The next three hold the songs of the playlists
-  // recorded on 2026-11-12, which each have a picture: the fixture library holds one of them, so the others are copies of
-  // fixture songs under the recorded titles, and the mode reads a title from the built set alone. The last four are the
-  // sets with more songs than the template has song cues, and the set with one title twice.
+  // With a show folder that is not there, no build makes a weekly show file. The fixture library holds one of the songs of
+  // the recorded playlists, so the others are copies of fixture songs under the recorded titles.
   beforeAll(async () => {
     shared = await createWorkspace();
     await copySongAs(shared, GREAT_ARE, 'Yes and Amen-Housefires-D-72.00bpm');
@@ -205,44 +195,20 @@ export function problemLine(result: ScriptResult): string {
   return lines[0] ?? '';
 }
 
-// The command as pnpm runs the package.json script (test/package-script.ts). `env` is added to its environment. HOME is
-// the workspace, so a default the command took from the home folder would be a path in the workspace too.
-// EOS_SETTLE_MS is 0: the mode waits a second after each Go To Cue for the real Eos, and the fake answers at once.
-// EOS_KEY_GAP_MS is 0: a save waits half a second between its key messages for the real Eos, and the fake takes them at
-// once.
-// PROPRESENTER_AGAIN_MS is 0: the mode waits a second before it asks ProPresenter for a picture again, and the fake
-// gives the next answer at once.
-export function run(args: string[], env: NodeJS.ProcessEnv = {}, options: { cwd?: string; lightsConfigPath?: string } = {}): Promise<ScriptResult> {
+// The command, with HOME as the workspace, so a default it took from the home folder would be a path in the workspace too,
+// and with no wait for the real Eos or ProPresenter, since the fakes answer at once.
+export function run(args: string[], env: NodeJS.ProcessEnv = {}, options: { lightsConfigPath?: string } = {}): Promise<ScriptResult> {
   return runBuildSet(args, {
-    cwd: options.cwd,
     lightsConfigPath: options.lightsConfigPath,
     env: { HOME: shared.dir, EOS_SETTLE_MS: '0', EOS_KEY_GAP_MS: '0', PROPRESENTER_AGAIN_MS: '0', ...env },
   });
 }
 
-// A build's paths, each inside the workspace, the show folder among them.
-export const buildPaths = (workspace: Workspace) => [
-  '--library',
-  workspace.library,
-  '--template',
-  workspace.template,
-  '--output-root',
-  workspace.outputRoot,
-  '--set-manifest',
-  workspace.setManifest,
-  '--show-folder',
-  workspace.showFolder,
-];
-
-// The command reads config/lights.json beside its own source, so each case runs a copy of src/ in the workspace with its
-// own config/ beside it: the repo's stem map, and the lights config of the case, as the lights config cases of
-// set-builder-weekly-show.test.ts do.
-
-// Writes a custom lights.json inside the workspace for tests that vary lights config without copying src/.
+// Writes `lights` as the lights config of a test: a string as it is, anything else as JSON, and `undefined` as no file.
 export async function lightsConfigFile(workspace: Workspace, lights: unknown): Promise<string> {
   stages += 1;
   const path = join(workspace.dir, `lights-${stages}.json`);
-  await writeFile(path, `${JSON.stringify(lights, null, 2)}\n`);
+  if (lights !== undefined) await writeFile(path, typeof lights === 'string' ? lights : `${JSON.stringify(lights, null, 2)}\n`);
   return path;
 }
 

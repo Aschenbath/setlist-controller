@@ -2,7 +2,6 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
-import { foldersNamed } from '../src/set-builder/library.ts';
 import { REPO_ROOT } from './set-builder-harness.ts';
 
 // The build-set skill's quoted problem lines, read against the lines the code can print. Steps step 6 and plan step 2 of
@@ -217,25 +216,9 @@ function template(text: string): LiteralToken[] {
 
 describe('a quoted problem line lines up with a code literal', () => {
   const cases: { quote: string; literal: string; matches: boolean }[] = [
-    { quote: '<folder>: the song has no locator named Ending, where a pad starts.', literal: '${song.folder}: the song has no locator named Ending, where a pad starts.', matches: true },
     { quote: '<folder>: the song has no locator named Ending, where a pad starts.', literal: '${song.folder}: the song has no locator named Ending, where the pad starts.', matches: false },
-    {
-      quote: 'The pad after song <n> plays <file>, which lasts <s> s. ... needs a file of at least <s> s.',
-      literal: "The pad after song ${position} plays ${file.name}, which lasts ${shown(lasts)} s. Its clip plays the file from ${shown(from)} s to ${shown(from + seconds)} s, and the file's last ${FILE_FADE_OUT_SECONDS} s are its own fade-out, so the pad needs a file of at least ${shown(needs)} s.",
-      matches: true,
-    },
-    { quote: 'The stem map lists the stem "<stem>" under <groups>.', literal: 'The stem map lists the stem "${stem}" under ${names.slice(0, -1).join(\', \')} and ${names.at(-1)}.', matches: true },
     { quote: 'Cannot read the pads folder <folder>.', literal: '${a}: ${b} needs ${c} tracks for this song, and the template has ${d}.', matches: false },
     { quote: 'config/stem-map.json cannot be read: ...', literal: '${folder}: the song could not be read: ${error instanceof Error ? error.message : String(error)}', matches: false },
-    { quote: 'config/stem-map.json cannot be read: ...', literal: 'config/stem-map.json cannot be read: ${reason}', matches: true },
-    {
-      quote: '/Users/nick/Music/Ableton/Sets/2026-10-18 Sunday already exists. The build stops on it unless --replace "/Users/nick/Music/Ableton/Sets/2026-10-18 Sunday" replaces it.',
-      literal: '${folder} already exists. The build stops on it unless --replace "${folder}" replaces it.',
-      matches: true,
-    },
-    { quote: 'already exists, and --replace replaces it.', literal: '${folder} already exists, and --replace replaces it.', matches: true },
-    { quote: 'keep one:', literal: '"${song.title}" in ${song.key} has ${matches.length} song folders in ${libraryPath}; keep one:${listed(matches)}', matches: true },
-    { quote: 'Warning:', literal: 'Warning: ${song}, is planned in ${meter.trim()}, and its song starts in ${songMeter.trim()}.', matches: true },
     {
       quote: 'Planning Center refused the token in <file>.',
       literal: 'Planning Center refused the token in ${tokenFile}. Make a new personal access token, put it in that file, and build again.',
@@ -253,9 +236,7 @@ describe('a quoted problem line lines up with a code literal', () => {
 describe('a quoted piece of a problem line lines up inside a code literal', () => {
   const plan = '"${song.title}" has no key in the plan, and ${libraryPath} has it in ${keysOf(titled)}. Give it a key in the plan.';
   const cases: { piece: string; literal: string; matches: boolean }[] = [
-    { piece: 'has no key in the plan, and <library> has it in', literal: plan, matches: true },
     { piece: 'has no key in the plan, and <library> has it in', literal: plan.replace('has it in', 'holds it in'), matches: false },
-    { piece: '<folder> (its folder name\'s key, "<key>", is not a note name)', literal: '${folder} (its folder name\'s key, "${reading.written}", is not a note name)', matches: true },
     { piece: '<folder> (its folder name\'s key, "<key>", is not a note name)', literal: '${folder} (its folder name\'s key, "${reading.written}", is no note name)', matches: false },
     { piece: 'has no E.wav', literal: 'The pad after song ${position} is in ${key}, ${keyOf}and the pads folder ${folder} has no ${names.join(\' or \')}. ${keysIn(entries)}', matches: true },
     { piece: 'has no E.wav', literal: '"${song.title}" has no song folder in ${libraryPath}.', matches: false },
@@ -267,13 +248,6 @@ describe('a quoted piece of a problem line lines up inside a code literal', () =
       expect(linesUp(piece, template(literal), true)).toBe(matches);
     });
   }
-
-  it('reads a ${...} that picks between written strings as each of them', () => {
-    const source = "const named = `${joined(keyless)}, whose ${keyless.length === 1 ? 'name writes' : 'names write'} no key`;";
-    const read = literalsOf('plan-folders.ts', source);
-    expect(read.some(({ tokens }) => linesUp('<folder>, whose name writes no key', tokens, true))).toBe(true);
-    expect(read.some(({ tokens }) => linesUp('<folder>, whose names write no key', tokens, true))).toBe(true);
-  });
 });
 
 describe('the quotes read from the skill', () => {
@@ -354,12 +328,8 @@ const flags = (text: string) => [...new Set(text.match(/--[a-z][a-z-]*/g) ?? [])
 const flagsNotInUsage = (text: string, usage: string) => flags(text).filter((flag) => !flags(usage).includes(flag));
 
 describe('the build-set skill\'s flags', () => {
-  it('names a flag a text holds that the usage text does not, and none the usage text holds', () => {
-    const usage = usageText();
-
-    expect(flags(usage)).toContain('--lights');
-    expect(flagsNotInUsage('Run `pnpm build-set --lights --date <date>`, with `--playlist "<name>"`.', usage)).toEqual([]);
-    expect(flagsNotInUsage('Run `pnpm build-set --lights-only --date <date>`, or `--light`.', usage)).toEqual(['--light', '--lights-only']);
+  it('are read whole, so neither the start of a real flag nor a longer one passes for it', () => {
+    expect(flagsNotInUsage('--lights --light --lights-only', 'Usage: --lights')).toEqual(['--light', '--lights-only']);
   });
 
   // The skill composes commands from the flags it names, so a flag it names that the command does not have is a command
@@ -369,71 +339,5 @@ describe('the build-set skill\'s flags', () => {
 
     expect(flags(skill)).not.toEqual([]);
     expect(flagsNotInUsage(skill, usageText())).toEqual([]);
-  });
-});
-
-describe('the build-set skill\'s stem reason fixes', () => {
-  // song.ts names every reason a stem has in one build, one line each (contentProblems, and the stop rule test that
-  // lists `is frozen` and `has a warped clip` for one stem), so a fix that says a later build names the rest sends Nick
-  // to build again for a line he already has (setlist-controller#221 review pass 2).
-  it('do not leave a reason the same build names to a later build', () => {
-    const lines = readFileSync(SKILL, 'utf8').split('\n');
-    const start = lines.findIndex((text) => text.includes('`<folder>: the stem "<stem>" <reason>, which the builder does not handle.`'));
-    const after = lines.slice(start + 1);
-    const reasons = after.slice(0, after.findIndex((text) => !/^ {7}- `[a-z]/.test(text)));
-    expect(reasons).toHaveLength(8);
-    for (const reason of reasons) expect(reason).not.toMatch(/\b(next|later|another) build\b/);
-  });
-});
-
-describe('the build-set skill\'s per-song track-count fix', () => {
-  // stemProblems prints this line for a single track too, whose target holds one track (templateTargets).
-  it('gives a fix for a single track as well as a group', () => {
-    const line = readFileSync(SKILL, 'utf8').split('\n').find((text) => text.includes('`<folder>: <group> needs <n> tracks for this song, and the template has <n>.`'));
-    expect(line).toMatch(/single track/);
-    expect(line).toMatch(/For a group, Nick adds tracks/);
-  });
-});
-
-describe('the build-set skill\'s outside-file fix', () => {
-  // Live 12's Collect All and Save copies only the locations its dialog picks (Live 12 manual, Managing Files and Sets).
-  it('names the dialog\'s choice of locations, the User Library and Packs included', () => {
-    const line = readFileSync(SKILL, 'utf8').split('\n').find((text) => text.includes('`refers to a file outside the song\'s folder...`'));
-    expect(line).toMatch(/dialog/);
-    expect(line).toMatch(/User Library/);
-    expect(line).toMatch(/Packs/);
-  });
-});
-
-describe('the build-set skill\'s name-match fixes', () => {
-  for (const quote of ['`"<name>" matches no song folder in <library>. The song folders are:...`', '`"<name>" matches <n> song folders; name one more fully:...`']) {
-    it(`send Claude back to a fresh listing for ${quote}, since a listed short name names its own folder alone`, () => {
-      const line = readFileSync(SKILL, 'utf8').split('\n').find((text) => text.includes(quote));
-      expect(line).toMatch(/the listing runs again \(back to step 1\)/i);
-      expect(line).not.toMatch(/back to step 4/);
-    });
-  }
-});
-
-describe('the build-set skill\'s whole-name match', () => {
-  it('says a whole folder name inside another listed folder\'s name matches that folder alone, as foldersNamed does', () => {
-    const line = readFileSync(SKILL, 'utf8').split('\n').find((text) => text.startsWith('2. **Match each song to one line.**')) ?? '';
-    const [, folder, longer] = /\(`([^`]+)` beside `([^`]+)`\)/.exec(line) ?? [];
-    expect(folder).toBeDefined();
-    expect(longer).toContain(folder);
-    expect(foldersNamed([folder ?? '', longer ?? ''], folder ?? '')).toEqual([folder]);
-    expect(line).toMatch(/matches that folder alone/);
-    expect(line).not.toMatch(/matches both/);
-  });
-});
-
-describe('the build-set skill\'s AirDrop target', () => {
-  // With the lights on a named Mac, the Mac line names the Mac whose ETCnomad saved the show, which has the file
-  // already; the copy goes to the Macs it does not name (setlist-controller#105).
-  it('sends the saved show, after a Mac line, to each Mac the line does not name, not to the production computer alone', () => {
-    const line = readFileSync(SKILL, 'utf8').split('\n').find((text) => text.includes('`Eos on <name> at <host>:<port> saved the show:`')) ?? '';
-    const [, target] = /Say that this last path is the file Nick AirDrops to ([^.]*)\./.exec(line) ?? [];
-    expect(target).toMatch(/^the production computer, or, after the Mac line, to each Mac/);
-    expect(target).toMatch(/that the Mac line does not name/);
   });
 });

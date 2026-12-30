@@ -298,6 +298,15 @@ describe('the server and the set manifest', () => {
 
     await viewer.snapshot(revision(3));
     expect(await charts(rig)).toEqual({ revision: 3, songs: next });
+
+    // A key edit changes the stems key alone.
+    const inA = [{ ...next[0]!, stemsKey: 'A' }];
+    await writeFile(`${path}.new`, manifestOf(inA));
+    await rename(`${path}.new`, path);
+    reportChange(path);
+
+    await viewer.snapshot(revision(4));
+    expect(await charts(rig)).toEqual({ revision: 4, songs: inA });
   });
 
   it('serves no songs once the file is deleted', async () => {
