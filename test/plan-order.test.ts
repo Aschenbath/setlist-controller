@@ -191,6 +191,16 @@ describe('the planned skips and jumps', () => {
     expect(twoPlaces).toEqual({ flags: new Map([[1, { loop: { passes: 2 } }]]), warnings: [{ kind: 'path', entry: 'Chorus' }] });
   });
 
+  it('loops the section an order ends on a repeat of, and skips every section after it', () => {
+    expect(plannedFlags({ sections: ['Verse', 'Chorus', 'Outro'], order: ['Verse', 'Chorus', 'Chorus'], notes: [] })).toEqual({
+      flags: new Map([
+        [1, { loop: { passes: 2 } }],
+        [2, { skip: true }],
+      ]),
+      warnings: [],
+    });
+  });
+
   it('matches an open loop to a run of its section in the order', () => {
     const flags = plannedFlags({ sections: ['Verse', 'Vamp', 'Tag', 'Ending'], order: ['Verse', 'Vamp', 'Vamp', 'Vamp', 'Ending'], notes: ['loop Vamp'] });
     expect(flags).toEqual({

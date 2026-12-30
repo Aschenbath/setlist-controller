@@ -147,6 +147,7 @@ describe('pnpm build-set --lights, a ProPresenter that does not answer', { timeo
 describe('pnpm build-set --lights, a song with no picture', { timeout: 60_000 }, () => {
   it.each([
     { name: "ProPresenter's grey placeholder with the two marks of a song's first slide", file: 'placeholder-with-marks-14-13.png' },
+    { name: 'the dark checkerboard ProPresenter draws for a slide with no background', file: 'v1_presentation_5A606BC5-9279-4509-983E-88092AE567F0_thumbnail_36.png' },
     { name: 'a picture with every pixel transparent', file: 'made-transparent.png' },
     { name: 'a frame that is black but for noise of 0 to 3 a channel', file: 'made-black-noise.png' },
     { name: 'a black frame with one level of red on every other pixel', file: 'made-black-red-speckle.png' },

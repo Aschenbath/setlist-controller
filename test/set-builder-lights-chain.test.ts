@@ -337,6 +337,7 @@ describe('pnpm build-set --lights, a song cue that runs on into a chain', { time
   });
 
   it.each([
+    { name: 'the follow', cue22: { follow: 3000 }, kept: 'the follow of cue 1/24, the copy of cue 1/22' },
     { name: 'the follow and the hang', cue22: { follow: 3000, hang: 2000 }, kept: 'the follow of cue 1/24, the copy of cue 1/22 and the hang of cue 1/24, the copy of cue 1/22' },
   ])('sets no label, saves nothing and says in one line what Eos did not take off and that the open show is changed, exit 1, when Eos answers and the copy keeps $name', async ({ cue22, kept }) => {
     const { eos, lights } = await onShow(fourSongs, lastSongChained(cue22));
