@@ -147,3 +147,26 @@ The commands below run from the repository root. Each uses a temporary archive o
 ## Verdict
 
 0 CRITICAL, 0 HIGH, 4 MEDIUM, 1 LOW. Findings 1 through 4 block merge. Finding 5 is a follow-up. Run each proof against the changed tests, then rerun the unmodified suites.
+
+## Remediation: 2026-12-30
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `76632238` | `coverage.sh key`: red with the fault, green without it | 0 | proved by execution |
+| 2 (MEDIUM) | `855fda3f` | `coverage.sh gap`: red with the fault, green without it | 0 | proved by execution |
+| 3 (MEDIUM) | `0b7c63a5` | `coverage.sh replace`: red with the fault, green without it | 0 | proved by execution |
+| 4 (MEDIUM) | `adb43fd6` | `coverage.sh hang`: red with the fault, green without it | 0 | proved by execution |
+| 5 (LOW) | `d76d95ab` | `coverage.sh flag`: red with the fault, green without it | 0 | proved by execution |
+
+The findings share one pattern: a removed case was the only one that gave its input. So the removed cases were read again
+for inputs of their own, and the set builder was broken in 187 small ways, each tied to one. The tests that stay caught
+152. The other 35 ran on the tests of `main` at `fae452e1`, which caught 5. Those five inputs are back in `cab3b277`:
+`--gap 0`, `--overlap 0`, `--overlap two`, two `--replace` flags beside `--list`, and a section played four times in a
+row. The other 30 went unnoticed before this branch too, so they are not part of it.
+
+`pnpm test` has 3577 tests passed and 6 skipped, and `pnpm test:skill` 305 passed. Lint and the type check pass.
+
+## Approach decisions
+
+- A cut case counts as covered only when a test that stays gives the same input, not when one runs the same line.
+- A gap that `main` has too is left for its own ticket.
