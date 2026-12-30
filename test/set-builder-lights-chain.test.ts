@@ -376,6 +376,7 @@ describe('pnpm build-set --lights, a song cue that runs on into a chain', { time
 
   it.each([
     { name: 'the follow', cue22: { follow: 3000 }, line: 'Cue 1/24 does not keep the follow of cue 1/22: the lights step took it off.' },
+    { name: 'the hang', cue22: { hang: 2000 }, line: 'Cue 1/24 does not keep the hang of cue 1/22: the lights step took it off.' },
     { name: 'the follow and the hang', cue22: { follow: 3000, hang: 2000 }, line: 'Cue 1/24 does not keep the follow and the hang of cue 1/22: the lights step took them off.' },
   ])("prints, after the line of a copy, one line that says the copy does not keep $name of the cue it copies, and on a second run copies nothing, takes nothing off, leaves the same cues and levels, and prints the chain's line and no line for a copy", async ({ cue22, line }) => {
     const dark = { ...TEMPLATE_LEVELS, '22': { ...TEMPLATE_LEVELS['22'], 2: { intensity: 0 } } };
