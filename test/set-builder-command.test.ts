@@ -367,6 +367,19 @@ describe('pnpm build-set', { timeout: 30_000 }, () => {
       expect(await snapshotFolder(workspace.dir)).toEqual(before);
     });
 
+    it('stops with a usage message, exit 2, on a --replace with no set folder after it', async () => {
+      const workspace = await createWorkspace();
+      await builtBefore(workspace);
+      const before = await snapshotFolder(workspace.dir);
+
+      const result = await run(['grace', '--date', NOVEMBER_1, ...paths(workspace), '--replace']);
+
+      expect(result.code).toBe(2);
+      expect(result.stdout).toBe('');
+      expect(result.stderr).toMatch(/--replace[\s\S]*\n\nUsage:/);
+      expect(await snapshotFolder(workspace.dir)).toEqual(before);
+    });
+
     it('resolves a relative --replace against the folder the command is run from, as it resolves --output-root, and replaces the set folder it names', async () => {
       const workspace = await createWorkspace();
       const folder = await builtBefore(workspace);
