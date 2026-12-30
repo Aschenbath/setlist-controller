@@ -188,15 +188,15 @@ describe('pnpm build-set --plan --list', { timeout: 30_000 }, () => {
 
   it('names a transition flag as the source of the transition it gives, and says which plan item it replaces', async () => {
     const workspace = await phase0Workspace();
-    await addPad(workspace, 'G', 120);
+    await addPad(workspace, 'A', 120);
     const fake = await planningCenter();
 
-    const result = await run(['--plan', '--list', '--pad', '1=G', '--gap', '2', '--pad', '3', '--date', PHASE_0, ...listPaths(workspace)], fake, await tokenFile(workspace));
+    const result = await run(['--plan', '--list', '--pad', '1=A', '--gap', '2', '--pad', '3', '--date', PHASE_0, ...listPaths(workspace)], fake, await tokenFile(workspace));
 
     expect(result.stderr).toBe('');
     expect(result.code).toBe(0);
     expect(withoutOrder(result.stdout).slice(1, 5)).toEqual([
-      `1. WELCOME HOME  F  ${WELCOME_HOME}  pad in G, from --pad 1=G`,
+      `1. WELCOME HOME  F  ${WELCOME_HOME}  pad in A, from --pad 1=A`,
       `2. Yes And Amen  G  ${YES_AND_AMEN}  gap, from --gap 2`,
       'Prayer: a pad after song 2, which --gap 2 replaces',
       `3. Fall Like Rain  E  ${FALL_LIKE_RAIN}  pad in E, from --pad 3`,
