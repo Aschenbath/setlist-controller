@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { cp, mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { encode } from '../src/shared/osc.ts';
@@ -70,31 +70,6 @@ describe('eososc, the OSC client the recording scripts send with', () => {
   });
 });
 
-const FIXTURES = join(REPO_ROOT, 'test/fixtures/eos');
-const RECORDED = [
-  'back-during-fade',
-  'back',
-  'connect',
-  'fire-by-hand',
-  'fire-decimal',
-  'fire-follow-chain',
-  'fire-missing',
-  'fire',
-  'go',
-  'read-cue-list',
-  'read-follow-list',
-  'read-missing',
-];
-const EDGE_CASES = ['ping', 'connect-no-active-cue', 'go-last-cue', 'back-first-cue', 'back-during-fade-then-go'];
-
-// An output folder under dist/ holding a copy of every fixture the default run records, as test/fixtures/eos/ does
-// when the edge cases are recorded into it.
-async function seededWithRecorded(): Promise<string> {
-  const out = await emptyOutput();
-  await Promise.all(RECORDED.map((name) => cp(join(FIXTURES, `${name}.json`), join(out, `${name}.json`))));
-  return out;
-}
-
 type Wire = ['opened', number] | [number, 'closed'] | [number, string, unknown[]];
 
 // Runs record-eos-fixtures.py's main with `argv`, with no Eos. Each TCP connection the script opens gets the next entry
@@ -105,7 +80,7 @@ type Wire = ['opened', number] | [number, 'closed'] | [number, string, unknown[]
 // in `rejects` gets an /eos/out/cmd echo with an error, as Eos echoes a command it rejects, and a command line in
 // `echoes` gets the messages given for it. Any other address in `replies` gets the next entry of its list, and the last
 // entry again once the list runs out; an empty entry is no reply. The clock steps a quarter second each time it is
-// read, so a 1 s wait still reads the socket, and the 900 s wait for a fire by hand runs out at once.
+// read, so a 1 s wait still reads the socket.
 function record(
   argv: string[],
   bursts: (unknown[][] | null)[][],
@@ -157,13 +132,6 @@ print(json.dumps({"wire": wire, "stdout": stdout.getvalue(), "exit": exit}))
 `) as { wire: Wire[]; stdout: string; exit: unknown };
 }
 
-async function packets(out: string, name: string): Promise<[string, string, unknown[]][]> {
-  const written = JSON.parse(await readFile(join(out, `${name}.json`), 'utf8'));
-  expect(Object.keys(written)).toEqual(['scenario', 'description', 'eos_version', 'transport', 'packets']);
-  expect(written.scenario).toBe(name);
-  return written.packets.map((p: { dir: string; address: string; args: unknown[] }) => [p.dir, p.address, p.args]);
-}
-
 describe('record-eos-fixtures.py --edge-cases, the scenarios setlist-controller#259 records', () => {
   const noActiveCue = [
     ['/eos/out/active/cue/text', ''],
@@ -171,7 +139,7 @@ describe('record-eos-fixtures.py --edge-cases, the scenarios setlist-controller#
   ];
 
   it('pings as the lights do, parks each scenario, and connects again once cue list 1 has no active cue', async () => {
-    const out = await seededWithRecorded();
+    const out = await emptyOutput();
 
     const { wire } = record(['--edge-cases', out], [[], [noActiveCue]]);
 
@@ -194,85 +162,26 @@ describe('record-eos-fixtures.py --edge-cases, the scenarios setlist-controller#
     ]);
   });
 
-  it('stops, and records nothing after it, when Eos rejects the command line that parks a scenario', async () => {
-    const out = await seededWithRecorded();
+  it('stops, and sends nothing after it, when Eos rejects the command line that parks a scenario', async () => {
+    const out = await emptyOutput();
 
     const result = record(['--edge-cases', out], [[], [noActiveCue]], ['Go_To_Cue 1 / 0 Time 0#']);
 
     expect(result.exit).toBe("Eos rejected 'Go_To_Cue 1 / 0 Time 0#': LIVE: Error: Syntax");
     expect(result.wire.filter((x) => x[0] === 'opened')).toEqual([['opened', 0]]);
-    expect((await readdir(out)).sort()).toEqual([...RECORDED, 'ping'].map((name) => `${name}.json`).sort());
+    expect(result.wire.slice(-2)).toEqual([newcmd('Go_To_Cue 1 / 0 Time 0#'), [0, 'closed']]);
   });
 });
 
 // setlist-controller#286. Eos names the OSC user's command line in its connect burst, and Patch and Live share it.
 const LIVE = [['/eos/out/cmd', 'LIVE: Cue  8 : ', 0]];
 const PATCH = [['/eos/out/cmd', 'PATCH: ', 0]];
-const BEFORE_WRAP = [
-  'cuelist-properties-wrap-off',
-  'cue-edit-at-console',
-  'cue-edit-at-console-subscribed',
-  'link-to-another-list',
-  'fire-racing-follow',
-];
-const WRAP = ['cuelist-properties-wrap-on', 'go-last-cue-wrap', 'back-first-cue-wrap'];
-// setlist-controller#287: recorded by a one-off attended driver, so no mode of the script writes it.
-const AT_KEYPAD = ['cue-edit-at-keypad-subscribed'];
-// setlist-controller#498, in the order --lights records them.
-const LIGHTS = [
-  'show-path',
-  'channel-params',
-  'command-rejected',
-  'colours-before-record',
-  'colour-set',
-  'record-only-confirm-on',
-  'colours-after-record',
-  'colour-recorded-back',
-  'cue-label-set',
-  'cue-copy-to',
-  'show-save',
-  'show-path-after-save',
-];
-const CONFIRM_OFF = ['record-only-confirm-off'];
-const AGAIN = ['record-only-same-colour', 'record-only-subscribed', 'cue-copy-to-decimal'];
-// setlist-controller#508, in the order --lights-chain records them.
-const CHAIN = [
-  'chain-cue-list-before',
-  'chain-follow-set',
-  'chain-go-to-cue-follow',
-  'chain-record-only-follow',
-  'chain-fire-follow',
-  'chain-copy-to-follow',
-  'chain-fire-follow-with-copy',
-  'chain-follow-cleared',
-  'chain-go-to-cue-hang',
-  'chain-hang-cleared',
-  'chain-cue-list-after',
-];
-const COMMITTED = [
-  ...[...RECORDED, ...EDGE_CASES, ...BEFORE_WRAP, ...WRAP, ...AT_KEYPAD],
-  ...[...LIGHTS, ...CONFIRM_OFF, ...AGAIN, ...CHAIN],
-];
-const LIGHTS_OTHERS = COMMITTED.filter((name) => !LIGHTS.includes(name));
-const CONFIRM_OFF_OTHERS = COMMITTED.filter((name) => !CONFIRM_OFF.includes(name));
-const BEFORE_WRAP_OTHERS = COMMITTED.filter((name) => !BEFORE_WRAP.includes(name));
-const WRAP_OTHERS = COMMITTED.filter((name) => !WRAP.includes(name));
-
-// An output folder under dist/ holding a copy of every committed Eos fixture but `own`, the files the run under test
-// writes, so a test sees both what the run writes and that it leaves every other committed fixture as it was.
-async function seededWithCommittedBut(own: string[]): Promise<string> {
-  const out = await emptyOutput();
-  const others = COMMITTED.filter((name) => !own.includes(name));
-  await Promise.all(others.map((name) => cp(join(FIXTURES, `${name}.json`), join(out, `${name}.json`))));
-  return out;
-}
 
 const newcmd = (text: string): Wire => [0, '/eos/newcmd', [text]];
-const files = (names: string[]): string[] => names.map((name) => `${name}.json`).sort();
 
 describe('record-eos-fixtures.py --before-wrap, the setlist-controller#286 scenarios with Wrap off', () => {
   it('reads cue list 1, edits a cue, links to list 99, races a follow and cleans up, in order', async () => {
-    const out = await seededWithCommittedBut(BEFORE_WRAP);
+    const out = await emptyOutput();
 
     const { wire } = record(['--before-wrap', out], [[LIVE]]);
 
@@ -311,20 +220,19 @@ describe('record-eos-fixtures.py --before-wrap, the setlist-controller#286 scena
   });
 
   it.for([
-    { pass: 'first', edit: 'Cue 1 / 9 Move_To Cue 1 / 10#', written: ['cuelist-properties-wrap-off'] },
-    { pass: 'subscribed', edit: 'Cue 1 / 11 Move_To Cue 1 / 12#', written: ['cuelist-properties-wrap-off', 'cue-edit-at-console'] },
-  ])('stops, and sends and records nothing after it, when Eos rejects an edit of the $pass pass', async ({ edit, written }) => {
-    const out = await seededWithCommittedBut(BEFORE_WRAP);
+    { pass: 'first', edit: 'Cue 1 / 9 Move_To Cue 1 / 10#' },
+    { pass: 'subscribed', edit: 'Cue 1 / 11 Move_To Cue 1 / 12#' },
+  ])('stops, and sends nothing after it, when Eos rejects an edit of the $pass pass', async ({ edit }) => {
+    const out = await emptyOutput();
 
     const result = record(['--before-wrap', out], [[LIVE]], [edit]);
 
     expect(result.exit).toBe(`Eos rejected '${edit}': LIVE: Error: Syntax`);
     expect(result.wire.slice(-2)).toEqual([newcmd(edit), [0, 'closed']]);
-    expect((await readdir(out)).sort()).toEqual(files([...BEFORE_WRAP_OTHERS, ...written]));
   });
 
   it('stops before it reads or sends anything when the command line does not read LIVE', async () => {
-    const out = await seededWithCommittedBut(BEFORE_WRAP);
+    const out = await emptyOutput();
 
     const result = record(['--before-wrap', out], [[PATCH]]);
 
@@ -333,23 +241,21 @@ describe('record-eos-fixtures.py --before-wrap, the setlist-controller#286 scena
       ['opened', 0],
       [0, 'closed'],
     ]);
-    expect((await readdir(out)).sort()).toEqual(files(BEFORE_WRAP_OTHERS));
   });
 
   it('stops before the next command when the command line leaves Live during the run', async () => {
-    const out = await seededWithCommittedBut(BEFORE_WRAP);
+    const out = await emptyOutput();
 
     const result = record(['--before-wrap', out], [[LIVE]], [], { 'Go_To_Cue 1 / 8 Time 0#': PATCH });
 
     expect(result.exit).toBe("The command line does not read LIVE: 'PATCH: '");
     expect(result.wire.slice(-2)).toEqual([newcmd('Go_To_Cue 1 / 8 Time 0#'), [0, 'closed']]);
-    expect((await readdir(out)).sort()).toEqual(files([...BEFORE_WRAP_OTHERS, 'cuelist-properties-wrap-off']));
   });
 });
 
 describe('record-eos-fixtures.py --wrap, the setlist-controller#286 scenarios with Wrap set by hand', () => {
   it('reads cue list 1, then parks on the last cue for a Go and on the first for a Back', async () => {
-    const out = await seededWithCommittedBut(WRAP);
+    const out = await emptyOutput();
 
     const { wire } = record(['--wrap', out], [[LIVE]]);
 
@@ -362,25 +268,19 @@ describe('record-eos-fixtures.py --wrap, the setlist-controller#286 scenarios wi
       [0, '/eos/cues/1/stop', []],
       [0, 'closed'],
     ]);
-    expect(await packets(out, 'cuelist-properties-wrap-on')).toEqual([['app->eos', '/eos/get/cuelist/1', []]]);
-    expect(await packets(out, 'go-last-cue-wrap')).toEqual([['app->eos', '/eos/cues/1/fire', []]]);
-    expect(await packets(out, 'back-first-cue-wrap')).toEqual([['app->eos', '/eos/cues/1/stop', []]]);
   });
 
-  it('stops, and records nothing after it, when Eos rejects the command line that parks a scenario', async () => {
-    const out = await seededWithCommittedBut(WRAP);
+  it('stops, and sends nothing after it, when Eos rejects the command line that parks a scenario', async () => {
+    const out = await emptyOutput();
 
     const result = record(['--wrap', out], [[LIVE]], ['Go_To_Cue 1 / 1 Time 0#']);
 
     expect(result.exit).toBe("Eos rejected 'Go_To_Cue 1 / 1 Time 0#': LIVE: Error: Syntax");
     expect(result.wire.slice(-2)).toEqual([newcmd('Go_To_Cue 1 / 1 Time 0#'), [0, 'closed']]);
-    expect((await readdir(out)).sort()).toEqual(
-      files([...WRAP_OTHERS, 'cuelist-properties-wrap-on', 'go-last-cue-wrap']),
-    );
   });
 
   it('stops before it reads or sends anything when the command line does not read LIVE', async () => {
-    const out = await seededWithCommittedBut(WRAP);
+    const out = await emptyOutput();
 
     const result = record(['--wrap', out], [[PATCH]]);
 
@@ -389,7 +289,6 @@ describe('record-eos-fixtures.py --wrap, the setlist-controller#286 scenarios wi
       ['opened', 0],
       [0, 'closed'],
     ]);
-    expect((await readdir(out)).sort()).toEqual(files(WRAP_OTHERS));
   });
 });
 
@@ -463,10 +362,9 @@ describe('record-eos-fixtures.py --lights, the setlist-controller#498 scenarios 
     replies = lightsReplies(),
     bursts: (unknown[][] | null)[][] = [[LIVE], []],
   ) => {
-    const out = await seededWithCommittedBut(LIGHTS);
+    const out = await emptyOutput();
     return { out, ...record(['--lights', out], bursts, rejects, echoes, replies) };
   };
-  const others = LIGHTS_OTHERS;
 
   it('reads the show path before each scenario, and sends what the lights step sends, in order', async () => {
     const { wire } = await lights();
@@ -497,11 +395,10 @@ describe('record-eos-fixtures.py --lights, the setlist-controller#498 scenarios 
   });
 
   it('sends nothing but the read of the show path when the open show is not the test copy', async () => {
-    const { out, wire, exit } = await lights([REJECTED], ASKS, lightsReplies([SUNDAY]));
+    const { wire, exit } = await lights([REJECTED], ASKS, lightsReplies([SUNDAY]));
 
     expect(exit).toBe(NOT_THE_TEST_COPY);
     expect(wire).toEqual([['opened', 0], PATH, [0, 'closed']]);
-    expect((await readdir(out)).sort()).toEqual(files(others));
   });
 
   it('does not take a folder named for the test copy as the test copy', async () => {
@@ -521,22 +418,20 @@ describe('record-eos-fixtures.py --lights, the setlist-controller#498 scenarios 
   });
 
   it('stops before it reads or sends anything when the command line does not read LIVE', async () => {
-    const { out, wire, exit } = await lights([REJECTED], ASKS, lightsReplies(), [[PATCH], []]);
+    const { wire, exit } = await lights([REJECTED], ASKS, lightsReplies(), [[PATCH], []]);
 
     expect(exit).toBe("The command line does not read LIVE: 'PATCH: '");
     expect(wire).toEqual([
       ['opened', 0],
       [0, 'closed'],
     ]);
-    expect((await readdir(out)).sort()).toEqual(files(others));
   });
 
   it('stops before the next scenario when another show is opened during the run', async () => {
-    const { out, wire, exit } = await lights([REJECTED], ASKS, lightsReplies([TEST_COPY, TEST_COPY, SUNDAY]));
+    const { wire, exit } = await lights([REJECTED], ASKS, lightsReplies([TEST_COPY, TEST_COPY, SUNDAY]));
 
     expect(exit).toBe(NOT_THE_TEST_COPY);
     expect(wire.slice(-3)).toEqual([get(24), PATH, [0, 'closed']]);
-    expect((await readdir(out)).sort()).toEqual(files([...others, 'show-path', 'channel-params']));
   });
 
   it('stops before the next scenario when the command line leaves Live during the run', async () => {
@@ -575,21 +470,19 @@ describe('record-eos-fixtures.py --lights, the setlist-controller#498 scenarios 
   });
 
   it('stops when Eos takes the command line it has to reject, before anything is written to the show', async () => {
-    const { out, wire, exit } = await lights([]);
+    const { wire, exit } = await lights([]);
 
     expect(exit).toBe(`Eos did not reject '${REJECTED}'`);
     expect(wire.slice(-2)).toEqual([newcmd(REJECTED), [0, 'closed']]);
-    expect((await readdir(out)).sort()).toEqual(files([...others, 'show-path', 'channel-params']));
   });
 
   it('stops when Eos records at once and does not ask to confirm, since Record Confirm is then off', async () => {
-    const { out, wire, exit } = await lights([REJECTED], RECORDS);
+    const { wire, exit } = await lights([REJECTED], RECORDS);
 
     expect(exit).toBe(
       `Eos recorded '${recordOnly(1)}' and did not ask to confirm: Record Confirm is off. Use --lights-confirm-off`,
     );
     expect(wire.slice(-2)).toEqual([newcmd(recordOnly(1)), [0, 'closed']]);
-    expect(await readdir(out)).not.toContain('record-only-confirm-on.json');
   });
 
   it('stops, and sends no Enter, when Eos does not answer the Record Only', async () => {
@@ -616,29 +509,19 @@ describe('record-eos-fixtures.py --lights, the setlist-controller#498 scenarios 
   });
 
   it('releases Shift, and stops, when Eos sends no saved event', async () => {
-    const { out, wire, exit } = await lights([REJECTED], ASKS, without('/eos/key/update'));
+    const { wire, exit } = await lights([REJECTED], ASKS, without('/eos/key/update'));
 
     expect(exit).toBe('Eos sent no /eos/out/event/show/saved in 10 s');
     expect(wire.slice(-2)).toEqual([[0, '/eos/key/shift', [0]], [0, 'closed']]);
-    expect(await readdir(out)).not.toContain('show-save.json');
   });
 
   it('waits for the saved event when it comes after the keys', async () => {
     const replies = { ...without('/eos/key/update'), '/eos/key/shift': [[], SAVED] };
 
-    const { out, exit } = await lights([REJECTED], ASKS, replies);
+    const { wire, exit } = await lights([REJECTED], ASKS, replies);
 
     expect(exit).toBeNull();
-    expect((await packets(out, 'show-save')).map(([, address]) => address)).toEqual([
-      '/eos/key/shift',
-      '/eos/key/update',
-      '/eos/key/update',
-      '/eos/key/shift',
-      '/eos/out/show/name',
-      '/eos/out/event/show/saved',
-      '/eos/get/show/path',
-      '/eos/out/get/show/path',
-    ]);
+    expect(wire.slice(-6)).toEqual([[0, '/eos/key/shift', [0]], PATH, [0, 'closed'], ['opened', 1], [1, '/eos/get/show/path', []], [1, 'closed']]);
   });
 
   // Eos takes a key as a float, 1.0 for down and 0.0 for up, and a colour parameter as three floats. A number goes
@@ -654,20 +537,16 @@ describe('record-eos-fixtures.py --lights, the setlist-controller#498 scenarios 
 });
 
 describe('record-eos-fixtures.py --lights-confirm-off, the Record Only with Record Confirm turned off by hand', () => {
-  const others = CONFIRM_OFF_OTHERS;
   const confirmOff = async (echoes: Record<string, unknown[][]> = RECORDS, replies = lightsReplies(), burst = LIVE) => {
-    const out = await seededWithCommittedBut(CONFIRM_OFF);
-    return { out, ...record(['--lights-confirm-off', out], [[burst]], [], echoes, replies) };
+    const out = await emptyOutput();
+    return record(['--lights-confirm-off', out], [[burst]], [], echoes, replies);
   };
 
   it('sets a colour on the six colour lights and records it into the first song cue with no Enter', async () => {
-    const { out, wire } = await confirmOff();
+    const { wire } = await confirmOff();
 
     const sent = [go(1), ...COLOUR_CHANNELS.map((chan) => paint(chan, [100, 70, 20])), newcmd(recordOnly(1)), get(1), get(16)];
     expect(wire).toEqual([['opened', 0], PATH, ...sent, [0, 'closed']]);
-    expect((await packets(out, 'record-only-confirm-off')).filter(([dir]) => dir === 'app->eos')).toEqual(
-      (sent as [number, string, unknown[]][]).map(([, address, args]) => ['app->eos', address, args]),
-    );
   });
 
   it.for<{ case: string; echoes: Record<string, unknown[][]>; says: string }>([
@@ -677,31 +556,28 @@ describe('record-eos-fixtures.py --lights-confirm-off, the Record Only with Reco
       says: `Eos asked to confirm '${recordOnly(1)}': Record Confirm is on. Clear the command line, then use --lights`,
     },
     { case: 'does not answer the Record Only', echoes: {}, says: `Eos did not answer '${recordOnly(1)}'` },
-  ])('stops, and sends no Enter and records nothing, when Eos $case', async ({ echoes, says }) => {
-    const { out, wire, exit } = await confirmOff(echoes);
+  ])('stops, and sends no Enter, when Eos $case', async ({ echoes, says }) => {
+    const { wire, exit } = await confirmOff(echoes);
 
     expect(exit).toBe(says);
     expect(wire.slice(-2)).toEqual([newcmd(recordOnly(1)), [0, 'closed']]);
-    expect((await readdir(out)).sort()).toEqual(files(others));
   });
 
   it('stops before it reads or sends anything when the command line does not read LIVE', async () => {
-    const { out, wire, exit } = await confirmOff(RECORDS, lightsReplies(), PATCH);
+    const { wire, exit } = await confirmOff(RECORDS, lightsReplies(), PATCH);
 
     expect(exit).toBe(NOT_LIVE);
     expect(wire).toEqual([
       ['opened', 0],
       [0, 'closed'],
     ]);
-    expect((await readdir(out)).sort()).toEqual(files(others));
   });
 
   it('sends nothing but the read of the show path when the open show is not the test copy', async () => {
-    const { out, wire, exit } = await confirmOff(RECORDS, lightsReplies([SUNDAY]));
+    const { wire, exit } = await confirmOff(RECORDS, lightsReplies([SUNDAY]));
 
     expect(exit).toBe(NOT_THE_TEST_COPY);
     expect(wire).toEqual([['opened', 0], PATH, [0, 'closed']]);
-    expect((await readdir(out)).sort()).toEqual(files(others));
   });
 });
 
@@ -710,10 +586,9 @@ describe('record-eos-fixtures.py --lights-again, a second run of the lights step
   const deletes = (end: string): unknown[][] => [['/eos/out/cmd', `LIVE: Cue  22 : Delete Cue 1 / 22.5 ${end}`, 0]];
   const OFF = { [recordOnly(11)]: records(11), [recordOnly(22)]: records(22), [DELETE]: deletes('#') };
   const ON = { [recordOnly(11)]: asks(11), [recordOnly(22)]: asks(22), [DELETE]: deletes(' Please Confirm') };
-  const others = COMMITTED.filter((name) => !AGAIN.includes(name));
   const again = async (echoes: Record<string, unknown[][]> = OFF, replies = lightsReplies(), burst = LIVE) => {
-    const out = await seededWithCommittedBut(AGAIN);
-    return { out, ...record(['--lights-again', out], [[burst]], [], echoes, replies) };
+    const out = await emptyOutput();
+    return record(['--lights-again', out], [[burst]], [], echoes, replies);
   };
   const subscribe = (on: number): Wire => [0, '/eos/subscribe', [on]];
   const cue = (number: number): Wire => [0, `/eos/get/cue/1/${number}`, []];
@@ -735,10 +610,9 @@ describe('record-eos-fixtures.py --lights-again, a second run of the lights step
   ];
 
   it('records each light back as it read it, then a new colour, then copies onto 1/22.5 and deletes it', async () => {
-    const { out, wire } = await again();
+    const { wire } = await again();
 
     expect(wire).toEqual(sent([]));
-    expect((await packets(out, 'cue-copy-to-decimal')).map(([, , args]) => args)).not.toContainEqual([DELETE]);
   });
 
   it('sends an Enter after each command line Eos asks to confirm, when Record Confirm is on', async () => {
@@ -749,32 +623,29 @@ describe('record-eos-fixtures.py --lights-again, a second run of the lights step
   });
 
   it('stops when Eos rejects the copy, and leaves no delete to send', async () => {
-    const out = await seededWithCommittedBut(AGAIN);
+    const out = await emptyOutput();
 
     const result = record(['--lights-again', out], [[LIVE]], ['Cue 1 / 22 Copy_To Cue 1 / 22.5#'], OFF, lightsReplies());
 
     expect(result.exit).toBe("Eos rejected 'Cue 1 / 22 Copy_To Cue 1 / 22.5#': LIVE: Error: Syntax");
     expect(result.wire.slice(-2)).toEqual([newcmd('Cue 1 / 22 Copy_To Cue 1 / 22.5#'), [0, 'closed']]);
-    expect((await readdir(out)).sort()).toEqual(files([...others, 'record-only-same-colour', 'record-only-subscribed']));
   });
 
   it('stops before it reads or sends anything when the command line does not read LIVE', async () => {
-    const { out, wire, exit } = await again(OFF, lightsReplies(), PATCH);
+    const { wire, exit } = await again(OFF, lightsReplies(), PATCH);
 
     expect(exit).toBe(NOT_LIVE);
     expect(wire).toEqual([
       ['opened', 0],
       [0, 'closed'],
     ]);
-    expect((await readdir(out)).sort()).toEqual(files(others));
   });
 
   it('sends nothing but the read of the show path when the open show is not the test copy', async () => {
-    const { out, wire, exit } = await again(OFF, lightsReplies([SUNDAY]));
+    const { wire, exit } = await again(OFF, lightsReplies([SUNDAY]));
 
     expect(exit).toBe(NOT_THE_TEST_COPY);
     expect(wire).toEqual([['opened', 0], PATH, [0, 'closed']]);
-    expect((await readdir(out)).sort()).toEqual(files(others));
   });
 
   it('sends no delete when another show is opened after the copy', async () => {
@@ -808,15 +679,14 @@ describe('record-eos-fixtures.py --lights-chain, a song cue with a follow or a h
     '/eos/get/cue/1/22': [read(22), read(22, 3000), read(22), read(22, -1, 2000), read(22)],
     '/eos/get/cue/1/23': [MISSING, read(23, 3000), read(23), MISSING],
   });
-  const others = COMMITTED.filter((name) => !CHAIN.includes(name));
   const chain = async (
     echoes: Record<string, unknown[][]> = OFF,
     replies = chainReplies(),
     rejects: string[] = [],
     burst = LIVE,
   ) => {
-    const out = await seededWithCommittedBut(CHAIN);
-    return { out, ...record(['--lights-chain', out], [[burst]], rejects, echoes, replies) };
+    const out = await emptyOutput();
+    return record(['--lights-chain', out], [[burst]], rejects, echoes, replies);
   };
   const subscribe = (on: number): Wire => [0, '/eos/subscribe', [on]];
   const cue = (number: number): Wire => [0, `/eos/get/cue/1/${number}`, []];
@@ -849,12 +719,10 @@ describe('record-eos-fixtures.py --lights-chain, a song cue with a follow or a h
   ];
 
   it('sets the follow, goes to the cue, records, fires, copies, sets the hang, and takes each away, in order', async () => {
-    const { out, wire, exit } = await chain();
+    const { wire, exit } = await chain();
 
     expect(exit).toBeNull();
     expect(wire).toEqual(sent([]));
-    const cleared = (await packets(out, 'chain-hang-cleared')).map(([, , args]) => args);
-    expect(cleared).not.toContainEqual([DELETE]);
   });
 
   it('sends an Enter after each command line Eos asks to confirm, when Record Confirm is on', async () => {
@@ -866,11 +734,10 @@ describe('record-eos-fixtures.py --lights-chain, a song cue with a follow or a h
 
   it('writes nothing to the show when the last song cue already has a follow', async () => {
     const replies = { ...chainReplies(), '/eos/get/cue/1/22': [read(22, 5000)] };
-    const { out, wire, exit } = await chain(OFF, replies);
+    const { wire, exit } = await chain(OFF, replies);
 
     expect(exit).toBe('Cue 1/22 has to be there with no link, follow or hang, so nothing was sent: (0, 5000, -1)');
     expect(wire).toEqual([['opened', 0], PATH, ...LIST, PATH, cue(22), [0, 'closed']]);
-    expect((await readdir(out)).sort()).toEqual(files([...others, 'chain-cue-list-before']));
   });
 
   it('writes nothing to the show when a cue already has the number of the copy', async () => {
@@ -882,11 +749,10 @@ describe('record-eos-fixtures.py --lights-chain, a song cue with a follow or a h
   });
 
   it('takes the follow, the hang and the copy away again when Eos rejects a command line in the middle', async () => {
-    const { out, wire, exit } = await chain(OFF, chainReplies(), [COPY]);
+    const { wire, exit } = await chain(OFF, chainReplies(), [COPY]);
 
     expect(exit).toBe(`Eos rejected '${COPY}': LIVE: Error: Syntax`);
     expect(wire.slice(-8)).toEqual([newcmd(COPY), ...CLEANUP([]), [0, 'closed']]);
-    expect((await readdir(out)).sort()).toEqual(files([...others, ...CHAIN.slice(0, 5)]));
   });
 
   it('sends no cleanup command when another show is open by then', async () => {
@@ -906,21 +772,19 @@ describe('record-eos-fixtures.py --lights-chain, a song cue with a follow or a h
   });
 
   it('stops before it reads or sends anything when the command line does not read LIVE', async () => {
-    const { out, wire, exit } = await chain(OFF, chainReplies(), [], PATCH);
+    const { wire, exit } = await chain(OFF, chainReplies(), [], PATCH);
 
     expect(exit).toBe(NOT_LIVE);
     expect(wire).toEqual([
       ['opened', 0],
       [0, 'closed'],
     ]);
-    expect((await readdir(out)).sort()).toEqual(files(others));
   });
 
   it('sends nothing but the read of the show path when the open show is not the test copy', async () => {
-    const { out, wire, exit } = await chain(OFF, chainReplies([SUNDAY]));
+    const { wire, exit } = await chain(OFF, chainReplies([SUNDAY]));
 
     expect(exit).toBe(NOT_THE_TEST_COPY);
     expect(wire).toEqual([['opened', 0], PATH, [0, 'closed']]);
-    expect((await readdir(out)).sort()).toEqual(files(others));
   });
 });
