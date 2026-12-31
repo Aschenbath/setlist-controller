@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CuePoint } from '../src/fake-live/fake-live.ts';
 import { PROBE_INTERVAL_MS } from '../src/server/live-bridge.ts';
-import { METER_SETTLE_MS } from '../src/server/playback-controller.ts';
+import type { Span } from '../src/shared/set-manifest.ts';
 import type { Snapshot } from '../src/shared/snapshot.ts';
 import { heardCountIn, loaded, removeManifestFiles, startRig, writeManifestFile, type Client, type Rig } from './harness.ts';
 import { BRIDGE, CHORUS, COUNT_OFF, CUES, NO_CUES_TRACKS, PAD, SET, TAG, TRACKS, VERSE } from './spoken-cue-set.ts';
@@ -968,120 +968,82 @@ describe("a song whose bar lines Live has moved off beat 0's grid", () => {
     return leader;
   }
 
-  // Song 1 ends at 87, but its audio rings out to 98.75, so the handoff is still 99. The manifest gives the meter each
-  // song starts in, which a stale one has wrong for song 2, and Live reports the meter of a song as it plays.
-  const SOURCES = {
-    'both songs played, with the manifest': { played: [2, 1], song2: '4/4' },
-    'song 1 played, no manifest': { played: [1], song2: null },
-    'song 1 played, with the manifest': { played: [1], song2: '4/4' },
-    'the manifest alone': { played: [], song2: '4/4' },
-    'song 1 played, a stale manifest': { played: [1], song2: '2/4' },
-  } as const;
-  const PLAYED_AT = { 1: { beat: 85, numerator: 3 }, 2: { beat: 125, numerator: 4 } } as const;
-  async function tapInGap(beat: number, numerator: number, source: keyof typeof SOURCES): Promise<Client> {
-    const tail = OFF_GRID_SET.map((cue) => cue.name === '1 - End' ? { ...cue, time: 87 } : cue);
-    const { played, song2 } = SOURCES[source];
-    const options = song2 === null ? {} : { setManifest: await writeManifestFile([
-      { title: 'Song One', stemsKey: null, meter: '3/4' },
-      { title: 'Song Two', stemsKey: null, meter: song2 },
-    ]) };
-    const [first = { beat, numerator }, ...rest] = played.map((song) => PLAYED_AT[song]);
-    rig = await startRig(tail, { position: first.beat, tracks: TRACKS, signature: { numerator: first.numerator, denominator: 4 }, signatureMarkers: SIGNATURE_MARKERS }, options);
+  // Two songs and the gap between them, as the set builder places them: song 1 from 0 to its End, the handoff, where
+  // Live changes to song 2's meter and starts a bar, and song 2 from 4 of its bars later. Song 1's audio may ring on past
+  // its End up to the handoff, and `odd` is a 2/4 bar inside it, which moves its later bar lines, the handoff included.
+  type Gap = { meters: readonly [string, string]; end: number; handoff: number; start: number; odd?: number };
+  const RINGS_ON: Gap = { meters: ['3/4', '4/4'], end: 87, handoff: 99, start: 115 };
+  const ODD_BAR: Gap = { meters: ['4/4', '4/4'], end: 98, handoff: 98, start: 114, odd: 40 };
+  const ODD_BAR_RINGS_ON: Gap = { meters: ['4/4', '6/8'], end: 98, handoff: 110, start: 122, odd: 40 };
+
+  // The gap as the manifest of that build gives it.
+  const builtGap = ({ end, handoff, start }: Gap) => ({ beats: start - end, seconds: 10, handoff: handoff - end });
+
+  // Song 1 plays, then Live plays in the gap from `tapped`, where the leader taps song 2's Bridge. Gives the first whole
+  // number of beats on at which the call played, and at which the jump had gone to Live, by the playhead there.
+  async function tappedInGap(gap: Gap, tapped: number, inManifest: Span & { handoff?: number } | null): Promise<{ called: number | undefined; sent: number | undefined }> {
+    const { meters, end, handoff, start, odd } = gap;
+    const set: CuePoint[] = [
+      { name: '1 - Count Off (Song One)', time: 0 },
+      { name: '1 - Intro', time: 12 },
+      { name: '1 - End', time: end },
+      { name: '2 - Count Off (Song Two)', time: start },
+      ...['Intro', 'Verse', 'Chorus', 'Bridge', 'End'].map((name, index) => ({ name: `2 - ${name}`, time: start + 12 * (index + 1) })),
+    ];
+    const setManifest = await writeManifestFile([
+      { title: 'Song One', stemsKey: null, meter: meters[0], durations: { sections: [], gap: inManifest } },
+      { title: 'Song Two', stemsKey: null, meter: meters[1], durations: { sections: [], gap: null } },
+    ]);
+    const signature = (meter: string) => {
+      const [numerator, denominator] = meter.split('/').map(Number);
+      return { numerator: numerator!, denominator: denominator! };
+    };
+    rig = await startRig(set, { position: 60, tracks: TRACKS, signature: signature(meters[0]), signatureMarkers: [...(odd === undefined ? [] : [odd, odd + 2]), handoff] }, { setManifest });
     const leader = await rig.connectLeader();
-    await leader.snapshot((snapshot) => at(first.beat)(snapshot) && cuesFound(snapshot));
+    await leader.snapshot((snapshot) => at(60)(snapshot) && cuesFound(snapshot));
     await settled();
-    for (const next of rest) {
-      rig.live.setPosition(next.beat);
-      rig.live.setSignature(next.numerator, 4);
-      await leader.snapshot(at(next.beat));
-      await settled();
-      rig.clock.advance(METER_SETTLE_MS);
-    }
-    rig.live.setPosition(beat);
-    rig.live.setSignature(numerator, 4);
+    const here = signature(tapped < handoff ? meters[0] : meters[1]);
+    rig.live.setPosition(tapped);
+    rig.live.setSignature(here.numerator, here.denominator);
     rig.live.setPlaying(true);
-    await leader.snapshot((snapshot) => at(beat)(snapshot) && snapshot.playing);
+    await leader.snapshot((snapshot) => at(tapped)(snapshot) && snapshot.playing);
     leader.send({ kind: 'set-safe-mode', enabled: false });
     leader.send(tap(BRIDGE_2, 2));
     await vi.waitFor(() => expect(fires()).toEqual([[CUES, BRIDGE_2_SLOT]]));
-    return leader;
+
+    let called: number | undefined;
+    let sent: number | undefined;
+    for (let playhead = tapped + 1; (called === undefined || sent === undefined) && playhead < tapped + 9; playhead += 1) {
+      await advance(leader, 1, playhead);
+      await settled();
+      if (rig.live.playingClip(CUES) === BRIDGE_2_SLOT) called ??= playhead;
+      if (jumps().length > 0) sent ??= playhead;
+    }
+    return { called, sent };
   }
 
-  it.each(['both songs played, with the manifest', 'song 1 played, with the manifest', 'the manifest alone', 'song 1 played, a stale manifest'] as const)('holds a jump on the outgoing grid through the audio tail (%s)', async (source) => {
-    // The next 3/4 bar starts at 93, not 91 counted back in threes from song 2.
-    const leader = await tapInGap(90.25, 3, source);
-    await advance(leader, 1, 91.25);
-    await settled();
-    expect(jumps()).toEqual([]);
-    expect(rig?.live.playingClip(CUES)).toBeUndefined();
-
-    await advance(leader, 2, 93.25);
-    await vi.waitFor(() => expect(jumps()).toEqual([BRIDGE_2_CUE]));
-    expect(rig?.live.playingClip(CUES)).toBe(BRIDGE_2_SLOT);
-    const landed = await advance(leader, 3, 163.25);
-    expect(landed.jump).toBeNull();
-  });
-
-  it.each(Object.keys(SOURCES) as (keyof typeof SOURCES)[])('counts from the next song after the audio tail (%s)', async (source) => {
-    // Live starts a bar at 99. The next 4/4 bar starts at 103, not 104 counted from song 1.
-    const leader = await tapInGap(100.25, 4, source);
-    await advance(leader, 3, 103.25);
-    await vi.waitFor(() => expect(jumps()).toEqual([BRIDGE_2_CUE]));
-    expect(rig?.live.playingClip(CUES)).toBe(BRIDGE_2_SLOT);
-    const landed = await advance(leader, 4, 163.25);
-    expect(landed.jump).toBeNull();
-  });
-
-  // Both songs are in 4/4, and song 1 has one 2/4 bar, at 40. So its later bar lines are off its first locator's grid
-  // by 2 beats, and so is the handoff, at its End on 98. Live's bar lines in the gap are 98, 102, 106 and 110.
-  // Song 2 starts in 4/4 too when it was last heard in 6/8, a change later in the song.
+  // The jump goes to Live once the call's bar plays, so it lands on the bar line after the call.
   it.each([
-    { what: 'with the manifest', manifest: true, heard: false },
-    { what: 'with no manifest', manifest: false, heard: false },
-    { what: 'song 2 last heard in 6/8, with the manifest', manifest: true, heard: true },
-    { what: 'song 2 last heard in 6/8, with no manifest', manifest: false, heard: true },
-  ])('counts from the next song in the same meter when an odd bar moved the handoff ($what)', async ({ manifest, heard }) => {
-    const ODD_BAR_SET: CuePoint[] = [
-      { name: '1 - Count Off (Song One)', time: 0 },
-      { name: '1 - Intro', time: 8 },
-      { name: '1 - End', time: 98 },
-      { name: '2 - Count Off (Song Two)', time: 114 },
-      { name: '2 - Intro', time: 122 },
-      { name: '2 - Verse', time: 130 },
-      { name: '2 - Chorus', time: 138 },
-      { name: '2 - Bridge', time: 146 },
-      { name: '2 - End', time: 162 },
-    ];
-    const options = manifest ? { setManifest: await writeManifestFile(['Song One', 'Song Two'].map((title) => ({ title, stemsKey: null, meter: '4/4' }))) } : {};
-    const start = heard ? { position: 150, signature: { numerator: 6, denominator: 8 } } : { position: 90 };
-    rig = await startRig(ODD_BAR_SET, { ...start, tracks: TRACKS, signatureMarkers: [40, 42, 98] }, options);
-    const leader = await rig.connectLeader();
-    await leader.snapshot((snapshot) => at(start.position)(snapshot) && cuesFound(snapshot));
-    await settled();
-    if (heard) {
-      rig.live.setPosition(90);
-      rig.live.setSignature(4, 4);
-      await leader.snapshot(at(90));
-      await settled();
-      rig.clock.advance(METER_SETTLE_MS);
-    }
-    rig.live.setPosition(102.5);
-    rig.live.setPlaying(true);
-    await leader.snapshot((snapshot) => at(102.5)(snapshot) && snapshot.playing);
-    leader.send({ kind: 'set-safe-mode', enabled: false });
-    leader.send(tap(BRIDGE_2, 2));
-    await vi.waitFor(() => expect(fires()).toEqual([[CUES, BRIDGE_2_SLOT]]));
+    { what: "in song 1's audio past its End", gap: RINGS_ON, tapped: 90.5, line: 93 },
+    { what: 'after the handoff', gap: RINGS_ON, tapped: 100.5, line: 103 },
+    { what: 'right after an End an odd bar moved', gap: ODD_BAR, tapped: 98.5, line: 102 },
+    { what: 'later in the gap after an odd bar', gap: ODD_BAR, tapped: 102.5, line: 106 },
+    { what: "right after song 1's End, with an odd bar and audio past it", gap: ODD_BAR_RINGS_ON, tapped: 98.5, line: 102 },
+    { what: "in song 1's audio past its End, with an odd bar", gap: ODD_BAR_RINGS_ON, tapped: 102.5, line: 106 },
+    { what: 'after the handoff, with an odd bar', gap: ODD_BAR_RINGS_ON, tapped: 111.5, line: 113 },
+  ])("holds a jump tapped between songs for Live's own cue bar, from the handoff the build gives: $what", async ({ gap, tapped, line }) => {
+    // The first playhead of the test's one-beat steps past the line.
+    const past = tapped + Math.ceil(line - tapped);
+    expect(await tappedInGap(gap, tapped, builtGap(gap))).toEqual({ called: past, sent: past });
+  });
 
-    // Song 1's first locator would put a bar line at 104.
-    await advance(leader, 2, 104.5);
-    await settled();
-    expect(jumps()).toEqual([]);
-
-    await advance(leader, 2, 106.5);
-    await vi.waitFor(() => expect(jumps()).toEqual([BRIDGE_2_CUE]));
-    expect(rig?.live.playingClip(CUES)).toBe(BRIDGE_2_SLOT);
-    const landed = await advance(leader, 4, 146.5);
-    expect(landed.jump).toBeNull();
+  // The estimate puts the handoff on song 1's first bar line at or after its End, 100, so past it the bars run from song 2.
+  it.each([
+    { what: 'gives none, as one from an older build does', inManifest: { beats: 16, seconds: 10 } },
+    { what: 'gives one for a gap of another length', inManifest: { beats: 20, seconds: 10, handoff: 1 } },
+    { what: 'times no gap', inManifest: null },
+  ])('estimates the handoff when the manifest $what', async ({ inManifest }) => {
+    expect(await tappedInGap(ODD_BAR, 102.5, inManifest)).toEqual({ called: 106.5, sent: 106.5 });
   });
 
   it("holds the jump for Live's own cue bar, so the call plays before the landing, not over it", async () => {

@@ -160,7 +160,8 @@ const GUIDE_BAR_LINE_MS = 120;
 export function startPlaybackController(
   { onChange, jump, continuePlaying, startPlaying, stopPlaying, setSongTime, loopOn: sendLoopOn, loopOff: sendLoopOff, setMetronome, requestCuePoints, renameCuePoint, fadeOut, fadeIn, countOff, fireCue, stopCue, requestClipNames, muteGuide }: ControllerOutput,
   clock: Clock,
-  manifestMeter?: (title: string | null) => number | null,
+  // The set beat of the handoff after the song at `index`, as the build placed it, or null when it is not known.
+  handoffAfter: (songs: readonly Song[], index: number) => number | null = () => null,
 ): PlaybackController {
   let closed = false;
   let live: PlaybackState['live'] = 'not-connected';
@@ -961,9 +962,10 @@ export function startPlaybackController(
   // set builder writes one at each song's handoff, in the next song's meter, then whole bars of it up to
   // that song's first locator (timeline.ts placeSongs, write-set.ts stitch), so the bars are not on a
   // grid from beat 0. In a song they run from its first locator; in a Pad or a Pad Out from its own
-  // start, a handoff; between songs from the song before up to its handoff, which can come after End
-  // when the audio rings on, then from the song after. A meter change inside a song starts a bar too,
-  // which this does not follow, as the controller keeps one meter per song.
+  // start, a handoff; between songs from the handoff the build gives, a bar line of both songs. With none
+  // given it is estimated: from the song before up to the first of its bar lines at or after its End, then
+  // from the song after. A meter change inside a song starts a bar too, which this does not follow, as the
+  // controller keeps one meter per song.
   const barsFrom = (at: number) => {
     const here = now(at);
     const songs = set?.songs ?? [];
@@ -975,22 +977,13 @@ export function startPlaybackController(
     const starts = songs.flatMap((song) => (song.sections[0] ? [{ song, from: song.sections[0].time }] : [])).sort((a, b) => a.from - b.from);
     const previous = starts.findLast(({ from }) => from <= at + EPSILON);
     const next = starts.find(({ from }) => from > at + EPSILON);
-    if (previous && next && previous.song.end !== null) {
-      // The outgoing audio can ring past End. Live changes meter at the handoff, to the one the next song
-      // starts in, so a change of meter says which side of it Live plays on. The song before is in the meter
-      // Live last reported in it. The next song's start is the manifest's to say: Live may have been heard
-      // in a later meter of that song, and one heard in Live's meter now leaves it open too.
-      const bar = barLength();
-      const heard = meters.get(previous.song.number);
-      const outgoing = heard ?? manifestMeter?.(previous.song.title) ?? null;
-      const incoming = manifestMeter?.(next.song.title) ?? null;
-      if (outgoing !== null && outgoing !== bar && (heard !== undefined || incoming === bar)) return next.from;
-      if (outgoing === bar && incoming !== null && incoming !== bar && meters.get(next.song.number) !== bar) return previous.from;
-      // The meters cannot tell: take the first bar line at or after End as the handoff. With one meter in both songs
-      // that matters too, since an odd bar inside the song before moves the handoff off its first locator's bar lines.
-      const step = heard ?? bar;
-      const earliest = previous.from + Math.ceil((previous.song.end - previous.from - EPSILON) / step) * step;
-      if (at + EPSILON < earliest) return previous.from;
+    const index = previous ? songs.indexOf(previous.song) : -1;
+    const built = next && songs[index + 1] === next.song && index !== -1 ? handoffAfter(songs, index) : null;
+    if (built !== null) return built;
+    if (previous && previous.song.end !== null) {
+      const bar = meters.get(previous.song.number) ?? barLength();
+      const handoff = previous.from + Math.ceil((previous.song.end - previous.from - EPSILON) / bar) * bar;
+      if (at + EPSILON < handoff || !next) return previous.from;
     }
     return next?.from ?? previous?.from ?? 0;
   };
