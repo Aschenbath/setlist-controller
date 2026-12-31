@@ -968,11 +968,10 @@ describe("a song whose bar lines Live has moved off beat 0's grid", () => {
     return leader;
   }
 
-  // Song 1 ends at 87, but its audio rings out to 98.75, so the handoff is still 99. The controller learns the two
-  // meters from Live as each song plays, or from the manifest. Live's own reports win over a manifest that still has
-  // song 2 in 2/4.
+  // Song 1 ends at 87, but its audio rings out to 98.75, so the handoff is still 99. The manifest gives the meter each
+  // song starts in, which a stale one has wrong for song 2, and Live reports the meter of a song as it plays.
   const SOURCES = {
-    'both songs played': { played: [2, 1], song2: null },
+    'both songs played, with the manifest': { played: [2, 1], song2: '4/4' },
     'song 1 played, no manifest': { played: [1], song2: null },
     'song 1 played, with the manifest': { played: [1], song2: '4/4' },
     'the manifest alone': { played: [], song2: '4/4' },
@@ -1008,7 +1007,7 @@ describe("a song whose bar lines Live has moved off beat 0's grid", () => {
     return leader;
   }
 
-  it.each(['both songs played', 'song 1 played, with the manifest', 'the manifest alone', 'song 1 played, a stale manifest'] as const)('holds a jump on the outgoing grid through the audio tail (%s)', async (source) => {
+  it.each(['both songs played, with the manifest', 'song 1 played, with the manifest', 'the manifest alone', 'song 1 played, a stale manifest'] as const)('holds a jump on the outgoing grid through the audio tail (%s)', async (source) => {
     // The next 3/4 bar starts at 93, not 91 counted back in threes from song 2.
     const leader = await tapInGap(90.25, 3, source);
     await advance(leader, 1, 91.25);
@@ -1035,10 +1034,13 @@ describe("a song whose bar lines Live has moved off beat 0's grid", () => {
 
   // Both songs are in 4/4, and song 1 has one 2/4 bar, at 40. So its later bar lines are off its first locator's grid
   // by 2 beats, and so is the handoff, at its End on 98. Live's bar lines in the gap are 98, 102, 106 and 110.
+  // Song 2 starts in 4/4 too when it was last heard in 6/8, a change later in the song.
   it.each([
-    { what: 'with the manifest', manifest: true },
-    { what: 'with no manifest', manifest: false },
-  ])('counts from the next song in the same meter when an odd bar moved the handoff ($what)', async ({ manifest }) => {
+    { what: 'with the manifest', manifest: true, heard: false },
+    { what: 'with no manifest', manifest: false, heard: false },
+    { what: 'song 2 last heard in 6/8, with the manifest', manifest: true, heard: true },
+    { what: 'song 2 last heard in 6/8, with no manifest', manifest: false, heard: true },
+  ])('counts from the next song in the same meter when an odd bar moved the handoff ($what)', async ({ manifest, heard }) => {
     const ODD_BAR_SET: CuePoint[] = [
       { name: '1 - Count Off (Song One)', time: 0 },
       { name: '1 - Intro', time: 8 },
@@ -1051,10 +1053,18 @@ describe("a song whose bar lines Live has moved off beat 0's grid", () => {
       { name: '2 - End', time: 162 },
     ];
     const options = manifest ? { setManifest: await writeManifestFile(['Song One', 'Song Two'].map((title) => ({ title, stemsKey: null, meter: '4/4' }))) } : {};
-    rig = await startRig(ODD_BAR_SET, { position: 90, tracks: TRACKS, signatureMarkers: [40, 42, 98] }, options);
+    const start = heard ? { position: 150, signature: { numerator: 6, denominator: 8 } } : { position: 90 };
+    rig = await startRig(ODD_BAR_SET, { ...start, tracks: TRACKS, signatureMarkers: [40, 42, 98] }, options);
     const leader = await rig.connectLeader();
-    await leader.snapshot((snapshot) => at(90)(snapshot) && cuesFound(snapshot));
+    await leader.snapshot((snapshot) => at(start.position)(snapshot) && cuesFound(snapshot));
     await settled();
+    if (heard) {
+      rig.live.setPosition(90);
+      rig.live.setSignature(4, 4);
+      await leader.snapshot(at(90));
+      await settled();
+      rig.clock.advance(METER_SETTLE_MS);
+    }
     rig.live.setPosition(102.5);
     rig.live.setPlaying(true);
     await leader.snapshot((snapshot) => at(102.5)(snapshot) && snapshot.playing);
