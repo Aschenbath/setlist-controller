@@ -185,7 +185,7 @@ describe('the pages that pin the stage status line', () => {
 
 describe("the stage status line's stylesheet", () => {
   const stylesheet = readStylesheet(resolve(import.meta.dirname, '../web/src/styles.css'));
-  const bar: Element = { tag: 'section', classes: ['stage-status', 'sticky', 'stage-status-active'] };
+  const bar: Element = { tag: 'section', classes: ['stage-status', 'stage-status-active'] };
   const onLeader = (...elements: Element[]): Element[] => [{ tag: 'html' }, { tag: 'body' }, { tag: 'div' }, { tag: 'main', classes: ['leader-page'] }, { tag: 'div', classes: ['page-top'] }, ...elements];
 
   it('stays one line tall: nothing wraps, and a long name is cut short', () => {
@@ -199,7 +199,7 @@ describe("the stage status line's stylesheet", () => {
 
   it("says the server is out of reach in the Reconnecting banner's colours", () => {
     const banner = onLeader({ tag: 'p', classes: ['server-lost'] });
-    const lost: Element = { tag: 'section', classes: ['stage-status', 'sticky', 'stage-status-server-lost'] };
+    const lost: Element = { tag: 'section', classes: ['stage-status', 'stage-status-server-lost'] };
     expect(stylesheet.value(onLeader(lost), 'background')).toBe(stylesheet.value(banner, 'background'));
     expect(stylesheet.value(onLeader(lost, { tag: 'span', classes: ['stage-status-message'] }), 'color')).toBe(stylesheet.value(banner, 'color'));
   });
