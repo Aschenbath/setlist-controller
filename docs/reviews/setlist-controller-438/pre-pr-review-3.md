@@ -193,3 +193,18 @@ Give only the stage line's Live warning border its message red. Have the browser
 ## Verdict
 
 0 CRITICAL, 1 HIGH, 2 MEDIUM, 2 LOW. Findings 1-3 block merge. Findings 4 and 5 are follow-ups.
+
+## Remediation — 2026-12-30
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (HIGH) | `b94265a8` need Node 24.3 | red→green: `repro/set-builder.sh` on the lowest version, which is now 24.3.0: set, manifest and summary written, exit 2 with usage for `--bogus` | 0 | proved by execution |
+| 2 (MEDIUM) | `c4e25f6e` check the default run | red→green: `repro/recorder.sh park` and `repro/recorder.sh manual` | 1 | proved by execution |
+| 3 (MEDIUM) | `c4e25f6e` check the 1 s before the follow target | red→green: `repro/recorder.sh follow` | 2, back from `main` | proved by execution |
+| 4 and 5 (LOW) | not fixed | in the end report | 0 | deferred |
+
+## Approach decisions
+
+- The lowest Node version moves to 24.3 in place of a JavaScript entry file. The point of #438 here is less code, and a new entry file would add a file and move the path people run. `import.meta.main` in a `.ts` entry is false on 24.2.0 and true on each 24.x release tried from 24.3.0 to 24.10.0, on 24.16.0 and on 26.3.0.
+- CI keeps the newest 24, so the lowest version was run by hand, once.
+- The time of each packet is returned beside `wire`, so the tests that read `wire` stay as they are.
