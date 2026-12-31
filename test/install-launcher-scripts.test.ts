@@ -20,14 +20,11 @@ const NODE = '/opt/homebrew/bin/node';
 // An install takes 2 to 3 seconds on the dev Mac (2026-12-03), most of it osacompile, and the pruning tests run six.
 describe.skipIf(process.platform !== 'darwin')('the install and uninstall scripts', { timeout: 60_000 }, () => {
   const service = `gui/${process.getuid?.() ?? 0}/${SERVER_JOB_LABEL}`;
-  const oldAgent = (home: string) => join(home, 'Library/LaunchAgents/com.nlvogel.setlist-controller.plist');
   const settings = (home: string) => join(home, 'Library/Application Support/setlist-controller');
   const releases = (home: string) => join(settings(home), 'releases');
   const currentRelease = (home: string) => readlinkSync(join(releases(home), 'current'));
   // Every entry in the releases folder, so a leftover build folder shows too.
   const releaseEntries = async (home: string) => (await readdir(releases(home))).sort();
-  // The one job file from before the choice of connections, which read the server's default connections.json.
-  const oldJob = (home: string) => join(settings(home), 'com.nlvogel.setlist-controller.plist');
   const jobFile = (home: string, connections: string) => join(settings(home), `com.nlvogel.setlist-controller.${connections}.plist`);
   const applet = (home: string) => join(home, 'Applications/Setlist Controller.app');
   const appletText = (home: string) => execFileSync('/usr/bin/osadecompile', [join(applet(home), 'Contents/Resources/Scripts/main.scpt')], { encoding: 'utf8' });
@@ -111,27 +108,24 @@ describe.skipIf(process.platform !== 'darwin')('the install and uninstall script
     return Object.fromEntries(await Promise.all(sorted.map(async (file) => [file, bytes(file) ? await readFile(join(folder, file), 'utf8') : ''] as const)));
   }
 
-  it('removes the old login agent and the old job file, builds the release, writes both job files and the applet, never starts the server, and reuses the release on a second run of the same commit', async ({ onTestFinished }) => {
+  it('stops the running server, builds the release, installs the stage config, writes both job files and the applet, never starts the server, and reuses the release on a second run of the same commit', async ({ onTestFinished }) => {
     const rig = await fakeRig(onTestFinished, 'install-launcher');
     const scratch = await scratchCheckout(rig);
-    // The login agent from before the launcher, installed and loaded.
-    await mkdir(dirname(oldAgent(rig.home)), { recursive: true });
-    await writeFile(oldAgent(rig.home), 'the old agent');
     await writeFile(rig.loaded, '');
-    await mkdir(settings(rig.home), { recursive: true });
-    await writeFile(oldJob(rig.home), 'the old job');
 
     const first = await run(scratch, 'scripts/install-launcher.sh', rig);
 
     expect(first).toEqual(['pnpm install --frozen-lockfile', 'pnpm build', `launchctl print ${service}`, `launchctl bootout ${service}`, `launchctl print ${service}`]);
-    expect(existsSync(oldAgent(rig.home))).toBe(false);
-    expect(existsSync(oldJob(rig.home))).toBe(false);
     expect(existsSync(rig.loaded)).toBe(false);
     expect(currentRelease(rig.home)).toBe(scratch.first);
     // The node the script's shell finds on PATH, a symlink kept as is, so a Homebrew upgrade keeps it working.
     const node = execFileSync('/bin/bash', ['-c', 'command -v node'], { env: rig.env, encoding: 'utf8' }).trim();
     for (const connections of ['production', 'dev'] as const) {
       expect(plistJson(jobFile(rig.home, connections)), connections).toStrictEqual(serverJob({ checkout: scratch.checkout, nodePath: node, home: rig.home, connections }));
+    }
+
+    for (const file of ['connections-production.json', 'connections-dev.json', 'pedal.json']) {
+      expect(readFileSync(join(settings(rig.home), file), 'utf8'), file).toBe(readFileSync(join(REPO_ROOT, 'config', file), 'utf8'));
     }
 
     // osacompile -s: the applet stays open, so its Dock dot shows while the server is up, and its quit handler runs.
@@ -296,18 +290,6 @@ describe.skipIf(process.platform !== 'darwin')('the install and uninstall script
     expect(await releaseEntries(rig.home)).toEqual([...shas.slice(1), 'current'].sort());
   });
 
-  it("replaces connections.json and its Dev targets with the repository's connections-dev.json", async ({ onTestFinished }) => {
-    const rig = await fakeRig(onTestFinished, 'install-launcher');
-    const scratch = await scratchCheckout(rig);
-    await mkdir(settings(rig.home), { recursive: true });
-    await writeFile(join(settings(rig.home), 'connections.json'), '{"targets": {}}');
-
-    await run(scratch, 'scripts/install-launcher.sh', rig);
-
-    expect(existsSync(join(settings(rig.home), 'connections.json'))).toBe(false);
-    expect(readFileSync(join(settings(rig.home), 'connections-dev.json'), 'utf8')).toBe(readFileSync(join(REPO_ROOT, 'config/connections-dev.json'), 'utf8'));
-  });
-
   // The secrets step with a SOPS file under SOPS_ENV_DIR and the fake sops first on PATH, which exports the file's lines.
   async function withSopsFile(rig: FakeRig, scratch: Scratch, text: string) {
     const sops = await fakeSops(dirname(rig.home));
@@ -355,28 +337,6 @@ describe.skipIf(process.platform !== 'darwin')('the install and uninstall script
     expect(await tree(rig.home, (file) => !file.startsWith('Applications/'))).toStrictEqual(before);
   });
 
-  it('stops before it changes anything, naming both paths, when connections.json and connections-dev.json both exist', async ({ onTestFinished }) => {
-    const rig = await fakeRig(onTestFinished, 'install-launcher');
-    const scratch = await scratchCheckout(rig);
-    await mkdir(settings(rig.home), { recursive: true });
-    await writeFile(join(settings(rig.home), 'connections.json'), 'the old default');
-    await writeFile(join(settings(rig.home), 'connections-dev.json'), 'the Dev file');
-    await writeFile(oldJob(rig.home), 'the old job');
-    await writeFile(rig.loaded, '');
-
-    const result = await failedRun(scratch, rig);
-
-    expect(result.status).not.toBe(0);
-    expect(result.stderr).toContain(join(settings(rig.home), 'connections.json'));
-    expect(result.stderr).toContain(join(settings(rig.home), 'connections-dev.json'));
-    // No install, no build and no stop of the running job.
-    expect(result.recorded).toEqual([]);
-    expect(existsSync(rig.loaded)).toBe(true);
-    expect((await readdir(settings(rig.home))).sort()).toEqual(['com.nlvogel.setlist-controller.plist', 'connections-dev.json', 'connections.json']);
-    expect(readFileSync(join(settings(rig.home), 'connections.json'), 'utf8')).toBe('the old default');
-    expect(readFileSync(join(settings(rig.home), 'connections-dev.json'), 'utf8')).toBe('the Dev file');
-  });
-
   // setlist-controller#44: the install ran in a lane worktree, so both job files and the app named it, and once the lane
   // landed and its worktree went, the app could neither start nor stop the server.
   it('refuses to install from a linked git worktree before it changes anything, naming the main checkout, and installs from the main checkout', async ({ onTestFinished }) => {
@@ -414,7 +374,7 @@ describe.skipIf(process.platform !== 'darwin')('the install and uninstall script
     expect(existsSync(settings(rig.home))).toBe(false);
   });
 
-  it('removes the job, the applet, both job files, the releases, the old job file and an old login agent on uninstall, and keeps the logs and the connections files', async ({ onTestFinished }) => {
+  it('removes the job, the applet, both job files and the releases on uninstall, and keeps the logs and the connections files', async ({ onTestFinished }) => {
     const rig = await fakeRig(onTestFinished, 'install-launcher');
     const scratch = await scratchCheckout(rig);
     await run(scratch, 'scripts/install-launcher.sh', rig);
@@ -424,9 +384,6 @@ describe.skipIf(process.platform !== 'darwin')('the install and uninstall script
     const log = serverErrorLogPath(rig.home);
     await writeFile(log, 'an error\n');
     await writeFile(join(settings(rig.home), 'connections-production.json'), '{"targets": {}}');
-    await writeFile(oldJob(rig.home), 'the old job');
-    await mkdir(dirname(oldAgent(rig.home)), { recursive: true });
-    await writeFile(oldAgent(rig.home), 'the old agent');
     await writeFile(rig.loaded, '');
 
     expect(await run(scratch, 'scripts/uninstall-launcher.sh', rig)).toEqual([`launchctl print ${service}`, `launchctl bootout ${service}`, `launchctl print ${service}`]);
@@ -434,8 +391,6 @@ describe.skipIf(process.platform !== 'darwin')('the install and uninstall script
     expect(existsSync(applet(rig.home))).toBe(false);
     expect(jobs.filter((job) => existsSync(job))).toEqual([]);
     expect(existsSync(releases(rig.home))).toBe(false);
-    expect(existsSync(oldJob(rig.home))).toBe(false);
-    expect(existsSync(oldAgent(rig.home))).toBe(false);
     expect(readFileSync(log, 'utf8')).toBe('an error\n');
     expect(readFileSync(join(settings(rig.home), 'connections-production.json'), 'utf8')).toBe('{"targets": {}}');
 

@@ -31,15 +31,6 @@ if [[ "$(sed -n 1p <<<"$GIT_DIRS")" != "$(sed -n 2p <<<"$GIT_DIRS")" ]]; then
   exit 1
 fi
 
-# The server's default connections file from before the choice, which the Dev file replaces. When both exist, only Nick
-# can tell which one holds the Dev targets, so the script stops before it changes anything.
-OLD_CONNECTIONS="$SUPPORT/connections.json"
-DEV_CONNECTIONS="$SUPPORT/connections-dev.json"
-if [[ -e "$OLD_CONNECTIONS" && -e "$DEV_CONNECTIONS" ]]; then
-  echo "Both $OLD_CONNECTIONS and $DEV_CONNECTIONS exist. Keep the Dev targets in $DEV_CONNECTIONS, delete $OLD_CONNECTIONS, and run this again." >&2
-  exit 1
-fi
-
 # Main is the only releasable branch, and the release is HEAD's commit, so a change in the working tree would not be in
 # it. Untracked files count, since a file left out of a commit is a change that would not ship.
 CHANGES="$(git -C "$REPO_ROOT" status --porcelain)"
@@ -86,11 +77,6 @@ fi
 
 # The next open of the app loads a new definition.
 stop_job || true
-rm -f "$OLD_PLIST" "$OLD_JOB_PLIST"
-# After the stop, so no running server reads or writes the file while it moves.
-if [[ -e "$OLD_CONNECTIONS" ]]; then
-  mv "$OLD_CONNECTIONS" "$DEV_CONNECTIONS"
-fi
 
 mkdir -p "$SUPPORT" "$LOGS" "$HOME/Applications"
 "$REPO_ROOT/scripts/install-config.sh" install
