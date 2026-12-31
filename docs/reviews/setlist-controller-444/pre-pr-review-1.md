@@ -81,3 +81,9 @@ Zero new tests, two modified, two removed. No tautologies or removal-only cases 
 ## Verdict
 
 Not ready to open a PR. Finding 1 blocks the third acceptance criterion of #444. No other findings or follow-ups.
+
+## Remediation — 2026-12-30
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `d987681d` drop the sentence on the rename | red→green: `git grep -n -o -F 'connections.json' -- docs/install.md` gives one line before and none after | 0 | proved by execution |
