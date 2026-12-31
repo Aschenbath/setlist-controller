@@ -9,11 +9,11 @@ case "$(uname -s)-$(uname -m)" in
   Linux-x86_64) platform=linux-x64 ;;
   *) exit 2 ;;
 esac
-release=node-v24.2.0-$platform
+release=node-v24.3.0-$platform
 (
   cd "$tmp"
-  curl -fsSLO "https://nodejs.org/dist/v24.2.0/$release.tar.gz"
-  curl -fsSLO https://nodejs.org/dist/v24.2.0/SHASUMS256.txt
+  curl -fsSLO "https://nodejs.org/dist/v24.3.0/$release.tar.gz"
+  curl -fsSLO https://nodejs.org/dist/v24.3.0/SHASUMS256.txt
   grep "  $release.tar.gz$" SHASUMS256.txt | shasum -a 256 -c -
   tar -xzf "$release.tar.gz" "$release/bin/node"
 )
@@ -27,7 +27,7 @@ node --input-type=module -e '
   await prepareGoldenLibrary(process.argv[1]);
 ' "$tmp"
 export PATH="$tmp/$release/bin:$PATH"
-test "$(node -v)" = v24.2.0
+test "$(node -v)" = v24.3.0
 node -v
 code=0
 pnpm --silent build-set grace --date 2026-10-18 --library "$tmp/library" --output-root "$tmp/Sets" \

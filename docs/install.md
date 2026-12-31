@@ -2,7 +2,7 @@
 
 These are the one-time steps that make the setlist server simply be there on a Sunday: Live talks OSC through AbletonOSC, Live jumps on the bar, the iPad and the phones find the laptop on the stage router, and one app, Setlist Controller, starts and stops the server. Do them in order on the playback Mac.
 
-You need Node 24.2 or later, pnpm, Ableton Live 12, and a clone of this repository in a folder that will not move, such as `~/setlist-controller`.
+You need Node 24.3 or later, pnpm, Ableton Live 12, and a clone of this repository in a folder that will not move, such as `~/setlist-controller`.
 
 ## 1. AbletonOSC as a Live control surface
 
