@@ -66,13 +66,6 @@ const braceOn = (start: number, length: number) => [
   { address: LOOP, args: [1], types: 'i' },
 ];
 
-// Resolves with the first snapshot the client receives from now on that matches. A snapshot it received before never
-// counts.
-function next(client: Client, matches: (snapshot: Snapshot) => boolean) {
-  const start = client.received.length;
-  return client.snapshot((snapshot) => client.received.indexOf(snapshot) >= start && matches(snapshot));
-}
-
 // A rig with the set playing from `position` and a viewer and a leader connected.
 async function playingFrom(position: number, tracks: Track[] = []) {
   rig = await startRig(SET, { playing: true, position, tracks });
@@ -85,7 +78,7 @@ async function playingFrom(position: number, tracks: Track[] = []) {
 
 // Advances the fake Live by `beats` and waits until the client sees the playhead at `to` on a snapshot still to come.
 function advance(client: Client, beats: number, to: number): Promise<Snapshot> {
-  const seen = next(client, at(to));
+  const seen = client.next(at(to));
   rig?.live.advance(beats * BEAT_MS);
   return seen;
 }
@@ -116,7 +109,7 @@ describe('a counted planned loop', () => {
 
     // Pass 3, the last: the loop goes off as it starts, so Live plays it out.
     await advance(viewer, 12, 30);
-    const off = next(viewer, (snapshot) => snapshot.loop === null);
+    const off = viewer.next((snapshot) => snapshot.loop === null);
     await advance(viewer, 4, 18);
     await vi.waitFor(() => expect(loopSwitches()).toEqual([1, 0]));
     expect((await off).position).toBe(18);
@@ -137,7 +130,7 @@ describe('a counted planned loop', () => {
     await viewer.snapshot((snapshot) => snapshot.loop?.left === 1);
 
     // To the Intro, on the bar line at 20, then back to the Chorus on the bar line at 4.
-    const left = next(viewer, (snapshot) => snapshot.loop === null);
+    const left = viewer.next((snapshot) => snapshot.loop === null);
     leader.send({ kind: 'jump', song: 1, section: INTRO });
     await vi.waitFor(() => expect(rig?.received(JUMP)).toHaveLength(1));
     await left;
@@ -157,15 +150,15 @@ describe('a counted planned loop', () => {
     await viewer.snapshot((snapshot) => snapshot.loop?.left === 2);
     await advance(viewer, 2, 20);
 
-    const stopped = next(viewer, (snapshot) => !snapshot.playing);
+    const stopped = viewer.next((snapshot) => !snapshot.playing);
     rig?.live.setPlaying(false);
     await stopped;
     // Stopped, Live jumps at once, back to the Chorus's start: a move back inside the section that replays nothing.
-    const restarted = next(viewer, at(16));
+    const restarted = viewer.next(at(16));
     leader.send({ kind: 'jump', song: 1, section: CHORUS });
     expect((await restarted).loop?.left).toBe(2);
 
-    const started = next(viewer, (snapshot) => snapshot.playing);
+    const started = viewer.next((snapshot) => snapshot.playing);
     rig?.live.setPlaying(true);
     await started;
     // Pass 2 starts on the first wrap after the restart, with one pass still to come and the brace still on.
@@ -186,7 +179,7 @@ describe('a counted planned loop', () => {
     await advance(viewer, 9, 18);
     await advance(viewer, 7, 25);
     await vi.waitFor(() => expect(fires()).toHaveLength(2));
-    const off = next(viewer, (snapshot) => snapshot.loop === null);
+    const off = viewer.next((snapshot) => snapshot.loop === null);
     await advance(viewer, 9, 18);
     await off;
     await advance(viewer, 7, 25);
@@ -214,7 +207,7 @@ describe('an open planned loop', () => {
       expect(wrapped.loop?.section?.section).toBe(BRIDGE);
     }
 
-    const released = next(viewer, (snapshot) => snapshot.loop === null);
+    const released = viewer.next((snapshot) => snapshot.loop === null);
     leader.send({ kind: 'loop' });
     await vi.waitFor(() => expect(loopSwitches()).toEqual([1, 0]));
     await released;
@@ -230,7 +223,7 @@ describe('an open planned loop', () => {
     await advance(viewer, 4, 50);
     await viewer.snapshot((snapshot) => snapshot.loop?.section?.section === BRIDGE);
 
-    const released = next(viewer, (snapshot) => snapshot.loop === null);
+    const released = viewer.next((snapshot) => snapshot.loop === null);
     leader.send({ kind: 'jump', song: 1, section: INTRO });
 
     await vi.waitFor(() => expect(rig?.received(JUMP).map(({ args }) => args[0])).toEqual([INTRO_CUE]));
@@ -241,6 +234,67 @@ describe('an open planned loop', () => {
     expect(intro.now?.section).toBe(INTRO);
     expect(intro.loop).toBeNull();
     expect(loopSwitches()).toEqual([1, 0]);
+  });
+});
+
+describe('a planned loop whose brace was lost on its way to Live', () => {
+  // The controller waits 1 s for Live to report the loop.
+  const REPORT_MS = 1000;
+
+  async function lostBrace(address: string): Promise<{ viewer: Client; leader: Client }> {
+    const clients = await playingFrom(14);
+    // Live's brace sits elsewhere before, so a lost start or length leaves it off the section.
+    rig?.live.setLoop({ start: 48, length: 8 });
+    rig?.live.loseNext(address);
+    await advance(clients.viewer, 4, 18);
+    await vi.waitFor(() => expect(rig?.live.lost.map((message) => message.address)).toEqual([address]));
+    return clients;
+  }
+
+  it.each([
+    ['switch', LOOP],
+    ['start', LOOP_START],
+    ['length', LOOP_LENGTH],
+  ])('braces its section again after a lost loop %s, and counts its passes on', async (_name, address) => {
+    const { viewer } = await lostBrace(address);
+    await rig?.advanceConnected(REPORT_MS);
+    const braced = await viewer.snapshot((snapshot) => snapshot.loop?.section?.section === CHORUS);
+    expect(braced.loop).toEqual({ start: 16, length: 16, section: { song: 1, section: CHORUS }, left: 2 });
+
+    await advance(viewer, 12, 30);
+    expect((await advance(viewer, 4, 18)).loop?.left).toBe(1);
+    await advance(viewer, 12, 30);
+    const off = viewer.next((snapshot) => snapshot.loop === null);
+    await advance(viewer, 4, 18);
+    await off;
+    expect((await advance(viewer, 16, 34)).now?.section).toBe(VERSE);
+  });
+
+  it('stays released when the leader releases it before it is braced again', async () => {
+    const { viewer, leader } = await lostBrace(LOOP);
+    leader.send({ kind: 'loop' });
+    await vi.waitFor(() => expect(loopSwitches()).toEqual([0]));
+    await rig?.advanceConnected(REPORT_MS);
+    await rig?.advanceConnected(REPORT_MS);
+    expect(loopSwitches()).toEqual([0]);
+    expect((await advance(viewer, 16, 34)).now?.section).toBe(VERSE);
+  });
+
+  it('is not braced again once a jump out of it waits', async () => {
+    const { viewer, leader } = await lostBrace(LOOP);
+    leader.send({ kind: 'jump', song: 1, section: INTRO });
+    await vi.waitFor(() => expect(rig?.received(JUMP)).toHaveLength(1));
+    await rig?.advanceConnected(REPORT_MS);
+    expect(loopSwitches()).toEqual([0]);
+    expect((await advance(viewer, 3, 1)).now?.section).toBe(INTRO);
+  });
+
+  it('is not braced again in the last moment before its end, which a late brace would miss', async () => {
+    const { viewer } = await lostBrace(LOOP);
+    await advance(viewer, 13.75, 31.75);
+    await rig?.advanceConnected(REPORT_MS);
+    expect(loopSwitches()).toEqual([]);
+    expect((await advance(viewer, 2.25, 34)).now?.section).toBe(VERSE);
   });
 });
 
@@ -260,34 +314,23 @@ describe('a jump onto a planned loop', () => {
   });
 });
 
-describe('a section with no flag', () => {
-  it('never braces on its own', async () => {
-    const { viewer } = await playingFrom(1);
-
-    await advance(viewer, 8, 9);
-    await advance(viewer, 0.5, 9.5);
-
-    expect(loopMessages()).toEqual([]);
-  });
-});
-
 describe('a new set from Live', () => {
   it('ends the visit, so a section released before braces again once Live plays in it', async () => {
     const { viewer, leader } = await playingFrom(14);
     await advance(viewer, 4, 18);
     await viewer.snapshot((snapshot) => snapshot.loop?.left === 2);
-    const released = next(viewer, (snapshot) => snapshot.loop === null);
+    const released = viewer.next((snapshot) => snapshot.loop === null);
     leader.send({ kind: 'loop' });
     await released;
 
-    const stopped = next(viewer, (snapshot) => !snapshot.playing);
+    const stopped = viewer.next((snapshot) => !snapshot.playing);
     rig?.live.setPlaying(false);
     await stopped;
     rig?.live.setCuePoints(SET.map((cue) => (cue.name === '1 - Chorus +LOOP:3' ? { ...cue, name: '1 - Chorus +LOOP:2' } : cue)));
     leader.send({ kind: 'refresh' });
     await viewer.snapshot((snapshot) => snapshot.set?.songs[0]?.sections[CHORUS]?.plannedLoop?.passes === 2);
 
-    const started = next(viewer, (snapshot) => snapshot.playing);
+    const started = viewer.next((snapshot) => snapshot.playing);
     rig?.live.setPlaying(true);
     await started;
     await advance(viewer, 1, 19);

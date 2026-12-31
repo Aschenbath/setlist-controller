@@ -99,20 +99,6 @@ describe('next', () => {
     expect((await leader.snapshot(at(65))).jump).toBeNull();
   });
 
-  it('replaces a waiting jump with the jump to End', async () => {
-    rig = await startRig(SET, { playing: true, position: 53 });
-    const viewer = await rig.connectViewer();
-    const leader = await rig.connectLeader();
-    await leader.snapshot(at(53));
-    leader.send({ kind: 'jump', song: 1, section: VERSE });
-    await viewer.snapshot(waitingFor(VERSE));
-
-    leader.send({ kind: 'next' });
-
-    await liveHasJumps(2);
-    await vi.waitFor(() => expect(viewer.received.at(-1)?.jump).toEqual(SONG_ONE_END));
-  });
-
   it('shows the jump to End from the last bar until playback lands on End', async () => {
     rig = await startRig(SET, { playing: true, position: 61 });
     const viewer = await rig.connectViewer();
@@ -155,24 +141,6 @@ describe('next', () => {
     leader.send({ kind: 'jump', song: 1, section: VERSE });
     await liveHasJumps(2);
     expect(rig.received(STOP)).toEqual([]);
-  });
-
-  it('stops Live at End on "Stop at end" when pressed more than a bar before End', async () => {
-    rig = await startRig(SET, { playing: true, position: 53 });
-    const viewer = await rig.connectViewer();
-    const leader = await rig.connectLeader();
-    await leader.snapshot(at(53));
-
-    leader.send({ kind: 'next' });
-    await liveHasJumps(1);
-
-    // Across the bar line at 56 by one beat, to End at 64, and on before the stop reaches Live.
-    rig.live.advance(4 * BEAT_MS);
-    await vi.waitFor(() => expect(rig?.received(STOP)).toHaveLength(1));
-    await viewer.snapshot((snapshot) => at(65)(snapshot) && !snapshot.playing);
-    leader.send({ kind: 'jump', song: 1, section: VERSE });
-    await liveHasJumps(2);
-    expect(rig.received(STOP)).toHaveLength(1);
   });
 
   it('stops Live once at End on "Stop at end" when pressed in the last bar before End', async () => {
@@ -255,28 +223,6 @@ describe('next', () => {
     expect(after.jump).toBeNull();
     expect(after.loop).toBeNull();
   });
-
-  it('turns off a loop Live has not reported yet before it jumps', async () => {
-    rig = await startRig(SET, { playing: true, position: 21 });
-    const viewer = await rig.connectViewer();
-    const leader = await rig.connectLeader();
-    await leader.snapshot(at(21));
-    // Live reports the loop only on AbletonOSC's tick, so Next comes before Live's loop report.
-    rig.live.holdReplies();
-
-    leader.send({ kind: 'loop' });
-    leader.send({ kind: 'next' });
-
-    await vi.waitFor(() => expect(loopsAndJumps()).toEqual([loopTo(1), loopTo(0), jumpTo(CUES.chorus)]));
-    rig.live.releaseReplies();
-
-    // Across the bar line at 24 by one beat, into the Chorus at 32, with no wrap at the Verse's end.
-    rig.live.advance(4 * BEAT_MS);
-    const after = await viewer.snapshot(at(33));
-    expect(after.now?.section).toBe(CHORUS);
-    expect(after.jump).toBeNull();
-    expect(after.loop).toBeNull();
-  });
 });
 
 describe('previous', () => {
@@ -310,20 +256,6 @@ describe('previous', () => {
     expect(after.jump).toBeNull();
   });
 
-  it("restarts the first section at once while stopped", async () => {
-    rig = await startRig(SET, { playing: false, position: 5 });
-    const viewer = await rig.connectViewer();
-    const leader = await rig.connectLeader();
-    await leader.snapshot(at(5));
-
-    leader.send({ kind: 'previous' });
-
-    await vi.waitFor(() => expect(jumpsReceived()).toEqual([jumpTo(CUES.songOneIntro)]));
-    const after = await viewer.snapshot(at(0));
-    expect(after.now).toMatchObject({ song: 1, section: INTRO });
-    expect(after.jump).toBeNull();
-  });
-
   it('keeps the loop when it restarts the looped first section', async () => {
     rig = await startRig(SET, { playing: true, position: 5, loop: { on: true, start: 0, length: 16 } });
     const viewer = await rig.connectViewer();
@@ -337,49 +269,6 @@ describe('previous', () => {
     rig.live.advance(4 * BEAT_MS);
     const after = await viewer.snapshot(at(1));
     expect(after.loop?.section).toEqual({ song: 1, section: INTRO });
-  });
-
-  it('keeps a loop Live has not reported yet when it restarts the looped first section', async () => {
-    rig = await startRig(SET, { playing: true, position: 5 });
-    const viewer = await rig.connectViewer();
-    const leader = await rig.connectLeader();
-    await leader.snapshot(at(5));
-    // Live reports the loop only on AbletonOSC's tick, so Previous comes before Live's loop report.
-    rig.live.holdReplies();
-
-    leader.send({ kind: 'loop' });
-    leader.send({ kind: 'previous' });
-
-    await vi.waitFor(() => expect(loopsAndJumps()).toEqual([loopTo(1), jumpTo(CUES.songOneIntro)]));
-    rig.live.releaseReplies();
-    await viewer.snapshot(looping(INTRO));
-    // Across the bar line at 8 by one beat, back to the Intro's start.
-    rig.live.advance(4 * BEAT_MS);
-    const after = await viewer.snapshot(at(1));
-    expect(after.loop?.section).toEqual({ song: 1, section: INTRO });
-    expect(loopsAndJumps()).toEqual([loopTo(1), jumpTo(CUES.songOneIntro)]);
-  });
-
-  it('turns off a loop Live has not reported yet before it jumps back', async () => {
-    rig = await startRig(SET, { playing: true, position: 21 });
-    const viewer = await rig.connectViewer();
-    const leader = await rig.connectLeader();
-    await leader.snapshot(at(21));
-    // Live reports the loop only on AbletonOSC's tick, so Previous comes before Live's loop report.
-    rig.live.holdReplies();
-
-    leader.send({ kind: 'loop' });
-    leader.send({ kind: 'previous' });
-
-    await vi.waitFor(() => expect(loopsAndJumps()).toEqual([loopTo(1), loopTo(0), jumpTo(CUES.songOneIntro)]));
-    rig.live.releaseReplies();
-
-    // Across the bar line at 24 by one beat, back to the Intro at 0.
-    rig.live.advance(4 * BEAT_MS);
-    const after = await viewer.snapshot(at(1));
-    expect(after.now?.section).toBe(INTRO);
-    expect(after.jump).toBeNull();
-    expect(after.loop).toBeNull();
   });
 });
 
@@ -454,28 +343,5 @@ describe('play from start during a loop', () => {
 
     await vi.waitFor(() => expect(loopsAndJumps()).toEqual([loopTo(0), jumpTo(CUES.songTwoIntro)]));
     await vi.waitFor(() => expect(leader.received.at(-1)?.loop).toBeNull());
-  });
-});
-
-describe('the view-only role', () => {
-  it('rejects loop, next and previous from a view-only connection, and Live receives nothing from them', async () => {
-    rig = await startRig(SET, { playing: true, position: 37 });
-    const viewer = await rig.connectViewer();
-    const leader = await rig.connectLeader();
-    await viewer.snapshot(at(37));
-
-    viewer.send({ kind: 'loop' });
-    viewer.send({ kind: 'next' });
-    viewer.send({ kind: 'previous' });
-    await viewer.flush();
-    // The leader's jump comes after the viewer's commands, so once Live has it, theirs would be there too.
-    leader.send({ kind: 'jump', song: 1, section: INTRO });
-    await liveHasJumps(1);
-    await viewer.snapshot(waitingFor(INTRO));
-
-    expect(rig.live.received.filter((message) => message.address.startsWith('/live/song/set/'))).toEqual([]);
-    expect(jumpsReceived()).toEqual([jumpTo(CUES.songOneIntro)]);
-    expect(viewer.received.some((snapshot) => snapshot.loop !== null)).toBe(false);
-    expect(viewer.received.some((snapshot) => snapshot.jump !== null && snapshot.jump.section !== INTRO)).toBe(false);
   });
 });

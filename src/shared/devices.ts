@@ -1,3 +1,4 @@
+import { readObject } from './read-object.ts';
 import type { Role } from './routes.ts';
 
 // Every page but the setup screen introduces itself to the hub on each socket it opens, and again when
@@ -50,14 +51,9 @@ export type Device = {
 // spaces is no name, since the device's row would show blank. A dismissed list the hub cannot read is
 // none, so the device still lists.
 export function parseHello(data: unknown): DeviceHello | null {
-  let value: unknown;
-  try {
-    value = JSON.parse(String(data));
-  } catch {
-    return null;
-  }
-  if (typeof value !== 'object' || value === null) return null;
-  const { kind, client, name, battery, dismissed } = value as Record<string, unknown>;
+  const value = readObject(data);
+  if (!value) return null;
+  const { kind, client, name, battery, dismissed } = value;
   if (kind !== 'hello' || !isClientId(client) || typeof name !== 'string') return null;
   const trimmed = name.trim().slice(0, MAX_DEVICE_NAME).trim();
   if (trimmed === '') return null;

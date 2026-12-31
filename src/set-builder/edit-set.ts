@@ -1,16 +1,21 @@
 import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { readAls } from './als.ts';
-import { buildSet, setFolder, setName, type SongSummary, type Transition, type Transposition } from './build-set.ts';
+import type { SetManifest } from '../shared/set-manifest.ts';
+import { readAls, type AlsDocument } from './als.ts';
+import { buildSet, setFolder, setName, type SongOrders, type SongSummary, type Transition, type Transposition } from './build-set.ts';
+import type { Voice } from './cue-voice.ts';
 import { EOS_LIMITS, type EosLimits } from './eos.ts';
 import { listed, matchSongs, songFolders, unreadableLibrary, type LibraryFolders } from './library.ts';
 import { lightsStep } from './lights.ts';
+import { orderWarnings } from './order-lines.ts';
 import { extractLiveEdits } from './live-edits.ts';
 import { PROPRESENTER_AGAIN_MS, PROPRESENTER_TIMEOUT_MS } from './propresenter.ts';
 import { isKey, KEY_GRAMMAR, sameKey, songFolderParts, songNoteKey } from './pads.ts';
-import { readRecipe, readStemMapParts, updateRecipe, type RecipeSong, type RecipeSongChart, type SetRecipe, type StemMapParts } from './recipe.ts';
+import { sameName } from './name-rule.ts';
+import { oneLine, readRecipe, readStemMapParts, updateRecipe, type RecipeSong, type SetRecipe, type StemMapParts } from './recipe.ts';
+import { remakeCues } from './remake-cues.ts';
 import { readKey } from '../shared/transpose.ts';
-import { buildManifest, writeSetManifest } from './set-manifest.ts';
+import { buildManifest, writeJsonAtomic } from './set-manifest.ts';
 import { songTitle } from './song.ts';
 import { padAfterLast } from './timeline.ts';
 
@@ -28,14 +33,17 @@ export const EDIT_USAGE = `Usage:
   pnpm build-set edit [<set folder>] [--date YYYY-MM-DD] [--output-root <folder>] --swap <song> <replacement>
   pnpm build-set edit [<set folder>] [--date YYYY-MM-DD] [--output-root <folder>] --add <song> [--at <pos>]
   pnpm build-set edit [<set folder>] [--date YYYY-MM-DD] [--output-root <folder>] --drop <song>
-  pnpm build-set edit [<set folder>] [--date YYYY-MM-DD] [--output-root <folder>] --key <song> <new key> [--up | --down]`;
+  pnpm build-set edit [<set folder>] [--date YYYY-MM-DD] [--output-root <folder>] --key <song> <new key> [--up | --down]
+  pnpm build-set edit [<set folder>] [--date YYYY-MM-DD] [--output-root <folder>] --cues`;
 
 export type EditAction =
   | { kind: 'swap'; song: string; replacement: string }
   | { kind: 'add'; song: string; at?: number }
   | { kind: 'drop'; song: string }
   // `direction` forces a pitch shift up or down; the shortest shift, from 6 down to 5 up, by default.
-  | { kind: 'key'; song: string; key: string; direction?: ShiftDirection };
+  | { kind: 'key'; song: string; key: string; direction?: ShiftDirection }
+  // Changes no song: makes the spoken cues again from the saved locators (remake-cues.ts).
+  | { kind: 'cues' };
 
 // The way --up or --down forces a --key pitch shift.
 export type ShiftDirection = 'up' | 'down';
@@ -46,6 +54,10 @@ export type EditOptions = {
   limits?: EosLimits;
   proPresenterTimeoutMs?: number;
   proPresenterAgainMs?: number;
+  lightsPicks?: string | undefined;
+  lightsConfigPath?: string | undefined;
+  // What speaks the spoken cues: macOS `say` by default.
+  voice?: Voice;
 };
 
 export type EditResult =
@@ -103,12 +115,16 @@ export async function editSet(options: EditOptions): Promise<EditResult> {
     return { ok: false, problems: [`Existing set file ${existingAlsPath} was not found.`] };
   }
 
+  let set: AlsDocument;
   let liveEdits;
   try {
-    liveEdits = extractLiveEdits(await readAls(existingAlsPath));
+    set = await readAls(existingAlsPath);
+    liveEdits = extractLiveEdits(set);
   } catch (error) {
     return { ok: false, problems: [`Existing set file ${existingAlsPath} cannot be read: ${oneLine(error)}`] };
   }
+
+  if (options.action.kind === 'cues') return editCues(set, recipe, { folder, setPath: existingAlsPath, name, voice: options.voice });
 
   const planned = await planEdit(recipe, options.action);
   if (!planned.ok) return { ok: false, problems: planned.problems };
@@ -124,9 +140,10 @@ export async function editSet(options: EditOptions): Promise<EditResult> {
   }
 
   const outputRoot = dirname(folder);
-  const charts: (RecipeSongChart | undefined)[] = planned.songs.map((song) =>
-    song.chartText === undefined ? undefined : { ...(song.chartKey === undefined ? {} : { chartKey: song.chartKey }), chartText: song.chartText },
-  );
+
+  // Each song's order as the plan build read it. The new recipe records every one, but an untouched song keeps the flags
+  // Live saved: its order flags only a section the old set never held, one an overlap this edit takes away had cut.
+  const orders: SongOrders = Object.fromEntries(planned.songs.flatMap(({ order }, index) => (order === undefined ? [] : [[index + 1, order]])));
 
   const built = await buildSet({
     library: recipe.library,
@@ -140,33 +157,30 @@ export async function editSet(options: EditOptions): Promise<EditResult> {
     replace: true,
     carryOver: true,
     transitions: planned.transitions,
+    orders,
     pads: recipe.pads,
-    recipe: {
-      ...(recipe.stemMapPath === undefined ? {} : { stemMapPath: recipe.stemMapPath }),
-      ...(recipe.setManifest === undefined ? {} : { setManifest: recipe.setManifest }),
-      ...(recipe.showFolder === undefined ? {} : { showFolder: recipe.showFolder }),
-      ...(recipe.plan === undefined ? {} : { plan: recipe.plan }),
-      ...(recipe.lights === undefined ? {} : { lights: recipe.lights }),
-      charts,
-    },
+    ...(options.voice === undefined ? {} : { voice: options.voice }),
+    recipe: { ...recipe, charts: planned.songs },
     liveEdits: {
       edits: liveEdits,
       untouched: planned.untouched,
       boundary: planned.boundary,
+      uncut: new Map(
+        [...planned.untouched].flatMap(([next, old]) => {
+          const cut = overlapAfter(recipe, old);
+          return cut !== undefined && overlapAfter(planned, next) === undefined ? [[next, cut] as const] : [];
+        }),
+      ),
       oldStarts: new Map(recipe.songs.map((song, index) => [index + 1, song.start])),
     },
   });
 
   if (!built.ok) return { ok: false, problems: built.problems };
+  // The lines and warnings of an order go with a song built from the library alone: an untouched song holds what Live
+  // saved, which its order may no longer say.
+  const songs = built.songs.map((song, index) => (planned.untouched.has(index + 1) ? withoutOrder(song) : song));
 
-  let manifestProblem: string | undefined;
-  if (recipe.setManifest !== undefined) {
-    const manifest = buildManifest(built.songs, charts, built.durations);
-    const err = await writeSetManifest(recipe.setManifest, manifest).then(() => undefined, oneLine);
-    if (err !== undefined) {
-      manifestProblem = `The set is updated, but the set manifest ${recipe.setManifest} cannot be written: ${err}. The chart view still shows the last manifest's charts.`;
-    }
-  }
+  const manifestProblem = await writeManifest(recipe, buildManifest(built.songs, planned.songs, built.durations));
 
   let lightsLines: string[] = [];
   let lightsProblem: string | undefined;
@@ -181,12 +195,15 @@ export async function editSet(options: EditOptions): Promise<EditResult> {
       proPresenterAgainMs: options.proPresenterAgainMs ?? PROPRESENTER_AGAIN_MS,
       playlist: recipe.lights.playlist,
       previousTitles: recipe.lights.labelled ?? recipe.songs.map((song) => song.title),
+      templateColours: recipe.lights.templateColours,
+      lightsPicks: options.lightsPicks,
+      lightsConfigPath: options.lightsConfigPath,
     });
     lightsLines = run.lines;
     lightsProblem = run.problem;
     if (run.problem === undefined) {
-      const { labelled } = run;
-      lightsProblem = await updateRecipe(folder, (next) => (next.lights === undefined ? next : { ...next, lights: { ...next.lights, labelled } })).then(
+      const { labelled, templateColours } = run;
+      lightsProblem = await updateRecipe(folder, (next) => (next.lights === undefined ? next : { ...next, lights: { ...next.lights, labelled, templateColours } })).then(
         () => undefined,
         (error: unknown) => `${LIGHTS_UNRECORDED} ${oneLine(error)}`,
       );
@@ -197,12 +214,45 @@ export async function editSet(options: EditOptions): Promise<EditResult> {
     ok: true,
     date: recipe.date,
     setPath: built.setPath,
-    songs: built.songs,
-    warnings: planned.warnings,
+    songs,
+    warnings: [...planned.warnings, ...orderWarnings(planned.songs, songs, songs.map((_, index) => index + 1))],
     lightsLines,
     ...(lightsProblem === undefined ? {} : { lightsProblem }),
     ...(manifestProblem === undefined ? {} : { manifestProblem }),
   };
+}
+
+// The set manifest the recipe names, written; the problem when it cannot be.
+async function writeManifest(recipe: SetRecipe, manifest: SetManifest): Promise<string | undefined> {
+  if (recipe.setManifest === undefined) return undefined;
+  const err = await writeJsonAtomic(recipe.setManifest, manifest).then(() => undefined, oneLine);
+  if (err === undefined) return undefined;
+  return `The set is updated, but the set manifest ${recipe.setManifest} cannot be written: ${err}. The chart view still shows the last manifest's charts.`;
+}
+
+// --cues: the spoken cues made again (remakeCues), and the set manifest written with how long each song's sections play
+// now. No song changes, so the recipe and the Eos cues stay as they are.
+async function editCues(set: AlsDocument, recipe: SetRecipe, place: { folder: string; setPath: string; name: string; voice: Voice | undefined }): Promise<EditResult> {
+  const made = await remakeCues(set, { ...place, library: recipe.library });
+  if (!made.ok) return { ok: false, problems: [made.problem] };
+  // A song starts where Live holds it now; where the build put it, only for a song with no locator left.
+  const songs = recipe.songs.map((song, index) => ({ ...song, meter: made.meterAt(made.starts.get(index + 1) ?? song.start) }));
+  const manifestProblem = await writeManifest(recipe, buildManifest(songs, recipe.songs, songs.map((_, index) => made.durations.get(index + 1))));
+  return {
+    ok: true,
+    date: recipe.date,
+    setPath: place.setPath,
+    songs: [],
+    warnings: [`Made ${made.count} spoken ${made.count === 1 ? 'cue' : 'cues'} again from the locators saved in Live. No song changed.`],
+    lightsLines: [],
+    ...(manifestProblem === undefined ? {} : { manifestProblem }),
+  };
+}
+
+function withoutOrder(song: SongSummary): SongSummary {
+  const rest = { ...song };
+  for (const key of ['order', 'loops', 'skips', 'jumps', 'orderWarnings'] as const) delete rest[key];
+  return rest;
 }
 
 type PlannedEdit = {
@@ -214,7 +264,12 @@ type PlannedEdit = {
   warnings: string[];
 };
 
-async function planEdit(recipe: SetRecipe, action: EditAction): Promise<{ ok: true } & PlannedEdit | { ok: false; problems: string[] }> {
+// The untouched map of an edit whose `next` songs hold the old entry of every song it leaves alone.
+function untouchedSongs(old: Omit<RecipeSong, 'start'>[], next: Omit<RecipeSong, 'start'>[]): Map<number, number> {
+  return new Map(next.flatMap((song, index) => (old.includes(song) ? [[index + 1, old.indexOf(song) + 1] as const] : [])));
+}
+
+async function planEdit(recipe: SetRecipe, action: Exclude<EditAction, { kind: 'cues' }>): Promise<{ ok: true } & PlannedEdit | { ok: false; problems: string[] }> {
   const { songs, transitions } = recipe;
 
   if (action.kind === 'swap') {
@@ -225,16 +280,20 @@ async function planEdit(recipe: SetRecipe, action: EditAction): Promise<{ ok: tr
     const [replacement] = matched.matches;
     if (!replacement || !replacement.ok) return { ok: false, problems: [replacement?.problem ?? `"${action.replacement}" matched no song.`] };
     const nextSongs = songs.map((song, index) => (index + 1 === target.position ? { folder: replacement.folder, title: songTitle(replacement.folder) } : song));
-    const untouched = new Map<number, number>();
-    for (let position = 1; position <= songs.length; position++) {
-      if (position !== target.position) untouched.set(position, position);
-    }
     const nextTransitions = { ...transitions };
+    const old = songs[target.position - 1]!;
+    // The section an overlap names is the old song's: another song overlaps from its Ending.
+    const overlap = nextTransitions[target.position];
+    const named = overlap?.type === 'overlap' && !sameName(old.title, songTitle(replacement.folder)) ? overlap.from : undefined;
+    if (named !== undefined) nextTransitions[target.position] = { type: 'overlap' };
     const warnings =
-      replacement.folder === songs[target.position - 1]!.folder
+      replacement.folder === old.folder
         ? [`Song ${target.position} is rebuilt from ${replacement.folder} in the library, so its locators and clip gains start as the library has them.`]
-        : padKeyWarnings(nextTransitions, nextSongs, target.position, true);
-    return { ok: true, songs: nextSongs, transitions: nextTransitions, untouched, boundary: boundaryBefore(target.position, { transitions, count: songs.length }, { transitions: nextTransitions, count: nextSongs.length }), warnings };
+        : [
+            ...(named === undefined ? [] : [`The overlap after song ${target.position} started on ${named} of ${old.title}, and now starts on the Ending of ${songTitle(replacement.folder)}.`]),
+            ...padKeyWarnings(nextTransitions, nextSongs, target.position, true),
+          ];
+    return { ok: true, songs: nextSongs, transitions: nextTransitions, untouched: untouchedSongs(songs, nextSongs), boundary: boundaryBefore(target.position, { transitions, count: songs.length }, { transitions: nextTransitions, count: nextSongs.length }), warnings };
   }
 
   if (action.kind === 'add') {
@@ -253,11 +312,7 @@ async function planEdit(recipe: SetRecipe, action: EditAction): Promise<{ ok: tr
       const position = Number(key);
       nextTransitions[position >= at ? position + 1 : position] = transition;
     }
-    const untouched = new Map<number, number>();
-    for (let oldPos = 1; oldPos <= songs.length; oldPos++) {
-      untouched.set(oldPos >= at ? oldPos + 1 : oldPos, oldPos);
-    }
-    return { ok: true, songs: nextSongs, transitions: nextTransitions, untouched, boundary: boundaryBefore(at, { transitions, count: songs.length }, { transitions: nextTransitions, count: nextSongs.length }), warnings: padKeyWarnings(nextTransitions, nextSongs, at) };
+    return { ok: true, songs: nextSongs, transitions: nextTransitions, untouched: untouchedSongs(songs, nextSongs), boundary: boundaryBefore(at, { transitions, count: songs.length }, { transitions: nextTransitions, count: nextSongs.length }), warnings: padKeyWarnings(nextTransitions, nextSongs, at) };
   }
 
   if (action.kind === 'key') return planKey(recipe, action);
@@ -278,16 +333,11 @@ async function planEdit(recipe: SetRecipe, action: EditAction): Promise<{ ok: tr
     if (nextPos === nextSongs.length && transition.type !== 'pad') continue;
     nextTransitions[nextPos] = transition;
   }
-  const untouched = new Map<number, number>();
-  for (let oldPos = 1; oldPos <= songs.length; oldPos++) {
-    if (oldPos === target.position) continue;
-    untouched.set(oldPos > target.position ? oldPos - 1 : oldPos, oldPos);
-  }
   return {
     ok: true,
     songs: nextSongs,
     transitions: nextTransitions,
-    untouched,
+    untouched: untouchedSongs(songs, nextSongs),
     boundary: boundaryBefore(target.position, { transitions, count: songs.length }, { transitions: nextTransitions, count: nextSongs.length }),
     warnings: padKeyWarnings(nextTransitions, nextSongs, target.position),
   };
@@ -314,9 +364,9 @@ async function planKey(recipe: SetRecipe, action: Extract<EditAction, { kind: 'k
   }
   const native = await nativeFolder({ library: recipe.library, ...(recipe.pads === undefined ? {} : { pads: recipe.pads }) }, song.folder, wanted);
   if (!native.ok) return { ok: false, problems: [native.problem] };
-  // The song as the plan keeps it: its chart, without its start, which the build places again, or its old shift.
-  const kept: Omit<RecipeSong, 'start'> = { folder: song.folder, title: song.title, ...(song.chartText === undefined ? {} : { ...(song.chartKey === undefined ? {} : { chartKey: song.chartKey }), chartText: song.chartText }) };
-  const everyOther = (except?: number) => new Map(songs.flatMap((_, index) => (index + 1 === except ? [] : [[index + 1, index + 1] as const])));
+  // The song as the plan keeps it: its chart and its order, without its start, which the build places again, or its old
+  // shift.
+  const kept: Omit<RecipeSong, 'start'> = { folder: song.folder, title: song.title, ...(song.chartText === undefined ? {} : { ...(song.chartKey === undefined ? {} : { chartKey: song.chartKey }), chartText: song.chartText }), ...(song.order === undefined ? {} : { order: song.order }) };
   const padWarnings = typedPads(transitions, position, position === songs.length).map(
     ({ at, key }) => `The pad after song ${at} keeps its own key, ${key}, and ${song.title} is now in ${wanted}.`,
   );
@@ -328,7 +378,7 @@ async function planKey(recipe: SetRecipe, action: Extract<EditAction, { kind: 'k
       ok: true,
       songs: nextSongs,
       transitions: { ...transitions },
-      untouched: everyOther(position),
+      untouched: untouchedSongs(songs, nextSongs),
       boundary: boundaryBefore(position, placed, placed),
       warnings: [`Song ${position} is now ${native.folder}, the library's own ${wanted}.`, ...padWarnings],
     };
@@ -346,7 +396,7 @@ async function planKey(recipe: SetRecipe, action: Extract<EditAction, { kind: 'k
             ? [`Song ${position} is shifted ${Math.abs(semitones)} semitones, which can sound unnatural. Check it in Live before the service.`]
             : []),
         ];
-  return { ok: true, songs: nextSongs, transitions: { ...transitions }, untouched: everyOther(), boundary: new Set(), warnings: [...warnings, ...padWarnings] };
+  return { ok: true, songs: nextSongs, transitions: { ...transitions }, untouched: untouchedSongs(songs, nextSongs).set(position, position), boundary: new Set(), warnings: [...warnings, ...padWarnings] };
 }
 
 // The most semitones a pitch shift takes before the edit warns that it can sound unnatural.
@@ -414,10 +464,12 @@ function placedType({ transitions, count }: PlacedSet, position: number): Transi
   return (position === count ? padAfterLast(transitions[position]) : transitions[position])?.type ?? 'gap';
 }
 
-function listedSongs(songs: RecipeSong[]): string {
-  return songs.map((song, index) => `\n  ${index + 1}. ${song.title} (${song.folder})`).join('');
+// The overlap song `position` of the set hands off by, which cuts its sections from its start on, or undefined.
+function overlapAfter({ songs, transitions }: { songs: readonly unknown[]; transitions: Partial<Record<number, Transition>> }, position: number): Extract<Transition, { type: 'overlap' }> | undefined {
+  const transition = transitions[position];
+  return position < songs.length && transition?.type === 'overlap' ? transition : undefined;
 }
 
-function oneLine(error: unknown): string {
-  return (error instanceof Error ? error.message : String(error)).replace(/\s*\n\s*/g, ' ');
+function listedSongs(songs: RecipeSong[]): string {
+  return songs.map((song, index) => `\n  ${index + 1}. ${song.title} (${song.folder})`).join('');
 }

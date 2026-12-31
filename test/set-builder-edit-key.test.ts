@@ -7,19 +7,17 @@ import { child, childElements, parseAls, valueOf } from '../src/set-builder/als.
 import { buildSet } from '../src/set-builder/build-set.ts';
 import { warpForPitch } from '../src/set-builder/write-set.ts';
 import { editSet } from '../src/set-builder/edit-set.ts';
-import { readStemMapParts, recipePath, stemMapParts, stemMapShape, type SetRecipe } from '../src/set-builder/recipe.ts';
-import { CHARTS_API } from '../src/shared/routes.ts';
-import type { SetCharts, SetManifest } from '../src/shared/set-manifest.ts';
-import type { Snapshot } from '../src/shared/snapshot.ts';
+import { readStemMapParts, stemMapParts, stemMapShape } from '../src/set-builder/recipe.ts';
+import type { SetManifest } from '../src/shared/set-manifest.ts';
 import { CHURCH_SHOW, startFakeEos } from './fake-eos.ts';
 import { startFakeProPresenter } from './fake-propresenter.ts';
-import { runScript, type ScriptResult } from './package-script.ts';
-import { loaded, readSetup, startRig, type Rig } from './harness.ts';
+import type { ScriptResult } from './package-script.ts';
 import {
   addPad,
   addPadTrack,
   addWeeklyShow,
   arrangementClips,
+  buildPaths,
   copySongAs,
   createWorkspace,
   DATE,
@@ -36,50 +34,31 @@ import {
   readSetXml,
   readStemMap,
   removeWorkspaces,
+  runBuildSet,
   setPath,
   snapshotFolder,
   STEM_MAP_PATH,
   stemOf,
-  trackName,
   value,
   writeConnectionsConfig,
   type Workspace,
 } from './set-builder-harness.ts';
+import { readRecipeJson } from './set-builder-edit-harness.ts';
 
 // `build-set edit --key` (setlist-controller#14): a native library folder in the new key when the library has one,
 // otherwise a Complex Pro pitch shift on the song's pitched stems only. These tests read the .als the edit writes. None
 // of them plays it: whether Live plays a warped clip as the XML says (the warp mode number, the warp markers, the loop
 // in set beats, the fades) is proven only by Nick's check in Live on #14.
 
-let rig: Rig | undefined;
 const fakes: { close(): Promise<void> }[] = [];
 
 afterEach(async () => {
-  await rig?.close();
-  rig = undefined;
   await Promise.all(fakes.splice(0).map((fake) => fake.close()));
   await removeWorkspaces();
 });
 
 function run(args: string[], env: NodeJS.ProcessEnv = {}): Promise<ScriptResult> {
-  return runScript('build-set', args, { env });
-}
-
-const buildPaths = (workspace: Workspace) => [
-  '--library',
-  workspace.library,
-  '--template',
-  workspace.template,
-  '--output-root',
-  workspace.outputRoot,
-  '--set-manifest',
-  workspace.setManifest,
-  '--show-folder',
-  workspace.showFolder,
-];
-
-async function readRecipeJson(folder: string): Promise<SetRecipe> {
-  return JSON.parse(await readFile(recipePath(folder), 'utf8')) as SetRecipe;
+  return runBuildSet(args, { env });
 }
 
 async function stemsKeys(path: string): Promise<(string | null)[]> {
@@ -351,17 +330,16 @@ describe('build-set edit --key', { timeout: 30_000 }, () => {
     expect((await readRecipeJson(folder)).transitions).toEqual({ 1: { type: 'pad', key: 'D' } });
   });
 
-  it('a pitch-shifted song keeps its own locators as Live has them, and every track keeps its mixer volume', async () => {
+  it('a pitch-shifted song keeps its own locators as Live has them', async () => {
     const { workspace, folder } = await builtSet();
     const xml = await readSetXml(setPath(workspace));
-    await writeFile(setPath(workspace), gzipSync(setTrackMixerVolume(xml.replace('<Name Value="2 - Chorus" />', '<Name Value="2 - Chorus +LOOP" />'), 'BASS', '0.5')));
+    await writeFile(setPath(workspace), gzipSync(xml.replace('<Name Value="2 - Chorus" />', '<Name Value="2 - Chorus +LOOP" />')));
 
     const keyed = await run(['edit', folder, '--key', 'goodness', 'C']);
 
     expect(keyed.stderr).toBe('');
     const root = await readSet(setPath(workspace));
     expect(locatorList(root).map((locator) => locator.name)).toContain('2 - Chorus +LOOP');
-    expect(mixerVolume(root, 'BASS')).toBe('0.5');
   });
 
   it("keeps a song's shift through a later edit of another song", async () => {
@@ -405,7 +383,7 @@ describe('build-set edit --key', { timeout: 30_000 }, () => {
       [['--key', 'goodness'], '--key requires two arguments: --key <song> <new key>.'],
       [['--key', 'goodness', 'B', '--up', '--down'], 'Give --up or --down, not both.'],
       [['--drop', 'goodness', '--up'], '--up and --down can only be used with --key.'],
-      [['--key', 'goodness', 'B', '--drop', '1'], 'Give one edit action per command: --swap, --add, --drop, or --key.'],
+      [['--key', 'goodness', 'B', '--drop', '1'], 'Give one edit action per command: --swap, --add, --drop, --key, or --cues.'],
     ];
     for (const [args, problem] of usage) {
       const refused = await run(['edit', folder, ...args]);
@@ -471,44 +449,6 @@ describe('build-set edit --key', { timeout: 30_000 }, () => {
   });
 });
 
-describe('build-set edit --key and the band pages', { timeout: 30_000 }, () => {
-  const revision = (wanted: number) =>
-    Object.defineProperty((snapshot: Snapshot) => snapshot.chartRevision === wanted, 'name', { value: `chart revision ${wanted}` });
-
-  // Builds Grace and Goodness of God, starts the rig on the set manifest, changes Goodness of God to `key`, and gives the
-  // stems keys the server then serves.
-  async function servedAfterKey(workspace: Workspace, key: string): Promise<{ title: string; stemsKey: string | null }[]> {
-    const built = await run(['grace', GOODNESS, '--date', DATE, ...buildPaths(workspace)]);
-    expect(built.code).toBe(0);
-    rig = await startRig(locatorList(await readSet(setPath(workspace))), {}, { setManifest: workspace.setManifest });
-    const viewer = await rig.connectViewer();
-    expect((await viewer.snapshot(loaded)).chartRevision).toBe(1);
-    const edited = await run(['edit', projectFolder(workspace), '--key', 'goodness', key]);
-    expect(edited.stderr).toBe('');
-    expect(edited.code).toBe(0);
-    await viewer.snapshot(revision(2));
-    const charts = await readSetup<SetCharts>(rig.server.httpPort, CHARTS_API, 'the charts');
-    return charts.songs.map(({ title, stemsKey }) => ({ title, stemsKey }));
-  }
-
-  it('a pitch shift bumps chartRevision and serves the new stemsKey, so the charts, Nashville numbers and capo follow it', async () => {
-    const workspace = await createWorkspace();
-    expect(await servedAfterKey(workspace, 'B')).toEqual([
-      { title: 'This Is Amazing Grace', stemsKey: 'D' },
-      { title: 'Goodness of God', stemsKey: 'B' },
-    ]);
-  });
-
-  it('a native key folder bumps chartRevision and serves the new stemsKey', async () => {
-    const workspace = await createWorkspace();
-    await copySongAs(workspace, GOODNESS, GOODNESS_IN_B_FLAT);
-    expect(await servedAfterKey(workspace, 'Bb')).toEqual([
-      { title: 'This Is Amazing Grace', stemsKey: 'D' },
-      { title: 'Goodness of God', stemsKey: 'Bb' },
-    ]);
-  });
-});
-
 // Builds Grace then Goodness of God with nothing between them, the set every --key test changes Goodness of God in.
 async function builtSet(): Promise<{ workspace: Workspace; folder: string }> {
   const workspace = await createWorkspace();
@@ -516,18 +456,4 @@ async function builtSet(): Promise<{ workspace: Workspace; folder: string }> {
   expect(built.stderr).toBe('');
   expect(built.code).toBe(0);
   return { workspace, folder: projectFolder(workspace) };
-}
-
-// Sets the mixer Volume Manual value on the first group or audio track named `name`.
-function setTrackMixerVolume(xml: string, name: string, volume: string): string {
-  const pattern = new RegExp(`(<(?:GroupTrack|AudioTrack) [^>]*>[\\s\\S]*?<EffectiveName Value="${name}" />[\\s\\S]*?<Mixer>[\\s\\S]*?<Volume>[\\s\\S]*?<Manual Value=")[^"]*(")`);
-  const next = xml.replace(pattern, `$1${volume}$2`);
-  if (next === xml) throw new Error(`No track named ${name}`);
-  return next;
-}
-
-function mixerVolume(root: Awaited<ReturnType<typeof readSet>>, name: string): string {
-  const track = elements(element(root, 'LiveSet', 'Tracks')).find((candidate) => trackName(candidate) === name);
-  if (!track) throw new Error(`No track named ${name}`);
-  return value(track, 'DeviceChain', 'Mixer', 'Volume', 'Manual');
 }

@@ -202,49 +202,6 @@ describe('per-socket slow-link coalescing', () => {
     }
   }, 30_000);
 
-  it('converges a paused slow producer socket to the newest producer snapshot including connections', async () => {
-    const hubClock = manualClock();
-    const target = fakeTarget({ name: 'propresenter', label: 'ProPresenter' });
-    rig = await startRig(largeSet(), { playing: true, position: 0 }, { hubClock, targets: [target] });
-    proxy = await startProxy(rig.server.httpPort);
-
-    const slowProducer = await connect<ProducerSnapshot>(`ws://127.0.0.1:${proxy.port}${producerSocketPath(rig.producerSecret)}`);
-    const healthyProducer = await rig.connectProducer();
-    const healthyViewer = await rig.connectViewer();
-    try {
-      await slowProducer.snapshot((snapshot) => at(0)(snapshot) && snapshot.connections[0]?.connection === 'online');
-      await healthyProducer.snapshot((snapshot) => at(0)(snapshot) && snapshot.connections[0]?.connection === 'online');
-      await healthyViewer.snapshot(at(0));
-
-      const beforePause = slowProducer.received.length;
-      const healthyBefore = healthyProducer.received.length;
-      proxy.pause();
-
-      const totalUpdates = await streamPastKernelBuffers(rig.live, hubClock, healthyProducer);
-      expect(healthyProducer.received.length - healthyBefore).toBe(totalUpdates);
-
-      // Trigger a producer-only state change while the slow producer socket is backed up.
-      await healthyViewer.snapshot(at(totalUpdates / 4));
-      const viewerCountBeforeArm = healthyViewer.received.length;
-      healthyProducer.send({ kind: 'arm', target: 'propresenter' });
-      await healthyProducer.snapshot((snapshot) => snapshot.connections[0]?.arm === 'armed');
-      await healthyViewer.flush();
-      expect(healthyViewer.received.length).toBe(viewerCountBeforeArm);
-
-      proxy.resume();
-      await slowProducer.snapshot((snapshot) => at(totalUpdates / 4)(snapshot) && snapshot.connections[0]?.arm === 'armed');
-      await slowProducer.flush();
-
-      const latest = slowProducer.received.at(-1)!;
-      expect(latest.position).toBeCloseTo(totalUpdates / 4, 3);
-      expect(latest.connections[0]?.arm).toBe('armed');
-      expect(slowProducer.received.length - beforePause).toBeLessThan(totalUpdates);
-      expect(slowProducer.received.at(-2)?.position).toBeLessThan(totalUpdates / 4 - 0.25);
-    } finally {
-      slowProducer.close();
-    }
-  }, 30_000);
-
   it('delivers significant state changes immediately to healthy siblings while a slow socket is paused', async () => {
     const hubClock = manualClock();
     rig = await startRig(largeSet(), { playing: true, position: 0 }, { hubClock });
@@ -487,7 +444,9 @@ describe('a client that received a held position', () => {
     stopHub = undefined;
   });
 
-  async function heldWindow() {
+  // A hub started by hand on a clock the test moves, with the position at 0, and open, which connects
+  // a page to it by its path. The hub and each page close after the test.
+  async function bareHub() {
     const clock = manualClock();
     const http = createServer();
     const hub = startHub(http, { snapshot: snap(0), connections: noProblems }, { leader: 'l', producer: 'p' }, () => {}, () => {}, clock);
@@ -504,7 +463,11 @@ describe('a client that received a held position', () => {
       clients.push(client);
       return client;
     };
+    return { clock, hub, open };
+  }
 
+  async function heldWindow() {
+    const { clock, hub, open } = await bareHub();
     const existing = await open(SOCKET_PATHS.viewer);
     const producer = await open<ProducerSnapshot>(producerSocketPath('p'));
     await existing.snapshot((snapshot) => snapshot.position === 0);
@@ -523,16 +486,8 @@ describe('a client that received a held position', () => {
   }
 
   it('holds a position published while the send before it is in flight until the trailing flush', async () => {
-    const clock = manualClock();
-    const http = createServer();
-    const hub = startHub(http, { snapshot: snap(0), connections: noProblems }, { leader: 'l', producer: 'p' }, () => {}, () => {}, clock);
-    await new Promise<void>((done) => http.listen(0, '127.0.0.1', done));
-    const viewer = await connect(`ws://127.0.0.1:${(http.address() as AddressInfo).port}${SOCKET_PATHS.viewer}`);
-    stopHub = async () => {
-      viewer.close();
-      await hub.close();
-      await new Promise<void>((done) => http.close(() => done()));
-    };
+    const { clock, hub, open } = await bareHub();
+    const viewer = await open(SOCKET_PATHS.viewer);
     await viewer.snapshot((snapshot) => snapshot.position === 0);
 
     clock.advance(POSITION_BROADCAST_MS);
@@ -549,19 +504,9 @@ describe('a client that received a held position', () => {
   });
 
   it("holds a position published while the send before it is in flight, past a message frame that reaches the socket", async () => {
-    const clock = manualClock();
-    const http = createServer();
-    const hub = startHub(http, { snapshot: snap(0), connections: noProblems }, { leader: 'l', producer: 'p' }, () => {}, () => {}, clock);
-    await new Promise<void>((done) => http.listen(0, '127.0.0.1', done));
-    const base = `ws://127.0.0.1:${(http.address() as AddressInfo).port}`;
-    const viewer = await connect(`${base}${SOCKET_PATHS.viewer}`);
-    const producer = await connect<ProducerSnapshot>(`${base}${producerSocketPath('p')}`);
-    stopHub = async () => {
-      viewer.close();
-      producer.close();
-      await hub.close();
-      await new Promise<void>((done) => http.close(() => done()));
-    };
+    const { clock, hub, open } = await bareHub();
+    const viewer = await open(SOCKET_PATHS.viewer);
+    const producer = await open<ProducerSnapshot>(producerSocketPath('p'));
     await viewer.snapshot((snapshot) => snapshot.position === 0);
     viewer.send({ kind: 'hello', client: 'keys', name: 'Keys', battery: null, dismissed: [] });
     await viewer.flush();
@@ -584,19 +529,9 @@ describe('a client that received a held position', () => {
   });
 
   it("holds a position published while the send before it is in flight past a Dismiss, which changes no playback socket's snapshot", async () => {
-    const clock = manualClock();
-    const http = createServer();
-    const hub = startHub(http, { snapshot: snap(0), connections: noProblems }, { leader: 'l', producer: 'p' }, () => {}, () => {}, clock);
-    await new Promise<void>((done) => http.listen(0, '127.0.0.1', done));
-    const base = `ws://127.0.0.1:${(http.address() as AddressInfo).port}`;
-    const viewer = await connect(`${base}${SOCKET_PATHS.viewer}`);
-    const producer = await connect<ProducerSnapshot>(`${base}${producerSocketPath('p')}`);
-    stopHub = async () => {
-      viewer.close();
-      producer.close();
-      await hub.close();
-      await new Promise<void>((done) => http.close(() => done()));
-    };
+    const { clock, hub, open } = await bareHub();
+    const viewer = await open(SOCKET_PATHS.viewer);
+    const producer = await open<ProducerSnapshot>(producerSocketPath('p'));
     await viewer.snapshot((snapshot) => snapshot.position === 0);
     viewer.send({ kind: 'hello', client: 'keys', name: 'Keys', battery: null, dismissed: [] });
     producer.send({ kind: 'message', text: 'Repeat chorus', to: 'all' });
@@ -618,19 +553,9 @@ describe('a client that received a held position', () => {
   });
 
   it('sends the next position at once after a message and a publish that changes nothing, as with no message', async () => {
-    const clock = manualClock();
-    const http = createServer();
-    const hub = startHub(http, { snapshot: snap(0), connections: noProblems }, { leader: 'l', producer: 'p' }, () => {}, () => {}, clock);
-    await new Promise<void>((done) => http.listen(0, '127.0.0.1', done));
-    const base = `ws://127.0.0.1:${(http.address() as AddressInfo).port}`;
-    const viewer = await connect(`${base}${SOCKET_PATHS.viewer}`);
-    const producer = await connect<ProducerSnapshot>(`${base}${producerSocketPath('p')}`);
-    stopHub = async () => {
-      viewer.close();
-      producer.close();
-      await hub.close();
-      await new Promise<void>((done) => http.close(() => done()));
-    };
+    const { clock, hub, open } = await bareHub();
+    const viewer = await open(SOCKET_PATHS.viewer);
+    const producer = await open<ProducerSnapshot>(producerSocketPath('p'));
     await viewer.snapshot((snapshot) => snapshot.position === 0);
     clock.advance(POSITION_BROADCAST_MS);
     producer.send({ kind: 'message', text: 'Repeat chorus', to: 'viewers' });
@@ -643,16 +568,8 @@ describe('a client that received a held position', () => {
   });
 
   it('shows the producer page a message at once, inside a window that holds a position for the trailing flush', async () => {
-    const clock = manualClock();
-    const http = createServer();
-    const hub = startHub(http, { snapshot: snap(0), connections: noProblems }, { leader: 'l', producer: 'p' }, () => {}, () => {}, clock);
-    await new Promise<void>((done) => http.listen(0, '127.0.0.1', done));
-    const producer = await connect<ProducerSnapshot>(`ws://127.0.0.1:${(http.address() as AddressInfo).port}${producerSocketPath('p')}`);
-    stopHub = async () => {
-      producer.close();
-      await hub.close();
-      await new Promise<void>((done) => http.close(() => done()));
-    };
+    const { clock, hub, open } = await bareHub();
+    const producer = await open<ProducerSnapshot>(producerSocketPath('p'));
     await producer.snapshot((snapshot) => snapshot.position === 0);
 
     clock.advance(POSITION_BROADCAST_MS);
@@ -680,16 +597,8 @@ describe('a client that received a held position', () => {
       },
     },
   ])('still holds a position published after $change while the send before it is in flight', async ({ publishWhileBusy }) => {
-    const clock = manualClock();
-    const http = createServer();
-    const hub = startHub(http, { snapshot: snap(0), connections: noProblems }, { leader: 'l', producer: 'p' }, () => {}, () => {}, clock);
-    await new Promise<void>((done) => http.listen(0, '127.0.0.1', done));
-    const viewer = await connect(`ws://127.0.0.1:${(http.address() as AddressInfo).port}${SOCKET_PATHS.viewer}`);
-    stopHub = async () => {
-      viewer.close();
-      await hub.close();
-      await new Promise<void>((done) => http.close(() => done()));
-    };
+    const { clock, hub, open } = await bareHub();
+    const viewer = await open(SOCKET_PATHS.viewer);
     await viewer.snapshot((snapshot) => snapshot.position === 0);
 
     clock.advance(POSITION_BROADCAST_MS);

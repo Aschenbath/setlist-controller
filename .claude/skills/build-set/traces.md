@@ -37,7 +37,7 @@ A trace that no longer holds by design is deleted in that commit, and the commit
 
 Said on: Saturday 2026-10-17
 Library: the worked examples' seven folders
-Source: SKILL.md worked example 9; #190 acceptance criterion 1; #197 acceptance criterion 5; pre-PR review 5 (#190 trace) and 7 (#179)
+Source: SKILL.md worked example 9; setlist-controller-archive#190 acceptance criterion 1; setlist-controller-archive#197 acceptance criterion 5; pre-PR review 5 (setlist-controller-archive#190 trace) and 7 (setlist-controller-archive#179)
 Nick says:
 - Grace, Great Are You Lord, Fall Like Rain.
 - yes
@@ -84,7 +84,7 @@ The listing that asked already answered for this date and output root, and `--re
 
 Said on: Saturday 2026-10-17
 Library: the worked examples' seven folders
-Source: SKILL.md worked example 9; #190 acceptance criterion 2; #197 acceptance criterion 5; pre-PR review 7 (#190, typed route)
+Source: SKILL.md worked example 9; setlist-controller-archive#190 acceptance criterion 2; setlist-controller-archive#197 acceptance criterion 5; pre-PR review 7 (setlist-controller-archive#190, typed route)
 Nick says:
 - Grace, Great Are You Lord, Fall Like Rain.
 - yes, but make song 2 Goodness of God
@@ -134,7 +134,7 @@ A listing whose last line reads `already exists, and --replace replaces it.` com
 
 Said on: Saturday 2026-10-31
 Library: the worked examples' seven folders
-Source: SKILL.md worked example 10; #197 acceptance criteria 3 and 4 (R2-1)
+Source: SKILL.md worked example 10; setlist-controller-archive#197 acceptance criteria 3 and 4 (R2-1)
 Nick says:
 - Build Sunday's set from the plan.
 - yes, but swap song 2 for Goodness of God
@@ -202,7 +202,7 @@ Nothing is printed on stderr.
 
 Said on: Saturday 2026-10-31
 Library: the worked examples' seven folders
-Source: #197 acceptance criterion 6 (review 5 finding 1, Steps route); pre-PR review 6; #209 row 4 on the default date
+Source: setlist-controller-archive#197 acceptance criterion 6 (review 5 finding 1, Steps route); pre-PR review 6; setlist-controller-archive#209 row 4 on the default date
 Nick says:
 - Build Sunday's set from the plan.
 - yes, but swap song 2 for Goodness of God
@@ -256,7 +256,7 @@ A change to the songs themselves is a question under Ask instead of guess.
 
 Said on: Saturday 2026-10-31
 Library: the worked examples' seven folders
-Source: #190 acceptance criterion 3; #197 acceptance criterion 5
+Source: setlist-controller-archive#190 acceptance criterion 3; setlist-controller-archive#197 acceptance criterion 5
 Nick says:
 - Build Sunday's set from the plan.
 - yes, but a pad after song 2
@@ -308,7 +308,7 @@ The source is `the default`, `from the plan` or `from <flag>`; the last song has
 
 Said on: Saturday 2026-10-17
 Library: the worked examples' seven folders
-Source: #190 acceptance criterion 4 (an `--output-root` named at step 5 reruns the listing); pre-PR review 5
+Source: setlist-controller-archive#190 acceptance criterion 4 (an `--output-root` named at step 5 reruns the listing); pre-PR review 5
 Nick says:
 - Grace, Great Are You Lord, Fall Like Rain.
 - build it into /Volumes/Stage/Sets
@@ -355,7 +355,7 @@ A song change he names no transition for is a gap and adds nothing.
 
 Said on: Saturday 2026-10-17
 Library: the worked examples' seven folders
-Source: #190 acceptance criterion 4 (a `--replace` named at step 5 reruns the listing); pre-PR review 5
+Source: setlist-controller-archive#190 acceptance criterion 4 (a `--replace` named at step 5 reruns the listing); pre-PR review 5
 Nick says:
 - Grace, Great Are You Lord, Fall Like Rain.
 - replace it
@@ -418,7 +418,7 @@ Nick names `--replace` by The mapping, up front or in a later answer.
 
 Said on: Saturday 2026-10-17
 Library: the worked examples' seven folders
-Source: #190 acceptance criterion 4 (an answered date question reruns the listing); pre-PR review 5
+Source: setlist-controller-archive#190 acceptance criterion 4 (an answered date question reruns the listing); pre-PR review 5
 Nick says:
 - Grace, Great Are You Lord, Fall Like Rain for November 3.
 - November 1
@@ -468,7 +468,7 @@ Ask, one line per open point, and show no command until Nick has answered each, 
 
 Said on: Saturday 2026-10-17
 Library: the worked examples' seven folders
-Source: #197 acceptance criterion 7 ("a "no" with no change builds nothing"); pre-PR review 7 (the "Still true" table); pre-PR reviews 5 and 6 ("Must preserve")
+Source: setlist-controller-archive#197 acceptance criterion 7 ("a "no" with no change builds nothing"); pre-PR review 7 (the "Still true" table); pre-PR reviews 5 and 6 ("Must preserve")
 Nick says:
 - Grace, Great Are You Lord, Fall Like Rain.
 - no
@@ -500,7 +500,7 @@ A "no" with no change builds nothing: say that nothing was built, and stop.
 
 Said on: Saturday 2026-10-17
 Library: the worked examples' seven folders
-Source: #197 acceptance criterion 7 ("a "no" with no change builds nothing", and a "no" with a change is a change); pre-PR review 7 (the "Still true" table); pre-PR reviews 5 and 6 ("Must preserve")
+Source: setlist-controller-archive#197 acceptance criterion 7 ("a "no" with no change builds nothing", and a "no" with a change is a change); pre-PR review 7 (the "Still true" table); pre-PR reviews 5 and 6 ("Must preserve")
 Nick says:
 - Grace, Great Are You Lord, Fall Like Rain.
 - no, make song 2 Goodness of God
@@ -537,7 +537,7 @@ A song change he names no transition for is a gap and adds nothing.
 
 Said on: Saturday 2026-10-31
 Library: the worked examples' seven folders
-Source: #203 acceptance criterion 2; c322fc1 trace 1; pre-PR review 9 (#203 acceptance hand traces)
+Source: setlist-controller-archive#203 acceptance criterion 2; c322fc1 trace 1; pre-PR review 9 (setlist-controller-archive#203 acceptance hand traces)
 Nick says:
 - Build the set from the plan for November 8.
 - yes, but swap song 2 for Goodness of God
@@ -590,7 +590,7 @@ Nick comes to the Steps from The plan path by the question under Ask instead of 
 
 Said on: Saturday 2026-10-31
 Library: the worked examples' seven folders
-Source: #203 acceptance criterion 3; c322fc1 trace 2; c2a8af8 trace 3; #209 row 4, The Steps switch (the #197 trace, still true); pre-PR review 9
+Source: setlist-controller-archive#203 acceptance criterion 3; c322fc1 trace 2; c2a8af8 trace 3; setlist-controller-archive#209 row 4, The Steps switch (the setlist-controller-archive#197 trace, still true); pre-PR review 9
 Nick says:
 - Build the set from the plan for November 8.
 - yes, but swap song 2 for Goodness of God
@@ -647,7 +647,7 @@ Ask, one line per open point, and show no command until Nick has answered each, 
 
 Said on: Saturday 2026-10-31
 Library: the worked examples' seven folders
-Source: #203 acceptance criterion 4; c322fc1 trace 3, with the folders named
+Source: setlist-controller-archive#203 acceptance criterion 4; c322fc1 trace 3, with the folders named
 Nick says:
 - Build the set from the plan for November 8, from the library /Volumes/Stage/MultiTracks, with the pads in /Volumes/Stage/Pads and the template /Volumes/Stage/Sunday.als, into /Volumes/Stage/Sets.
 - yes, but swap song 2 for Goodness of God
@@ -704,7 +704,7 @@ When Nick comes here from The plan path, the flags he named there cross with him
 
 Said on: Saturday 2026-10-31
 Library: the worked examples' seven folders
-Source: #203 acceptance criterion 5; c322fc1 trace 4; pre-PR review 9
+Source: setlist-controller-archive#203 acceptance criterion 5; c322fc1 trace 4; pre-PR review 9
 Nick says:
 - Build the set from the plan for November 8.
 - A pad after Fall Like Rain for ministry time.
@@ -783,7 +783,7 @@ The flags and transitions he named on the plan path come with him to the Steps, 
 
 Said on: Saturday 2026-10-31
 Library: the worked examples' seven folders
-Source: #203 acceptance criterion 5; c322fc1 trace 4; pre-PR review 9
+Source: setlist-controller-archive#203 acceptance criterion 5; c322fc1 trace 4; pre-PR review 9
 Nick says:
 - Build the set from the plan for November 8.
 - A pad after Fall Like Rain for ministry time.
@@ -848,7 +848,7 @@ Ask, one line per open point, and show no command until Nick has answered each, 
 
 Said on: Saturday 2027-01-02
 Library: the Phase 0 plan's songs
-Source: #203 acceptance criterion 6; c322fc1 trace 5, on the Phase 0 plan, whose Prayer comes right after song 2
+Source: setlist-controller-archive#203 acceptance criterion 6; c322fc1 trace 5, on the Phase 0 plan, whose Prayer comes right after song 2
 Nick says:
 - Build Sunday's set from the plan.
 - yes, but swap Fall Like Rain for Goodness of God
@@ -862,7 +862,7 @@ pnpm build-set --plan --list
 Plan: the recorded Phase 0 plan, on 2027-01-03
 Set folders: none
 Exit: 0
-Last line: `Warning: song 2, "Yes And Amen", is planned in 4/4, and its song starts in 6/8.`
+Last line: `Warning: song 3, "Fall Like Rain", has "Outro" in its Planning Center order, and no section of its song is named so, so it plays in file order with no planned loop, skip or jump.`
 
 Command: no command
 Date line: none
@@ -877,7 +877,7 @@ When the plan gave a transition, a pad from a `Prayer` item or an overlap from a
 A transition the plan gave, a pad from a `Prayer` item or an overlap from an `overlap` note, is none Nick named, so it does not cross.
 | "the set from the plan", "from Planning Center" | `--plan`, by The plan path |
 Ask, one line per open point, and show no command until Nick has answered each, when the request holds:
-Then a line for each item that is no song, from the first song on, such as `Prayer: a pad after song 2` or `Message: no effect`, then a `Warning:` line for each song whose plan BPM or meter differs from its folder's, then one for each song whose arrangement has no chart text in Planning Center, one for each whose chart text has no chords in square brackets, and one for each whose chart has no heading for one of its locators, naming those locators, which the chart view shows with no chords.
+Then a line for each item that is no song, from the first song on, such as `Prayer: a pad after song 2` or `Message: no effect`, then a `Warning:` line for each song whose plan BPM or meter differs from its folder's, then one for each thing a song's order or `loop` notes say that the build cannot follow, then one for each song whose arrangement has no chart text in Planning Center, one for each whose chart text has no chords in square brackets, and one for each whose chart has no heading for one of its locators, naming those locators, which the chart view shows with no chords.
 Then each item line that sits between two songs, as printed, so Nick sees an item that does or does not make a pad, then each warning as printed.
 A warning never stops the build.
 ```
@@ -886,7 +886,7 @@ A warning never stops the build.
 
 Said on: Saturday 2026-10-31
 Library: the worked examples' seven folders
-Source: 88b9f7e trace 1; #203 lane review 1 finding 1
+Source: 88b9f7e trace 1; setlist-controller-archive#203 lane review 1 finding 1
 Nick says:
 - Build the set from the plan for November 8.
 - It is still down. Build Grace, Goodness of God, Fall Like Rain.
@@ -990,7 +990,7 @@ A song change he names no transition for is a gap and adds nothing.
 
 Said on: Saturday 2026-10-31
 Library: the worked examples' seven folders
-Source: 25b60bb (still green); #203 park-fix-2; c5e98d7 trace 4; c2a8af8 trace 4
+Source: 25b60bb (still green); setlist-controller-archive#203 park-fix-2; c5e98d7 trace 4; c2a8af8 trace 4
 Nick says:
 - Build the set from the plan for November 8.
 - forget it
@@ -1037,7 +1037,7 @@ A song change he names no transition for is a gap and adds nothing.
 
 Said on: Saturday 2026-10-31
 Library: the worked examples' seven folders
-Source: #209 hand-trace matrix (353aae9), row 1
+Source: setlist-controller-archive#209 hand-trace matrix (353aae9), row 1
 Nick says:
 - Rebuild the set from the plan for November 8.
 
@@ -1086,7 +1086,7 @@ When the set folder for the date already exists under the output root, the last 
 
 Said on: Saturday 2026-10-31
 Library: the worked examples' seven folders
-Source: #209 hand-trace matrix (353aae9), row 1, Stay on the plan path
+Source: setlist-controller-archive#209 hand-trace matrix (353aae9), row 1, Stay on the plan path
 Nick says:
 - Rebuild the set from the plan for November 8.
 - yes, but a pad after song 3
@@ -1151,7 +1151,7 @@ When its last line is `<folder> already exists. The build stops on it unless --r
 
 Said on: Saturday 2026-10-31
 Library: the worked examples' seven folders
-Source: #209 hand-trace matrix (353aae9), row 1, The Steps switch (gap 1); #210 acceptance criterion 2
+Source: setlist-controller-archive#209 hand-trace matrix (353aae9), row 1, The Steps switch (gap 1); setlist-controller-archive#210 acceptance criterion 2
 Nick says:
 - Rebuild the set from the plan for November 8.
 - yes, but swap song 2 for Goodness of God
@@ -1219,7 +1219,7 @@ When its last line is `<folder> already exists. The build stops on it unless --r
 
 Said on: Saturday 2026-10-31
 Library: the worked examples' seven folders
-Source: #209 hand-trace matrix (353aae9), row 1, A new date in the same answer as the switch
+Source: setlist-controller-archive#209 hand-trace matrix (353aae9), row 1, A new date in the same answer as the switch
 Nick says:
 - Rebuild the set from the plan for November 8.
 - yes, but swap song 2 for Goodness of God
@@ -1285,7 +1285,7 @@ When its last line is `<folder> already exists. The build stops on it unless --r
 
 Said on: Saturday 2026-10-31
 Library: the worked examples' seven folders
-Source: #209 hand-trace matrix (353aae9), row 1, A new date in a later answer
+Source: setlist-controller-archive#209 hand-trace matrix (353aae9), row 1, A new date in a later answer
 Nick says:
 - Rebuild the set from the plan for November 8.
 - yes, but swap song 2 for Goodness of God
@@ -1362,7 +1362,7 @@ When its last line is `<folder> already exists. The build stops on it unless --r
 
 Said on: Saturday 2026-10-31
 Library: the worked examples' seven folders
-Source: #209 hand-trace matrix (353aae9), row 1, A new date in a later answer, on the plan path
+Source: setlist-controller-archive#209 hand-trace matrix (353aae9), row 1, A new date in a later answer, on the plan path
 Nick says:
 - Rebuild the set from the plan for November 8.
 - make it November 1
@@ -1422,7 +1422,7 @@ When its last line is `<folder> already exists. The build stops on it unless --r
 
 Said on: Saturday 2026-10-31
 Library: the worked examples' seven folders
-Source: #209 hand-trace matrix (353aae9), row 1, A new date whose folder does not exist
+Source: setlist-controller-archive#209 hand-trace matrix (353aae9), row 1, A new date whose folder does not exist
 Nick says:
 - Rebuild the set from the plan for November 8.
 - yes, but swap song 2 for Goodness of God
@@ -1498,7 +1498,7 @@ When its last line is `<folder> already exists. The build stops on it unless --r
 
 Said on: Saturday 2026-10-31
 Library: the worked examples' seven folders
-Source: #209 hand-trace matrix (353aae9), row 1, The build ends: exit 1 and the fix
+Source: setlist-controller-archive#209 hand-trace matrix (353aae9), row 1, The build ends: exit 1 and the fix
 Nick says:
 - Rebuild the set from the plan for November 8.
 - yes, but swap song 2 for Goodness of God
@@ -1570,7 +1570,7 @@ When its last line is `<folder> already exists. The build stops on it unless --r
 
 Said on: Saturday 2026-10-31
 Library: the worked examples' seven folders
-Source: #209 hand-trace matrix (353aae9), row 1, The build ends: a fix that makes it November 1
+Source: setlist-controller-archive#209 hand-trace matrix (353aae9), row 1, The build ends: a fix that makes it November 1
 Nick says:
 - Rebuild the set from the plan for November 8.
 - yes, but swap song 2 for Goodness of God
@@ -1650,7 +1650,7 @@ When its last line is `<folder> already exists. The build stops on it unless --r
 
 Said on: Saturday 2026-10-31
 Library: the worked examples' seven folders
-Source: #209 hand-trace matrix (353aae9), row 1, The build ends, then a new request
+Source: setlist-controller-archive#209 hand-trace matrix (353aae9), row 1, The build ends, then a new request
 Nick says:
 - Rebuild the set from the plan for November 8.
 - yes, but swap song 2 for Goodness of God
@@ -1733,7 +1733,7 @@ Show what the command printed, and by its exit code:
 
 Said on: Saturday 2026-10-31
 Library: the worked examples' seven folders
-Source: #209 hand-trace matrix (353aae9), row 2
+Source: setlist-controller-archive#209 hand-trace matrix (353aae9), row 2
 Nick says:
 - Rebuild Grace, Great Are You Lord, Fall Like Rain for November 8.
 
@@ -1782,7 +1782,7 @@ His words name it for the set folder of the date and output root they go with, a
 
 Said on: Saturday 2026-10-31
 Library: the worked examples' seven folders
-Source: #209 hand-trace matrix (353aae9), row 2, the nearest cell to The Steps switch
+Source: setlist-controller-archive#209 hand-trace matrix (353aae9), row 2, the nearest cell to The Steps switch
 Nick says:
 - Rebuild Grace, Great Are You Lord, Fall Like Rain for November 8.
 - yes, but make song 2 Goodness of God
@@ -1832,7 +1832,7 @@ When its last line is `<folder> already exists. The build stops on it unless --r
 
 Said on: Saturday 2026-10-31
 Library: the worked examples' seven folders
-Source: #209 hand-trace matrix (353aae9), row 2, A new date in a later answer
+Source: setlist-controller-archive#209 hand-trace matrix (353aae9), row 2, A new date in a later answer
 Nick says:
 - Rebuild Grace, Great Are You Lord, Fall Like Rain for November 8.
 - make it November 1
@@ -1892,7 +1892,7 @@ It keeps `--replace` only for the set folder it was given for, by One set folder
 
 Said on: Saturday 2026-10-31
 Library: the worked examples' seven folders
-Source: #209 hand-trace matrix (353aae9), row 2, A new date in a later answer, with "and replace it"
+Source: setlist-controller-archive#209 hand-trace matrix (353aae9), row 2, A new date in a later answer, with "and replace it"
 Nick says:
 - Rebuild Grace, Great Are You Lord, Fall Like Rain for November 8.
 - make it November 1, and replace it
@@ -1959,7 +1959,7 @@ When its last line is `<folder> already exists. The build stops on it unless --r
 
 Said on: Saturday 2026-10-31
 Library: the worked examples' seven folders
-Source: #209 hand-trace matrix (353aae9), row 2, A new date whose folder does not exist
+Source: setlist-controller-archive#209 hand-trace matrix (353aae9), row 2, A new date whose folder does not exist
 Nick says:
 - Rebuild Grace, Great Are You Lord, Fall Like Rain for November 8.
 - make it November 15
@@ -2016,7 +2016,7 @@ When its last line is `<folder> already exists. The build stops on it unless --r
 
 Said on: Saturday 2026-10-31
 Library: the worked examples' seven folders
-Source: #209 hand-trace matrix (353aae9), row 2, A new date in a later answer, with no date named up front
+Source: setlist-controller-archive#209 hand-trace matrix (353aae9), row 2, A new date in a later answer, with no date named up front
 Nick says:
 - Rebuild Grace, Great Are You Lord, Fall Like Rain.
 - make it November 1
@@ -2067,7 +2067,7 @@ When its last line is `<folder> already exists. The build stops on it unless --r
 
 Said on: Saturday 2026-10-31
 Library: the worked examples' seven folders
-Source: setlist-controller#230 (a `--replace` Nick names takes its folder from a listing, and with no set folder there the command has none)
+Source: setlist-controller-archive#230 (a `--replace` Nick names takes its folder from a listing, and with no set folder there the command has none)
 Nick says:
 - Rebuild Grace, Great Are You Lord, Fall Like Rain for November 15.
 
@@ -2106,7 +2106,7 @@ A song change he names no transition for is a gap and adds nothing.
 
 Said on: Saturday 2026-10-31
 Library: the worked examples' seven folders
-Source: #209 hand-trace matrix (353aae9), row 3; #190 (a yes with no change runs at once)
+Source: setlist-controller-archive#209 hand-trace matrix (353aae9), row 3; setlist-controller-archive#190 (a yes with no change runs at once)
 Nick says:
 - Build Grace, Great Are You Lord, Fall Like Rain for November 8.
 - yes
@@ -2141,7 +2141,7 @@ A song change he names no transition for is a gap and adds nothing.
 
 Said on: Saturday 2026-10-31
 Library: the worked examples' seven folders
-Source: #209 hand-trace matrix (353aae9), row 3, on the plan path
+Source: setlist-controller-archive#209 hand-trace matrix (353aae9), row 3, on the plan path
 Nick says:
 - Build the set from the plan for November 8.
 - yes
@@ -2176,7 +2176,7 @@ Exit 0: show the command in a code block: `pnpm build-set --plan`, then the tran
 
 Said on: Saturday 2026-10-31
 Library: the worked examples' seven folders
-Source: #209 hand-trace matrix (353aae9), row 3, The build ends: exit 1 and the fix
+Source: setlist-controller-archive#209 hand-trace matrix (353aae9), row 3, The build ends: exit 1 and the fix
 Nick says:
 - Build Grace, Great Are You Lord, Fall Like Rain for November 8.
 - yes
@@ -2220,7 +2220,7 @@ After each, say what fixes it: what Nick adds to the library, the template, the 
 
 Said on: Saturday 2026-10-31
 Library: the worked examples' seven folders
-Source: #209 hand-trace matrix (353aae9), row 4
+Source: setlist-controller-archive#209 hand-trace matrix (353aae9), row 4
 Nick says:
 - Build the set from the plan for November 8.
 
@@ -2259,7 +2259,7 @@ Under it, the date line as step 4 writes it, then each song in step 4's form, it
 
 Said on: Saturday 2026-10-31
 Library: the worked examples' seven folders
-Source: #209 hand-trace matrix (353aae9), row 4, Stay on the plan path
+Source: setlist-controller-archive#209 hand-trace matrix (353aae9), row 4, Stay on the plan path
 Nick says:
 - Build the set from the plan for November 8.
 - yes, but a pad after song 3
@@ -2311,7 +2311,7 @@ Exit 0: show the command in a code block: `pnpm build-set --plan`, then the tran
 
 Said on: Saturday 2026-10-31
 Library: the worked examples' seven folders
-Source: #209 hand-trace matrix (353aae9), row 4, A new date in the same answer (gap 2); #210 acceptance criterion 2
+Source: setlist-controller-archive#209 hand-trace matrix (353aae9), row 4, A new date in the same answer (gap 2); setlist-controller-archive#210 acceptance criterion 2
 Nick says:
 - Build the set from the plan for November 8.
 - yes, but swap song 2 for Goodness of God
@@ -2364,7 +2364,7 @@ Ask, one line per open point, and show no command until Nick has answered each, 
 
 Said on: Saturday 2026-10-31
 Library: the worked examples' seven folders
-Source: #209 hand-trace matrix (353aae9), row 4, A new date in the same answer, on the plan path
+Source: setlist-controller-archive#209 hand-trace matrix (353aae9), row 4, A new date in the same answer, on the plan path
 Nick says:
 - Build the set from the plan for November 8.
 - yes, but make it November 1
@@ -2455,7 +2455,7 @@ When a new date or a new `--output-root` points the listing at another set folde
 
 Said on: Saturday 2026-10-31
 Library: the worked examples' seven folders
-Source: setlist-controller#229; pre-PR review 11 finding 1
+Source: setlist-controller-archive#229; pre-PR review 11 finding 1
 Nick says:
 - Build the set from the plan for November 8.
 - rebuild the set I already built, but make it November 1
@@ -2499,7 +2499,7 @@ When a new date or a new `--output-root` points the listing at another set folde
 
 Said on: Saturday 2026-10-31
 Library: the worked examples' seven folders
-Source: setlist-controller#230 review 1 finding 1
+Source: setlist-controller-archive#230 review 1 finding 1
 Nick says:
 - Build the set from the plan for November 8.
 - replace it, but make it November 1
@@ -2557,7 +2557,7 @@ The command checks it: a `--replace` that names any other folder than the set fo
 
 Said on: Saturday 2026-10-31
 Library: the worked examples' seven folders
-Source: #209 hand-trace matrix (353aae9), row 4, A new date in a later answer, then back
+Source: setlist-controller-archive#209 hand-trace matrix (353aae9), row 4, A new date in a later answer, then back
 Nick says:
 - Build the set from the plan for November 8.
 - yes, but swap song 2 for Goodness of God
@@ -2630,7 +2630,7 @@ Ask, one line per open point, and show no command until Nick has answered each, 
 
 Said on: Saturday 2026-10-31
 Library: the worked examples' seven folders
-Source: #209 hand-trace matrix (353aae9), row 4, A new date whose folder does not exist
+Source: setlist-controller-archive#209 hand-trace matrix (353aae9), row 4, A new date whose folder does not exist
 Nick says:
 - Build the set from the plan for November 8.
 - yes, but swap song 2 for Goodness of God
@@ -2691,7 +2691,7 @@ Ask, one line per open point, and show no command until Nick has answered each, 
 
 Said on: Saturday 2026-10-31
 Library: the worked examples' seven folders
-Source: #209 hand-trace matrix (353aae9), row 5; #190 acceptance criterion 4 (step 6's --replace fix still holds)
+Source: setlist-controller-archive#209 hand-trace matrix (353aae9), row 5; setlist-controller-archive#190 acceptance criterion 4 (step 6's --replace fix still holds)
 Nick says:
 - Build Grace, Great Are You Lord, Fall Like Rain.
 - yes
@@ -2729,7 +2729,7 @@ Every `--replace` names the set folder it replaces, in double quotes, as `--repl
 
 Said on: Saturday 2026-10-31
 Library: the worked examples' seven folders
-Source: #209 hand-trace matrix (353aae9), row 5, Stay on the plan path
+Source: setlist-controller-archive#209 hand-trace matrix (353aae9), row 5, Stay on the plan path
 Nick says:
 - Build Sunday's set from the plan.
 - yes
@@ -2785,7 +2785,7 @@ Exit 0: show the command in a code block: `pnpm build-set --plan`, then the tran
 
 Said on: Saturday 2026-10-31
 Library: the worked examples' seven folders
-Source: #209 hand-trace matrix (353aae9), row 5, The Steps switch
+Source: setlist-controller-archive#209 hand-trace matrix (353aae9), row 5, The Steps switch
 Nick says:
 - Build Sunday's set from the plan.
 - yes
@@ -2841,7 +2841,7 @@ Ask, one line per open point, and show no command until Nick has answered each, 
 
 Said on: Saturday 2026-10-31
 Library: the worked examples' seven folders
-Source: #209 hand-trace matrix (353aae9), row 5, A new date in the same answer
+Source: setlist-controller-archive#209 hand-trace matrix (353aae9), row 5, A new date in the same answer
 Nick says:
 - Build Grace, Great Are You Lord, Fall Like Rain.
 - yes
@@ -2888,7 +2888,7 @@ A song change he names no transition for is a gap and adds nothing.
 
 Said on: Saturday 2026-10-31
 Library: the worked examples' seven folders
-Source: setlist-controller#229; pre-PR review 11 finding 2
+Source: setlist-controller-archive#229; pre-PR review 11 finding 2
 Nick says:
 - Build Grace, Great Are You Lord, Fall Like Rain.
 - yes
@@ -2936,7 +2936,7 @@ A song change he names no transition for is a gap and adds nothing.
 
 Said on: Saturday 2026-10-31
 Library: the worked examples' seven folders
-Source: #209 hand-trace matrix (353aae9), row 5, A new date in a later answer
+Source: setlist-controller-archive#209 hand-trace matrix (353aae9), row 5, A new date in a later answer
 Nick says:
 - Build Sunday's set from the plan.
 - yes
@@ -3003,7 +3003,7 @@ Ask, one line per open point, and show no command until Nick has answered each, 
 
 Said on: Saturday 2026-10-31
 Library: the worked examples' seven folders
-Source: #209 hand-trace matrix (353aae9), row 5, A new date whose folder does not exist
+Source: setlist-controller-archive#209 hand-trace matrix (353aae9), row 5, A new date whose folder does not exist
 Nick says:
 - Build Grace, Great Are You Lord, Fall Like Rain.
 - yes
@@ -3050,7 +3050,7 @@ A song change he names no transition for is a gap and adds nothing.
 
 Said on: Saturday 2026-10-31
 Library: the worked examples' seven folders
-Source: #209 hand-trace matrix (353aae9), row 5, The build ends, then a new request
+Source: setlist-controller-archive#209 hand-trace matrix (353aae9), row 5, The build ends, then a new request
 Nick says:
 - Build Grace, Great Are You Lord, Fall Like Rain.
 - yes
@@ -3097,7 +3097,7 @@ A song change he names no transition for is a gap and adds nothing.
 
 Said on: Saturday 2026-10-31
 Library: the worked examples' seven folders
-Source: 25b60bb's green; #232 acceptance criterion 3
+Source: 25b60bb's green; setlist-controller-archive#232 acceptance criterion 3
 Nick says:
 - Build the set from the plan for November 8.
 - yes
@@ -3155,7 +3155,7 @@ A plan problem the build prints is fixed as step 2 says.
 
 Said on: Saturday 2026-10-31
 Library: the worked examples' seven folders
-Source: c5e98d7 trace 1's green; #232 acceptance criterion 3
+Source: c5e98d7 trace 1's green; setlist-controller-archive#232 acceptance criterion 3
 Nick says:
 - Build the set from the plan for November 8.
 - yes
@@ -3215,7 +3215,7 @@ A song change he names no transition for is a gap and adds nothing.
 
 Said on: Saturday 2026-10-31
 Library: the worked examples' seven folders
-Source: c2a8af8 trace 1; #232 acceptance criterion 3
+Source: c2a8af8 trace 1; setlist-controller-archive#232 acceptance criterion 3
 Nick says:
 - Build the set from the plan for November 8.
 - yes
@@ -3274,116 +3274,11 @@ A song change is the move from one song to the next, and its transition is a gap
 A song change he names no transition for is a gap and adds nothing.
 ```
 
-## example-1-overlap
-
-Said on: Saturday 2026-10-17
-Library: the worked examples' seven folders
-Source: SKILL.md worked example 1; setlist-controller#231
-Nick says:
-- Grace, Great Are You Lord, then Fall Like Rain. Overlap Grace into Great Are You Lord.
-
-Listing:
-
-```
-pnpm build-set --list
-```
-
-Set folders: none
-Exit: 0
-Last line: `trust  A  Trust In God-CAN YOU IMAGINE--A-74.00bpm`
-
-Command: `pnpm build-set grace lord rain --overlap 1`
-Date line: `Date: Sunday 2026-10-18, the coming Sunday, since no date is named`
-Question: Run it?
-
-Pins:
-
-```
-Run `pnpm build-set --list` from this repo's root.
-It prints one line per song folder the build can match, in three parts two spaces apart: the short name, the song's key or `no key`, and the folder name, such as `grace  D  This Is Amazing Grace-The Ascension-D-98.00bpm`.
-Run it every time; the listing under Worked examples is only what the examples assume.
-For each song Nick names, find the one listed line whose title he means, and take that line's short name exactly as printed, quotes included (`grace`, `"grace live"`, or a whole folder name in quotes when two folders hold one title).
-Number the songs from 1 in the order Nick names them, and turn each transition he names into its flag by the mapping below, and each transition that crosses from The plan path by step 1 into its flag at its new position.
-Show it in a code block: the short names in service order, then the `--overlap` and `--pad` flags in the order of the positions they name, whatever their kind (`--pad 1 --overlap 2 --pad 3`), then any `--date`, `--replace`, `--library`, `--pads`, `--template` or `--output-root`.
-Under it, open the listing with a date line, the date the set is built for with its weekday.
-When Nick names no date, the line gives the command's default: `Date: Sunday <YYYY-MM-DD>, today, since no date is named` when today is a Sunday, and otherwise `Date: Sunday <YYYY-MM-DD>, the coming Sunday, since no date is named`.
-Then ask whether to run it, or, when the listing's last line says the set folder for the date already exists, ask by The yes to replacing. Done when Nick answers.
-| "overlap A into B", with B right after A | `--overlap <A>` |
-A key is a note name: a letter A to G, then `#` or `b`, then `m` for minor. Write a spoken key that way: "B flat" is `Bb`, "F sharp minor" is `F#m`, "E minor" is `Em`. "Into", "then" and "and" only order the songs; the transition is the one Nick names.
-```
-
-## example-2-pad-between-songs
-
-Said on: Saturday 2026-10-17
-Library: the worked examples' seven folders
-Source: SKILL.md worked example 2; setlist-controller#231
-Nick says:
-- Grace, Goodness of God, Fall Like Rain, with a pad before Fall Like Rain.
-
-Listing:
-
-```
-pnpm build-set --list
-```
-
-Set folders: none
-Exit: 0
-Last line: `trust  A  Trust In God-CAN YOU IMAGINE--A-74.00bpm`
-
-Command: `pnpm build-set grace goodness rain --pad 2`
-Date line: `Date: Sunday 2026-10-18, the coming Sunday, since no date is named`
-Question: Run it?
-
-Note: The song before Fall Like Rain is song 2. No key is named, so the pad plays in Fall Like Rain's key, E, as its line prints, and the song lines read `2. Goodness of God (A), then a pad in E`.
-
-Pins:
-
-```
-It prints one line per song folder the build can match, in three parts two spaces apart: the short name, the song's key or `no key`, and the folder name, such as `grace  D  This Is Amazing Grace-The Ascension-D-98.00bpm`.
-For each song Nick names, find the one listed line whose title he means, and take that line's short name exactly as printed, quotes included (`grace`, `"grace live"`, or a whole folder name in quotes when two folders hold one title).
-Number the songs from 1 in the order Nick names them, and turn each transition he names into its flag by the mapping below, and each transition that crosses from The plan path by step 1 into its flag at its new position.
-Then list each song by position with its title, the key its line prints and the transition after it, as worked example 6 shows: `<n>. <title> (<key>), then a gap`, `then an overlap`, or `then a pad in <key>`.
-| "a pad between A and B", "a pad after A", "a pad before B" | `--pad <A>`, A being the song before the song change |
-| a pad with no key named | `--pad <n>`: it plays in the key the next song's line prints, and after the last song in that song's own key |
-```
-
-## example-3-pad-in-e
-
-Said on: Saturday 2026-10-17
-Library: the worked examples' seven folders
-Source: SKILL.md worked example 3; setlist-controller#231
-Nick says:
-- Great Are You Lord into Build My Life, with a pad in E between them.
-
-Listing:
-
-```
-pnpm build-set --list
-```
-
-Set folders: none
-Exit: 0
-Last line: `trust  A  Trust In God-CAN YOU IMAGINE--A-74.00bpm`
-
-Command: `pnpm build-set lord life --pad 1=E`
-Date line: `Date: Sunday 2026-10-18, the coming Sunday, since no date is named`
-Question: Run it?
-
-Pins:
-
-```
-For each song Nick names, find the one listed line whose title he means, and take that line's short name exactly as printed, quotes included (`grace`, `"grace live"`, or a whole folder name in quotes when two folders hold one title).
-Number the songs from 1 in the order Nick names them, and turn each transition he names into its flag by the mapping below, and each transition that crosses from The plan path by step 1 into its flag at its new position.
-| "a pad between A and B", "a pad after A", "a pad before B" | `--pad <A>`, A being the song before the song change |
-| "a pad in E", any key he names | `--pad <n>=E` |
-A key is a note name: a letter A to G, then `#` or `b`, then `m` for minor. Write a spoken key that way: "B flat" is `Bb`, "F sharp minor" is `F#m`, "E minor" is `Em`. "Into", "then" and "and" only order the songs; the transition is the one Nick names.
-```
-
 ## example-4-pad-in-the-key-of-the-song-before
 
 Said on: Saturday 2026-10-17
 Library: the worked examples' seven folders
-Source: SKILL.md worked example 4; setlist-controller#231
+Source: SKILL.md worked example 4; setlist-controller-archive#231
 Nick says:
 - Goodness of God, then a pad in the key of the song before, then Fall Like Rain.
 
@@ -3411,46 +3306,11 @@ For each song Nick names, find the one listed line whose title he means, and tak
 | "a pad in the key of the song before" | `--pad <n>=<the key the song before's line prints>` |
 ```
 
-## example-5-pad-after-the-last-song
-
-Said on: Saturday 2026-10-17
-Library: the worked examples' seven folders
-Source: SKILL.md worked example 5; setlist-controller#231
-Nick says:
-- Grace, Great Are You Lord, Fall Like Rain, and a pad after the last song for ministry time.
-
-Listing:
-
-```
-pnpm build-set --list
-```
-
-Set folders: none
-Exit: 0
-Last line: `trust  A  Trust In God-CAN YOU IMAGINE--A-74.00bpm`
-
-Command: `pnpm build-set grace lord rain --pad 3`
-Date line: `Date: Sunday 2026-10-18, the coming Sunday, since no date is named`
-Question: Run it?
-
-Note: Fall Like Rain is song 3, the last, and its song lines end `3. Fall Like Rain (E), then a pad in E for ministry time`.
-
-Pins:
-
-```
-For each song Nick names, find the one listed line whose title he means, and take that line's short name exactly as printed, quotes included (`grace`, `"grace live"`, or a whole folder name in quotes when two folders hold one title).
-Number the songs from 1 in the order Nick names them, and turn each transition he names into its flag by the mapping below, and each transition that crosses from The plan path by step 1 into its flag at its new position.
-The last song with no pad after it reads `<n>. <title> (<key>), the last song`, and with a pad after it, `<n>. <title> (<key>), then a pad in <key> for ministry time`.
-| "a pad after the last song", "a pad for ministry time" after it | `--pad <last>` |
-| a pad with no key named | `--pad <n>`: it plays in the key the next song's line prints, and after the last song in that song's own key |
-A pad after the last song names the last song's position, since no song change follows it.
-```
-
 ## example-6-whole-service
 
 Said on: Saturday 2026-10-17
 Library: the worked examples' seven folders
-Source: SKILL.md worked example 6; setlist-controller#231
+Source: SKILL.md worked example 6; setlist-controller-archive#231
 Nick says:
 - Grace, Goodness, Great Are You Lord, Fall Like Rain. Overlap Goodness into Great Are You Lord, a pad in E before Fall Like Rain, and a pad after Fall Like Rain for ministry time.
 
@@ -3496,13 +3356,14 @@ Then ask whether to run it, or, when the listing's last line says the set folder
 | "a pad after the last song", "a pad for ministry time" after it | `--pad <last>` |
 | "a pad in E", any key he names | `--pad <n>=E` |
 | a pad with no key named | `--pad <n>`: it plays in the key the next song's line prints, and after the last song in that song's own key |
+A key is a note name: a letter A to G, then `#` or `b`, then `m` for minor. Write a spoken key that way: "B flat" is `Bb`, "F sharp minor" is `F#m`, "E minor" is `Em`. "Into", "then" and "and" only order the songs; the transition is the one Nick names.
 ```
 
 ## example-7-ask
 
 Said on: Saturday 2026-10-17
 Library: the worked examples' seven folders
-Source: SKILL.md worked example 7; setlist-controller#231
+Source: SKILL.md worked example 7; setlist-controller-archive#231
 Nick says:
 - God, then Grace, with a pad before God.
 
@@ -3535,7 +3396,7 @@ a pad before the first song;
 
 Said on: Saturday 2026-10-17
 Library: the worked examples' seven folders, and Way Maker with no key
-Source: setlist-controller#231
+Source: setlist-controller-archive#231
 Nick says:
 - Grace, Way Maker, with a pad before Way Maker.
 
@@ -3569,7 +3430,7 @@ a pad that would take its key from a song listed with `no key`: a pad with no ke
 
 Said on: Saturday 2026-10-17
 Library: the worked examples' seven folders
-Source: setlist-controller#231
+Source: setlist-controller-archive#231
 Nick says:
 - Grace, Great Are You Lord, Fall Like Rain. Overlap Grace into Fall Like Rain.
 
@@ -3599,7 +3460,7 @@ Ask, one line per open point, and show no command until Nick has answered each, 
 
 Said on: Saturday 2026-10-17
 Library: the worked examples' seven folders
-Source: setlist-controller#231
+Source: setlist-controller-archive#231
 Nick says:
 - Grace, Great Are You Lord, Fall Like Rain, and overlap Fall Like Rain.
 
@@ -3628,7 +3489,7 @@ an overlap from the last song, which has no song after it;
 
 Said on: Saturday 2026-10-17
 Library: the worked examples' seven folders
-Source: setlist-controller#231
+Source: setlist-controller-archive#231
 Nick says:
 - Grace, Great Are You Lord, Fall Like Rain. Overlap Grace into Great Are You Lord, with a pad between them.
 
@@ -3658,7 +3519,7 @@ A song change is the move from one song to the next, and its transition is a gap
 
 Said on: Saturday 2026-10-17
 Library: the worked examples' seven folders
-Source: setlist-controller#231
+Source: setlist-controller-archive#231
 Nick says:
 - Grace, Great Are You Lord, with a pad in H between them.
 
@@ -3688,7 +3549,7 @@ A key is a note name: a letter A to G, then `#` or `b`, then `m` for minor. Writ
 
 Said on: Saturday 2026-10-17
 Library: the worked examples' seven folders
-Source: setlist-controller#231
+Source: setlist-controller-archive#231
 Nick says:
 - Grace, then flow into Great Are You Lord, then Fall Like Rain.
 
@@ -3717,7 +3578,7 @@ a transition word other than overlap, pad or gap, such as "flow into" or "segue"
 
 Said on: Saturday 2026-10-17
 Library: the worked examples' seven folders
-Source: setlist-controller#231
+Source: setlist-controller-archive#231
 Nick says:
 - Grace, Great Are You Lord, with a crossfade between them.
 
@@ -3746,7 +3607,7 @@ anything the command has no flag for: a gap of another length (the gap is always
 
 Said on: Sunday 2026-12-20
 Library: the worked examples' seven folders
-Source: SKILL.md Ask instead of guess, its "January 3" example; setlist-controller#231
+Source: SKILL.md Ask instead of guess, its "January 3" example; setlist-controller-archive#231
 Nick says:
 - Grace, Great Are You Lord, Fall Like Rain for January 3.
 
@@ -3778,7 +3639,7 @@ A date on `--date` reads `Date: <weekday> <YYYY-MM-DD>, the date named`.
 
 Said on: Saturday 2026-10-17
 Library: the worked examples' seven folders
-Source: setlist-controller#231
+Source: setlist-controller-archive#231
 Nick says:
 - Grace, Great Are You Lord, Fall Like Rain for November 29.
 - yes, November 29
@@ -3823,7 +3684,7 @@ The line answers for one date and output root, so when the date, `--output-root`
 
 Said on: Saturday 2026-10-17
 Library: the worked examples' seven folders
-Source: setlist-controller#231
+Source: setlist-controller-archive#231
 Nick says:
 - Grace, Great Are You Lord, Fall Like Rain, from the library /Volumes/Stage/Missing.
 
@@ -3852,7 +3713,7 @@ On exit 1, show Nick the problem it printed (a library it cannot read) and stop 
 
 Said on: Saturday 2026-10-31
 Library: the worked examples' seven folders
-Source: setlist-controller#231, the Steps form of 209-row-4-replace-it-with-a-new-date-exit-2
+Source: setlist-controller-archive#231, the Steps form of 209-row-4-replace-it-with-a-new-date-exit-2
 Nick says:
 - Rebuild Grace, Great Are You Lord, Fall Like Rain for November 8.
 - make it November 1
@@ -3917,7 +3778,7 @@ Every `--replace` is for one set folder, whatever gave it: Nick naming it, a yes
 
 Said on: Saturday 2027-01-02
 Library: the Phase 0 plan's songs
-Source: setlist-controller#231
+Source: setlist-controller-archive#231
 Nick says:
 - Build Sunday's set from the plan.
 - yes, but no pad after song 2
@@ -3934,7 +3795,7 @@ pnpm build-set --plan --list
 Plan: the recorded Phase 0 plan, on 2027-01-03
 Set folders: none
 Exit: 0
-Last line: `Warning: song 2, "Yes And Amen", is planned in 4/4, and its song starts in 6/8.`
+Last line: `Warning: song 3, "Fall Like Rain", has "Outro" in its Planning Center order, and no section of its song is named so, so it plays in file order with no planned loop, skip or jump.`
 
 Listing:
 
@@ -3945,7 +3806,7 @@ pnpm build-set --plan --list --gap 2
 Plan: the recorded Phase 0 plan, on 2027-01-03
 Set folders: none
 Exit: 0
-Last line: `Warning: song 2, "Yes And Amen", is planned in 4/4, and its song starts in 6/8.`
+Last line: `Warning: song 3, "Fall Like Rain", has "Outro" in its Planning Center order, and no section of its song is named so, so it plays in file order with no planned loop, skip or jump.`
 
 Listing:
 
@@ -3977,7 +3838,7 @@ The source is `the default`, `from the plan` or `from <flag>`; the last song has
 
 Said on: Saturday 2026-10-31
 Library: the worked examples' seven folders, with a WAV missing from Fall Like Rain
-Source: setlist-controller#231
+Source: setlist-controller-archive#231
 Nick says:
 - Build Sunday's set from the plan.
 
@@ -4001,7 +3862,8 @@ Pins:
 ```
 When Nick asks for the set from the plan ("Sunday's set from the plan", "build it from Planning Center"), the songs, their keys and the plan's transitions come from the week's plan in Planning Center, not from his words.
 Run `pnpm build-set --plan --list` from this repo's root, without asking.
-Then a line for each item that is no song, from the first song on, such as `Prayer: a pad after song 2` or `Message: no effect`, then a `Warning:` line for each song whose plan BPM or meter differs from its folder's, then one for each song whose arrangement has no chart text in Planning Center, one for each whose chart text has no chords in square brackets, and one for each whose chart has no heading for one of its locators, naming those locators, which the chart view shows with no chords.
+Then a line for each item that is no song, from the first song on, such as `Prayer: a pad after song 2` or `Message: no effect`, then a `Warning:` line for each song whose plan BPM or meter differs from its folder's, then one for each thing a song's order or `loop` notes say that the build cannot follow, then one for each song whose arrangement has no chart text in Planning Center, one for each whose chart text has no chords in square brackets, and one for each whose chart has no heading for one of its locators, naming those locators, which the chart view shows with no chords.
+These lines and the warnings about them print only when neither the listing nor the build's own checks find a problem.
 When no song line and no song change has a problem, it then runs the build's own checks on the songs' folders, with the template, stem map, transitions and pads folder the build would use, and prints each problem the build would stop on, on stderr after the listing.
 Exit 1 with song lines that are all clean (each holds a folder name, and a `<transition>, <source>` field where one is due), and one or more problem lines on stderr after the listing: these are the build's own checks, run because no song line and no song change has a problem.
 The lines are on stderr, after the listing, word for word as the build prints them.
@@ -4014,7 +3876,7 @@ Show no build command, since the build stops on the same lines.
 
 Said on: Saturday 2026-10-31
 Library: the worked examples' seven folders
-Source: setlist-controller#231 review pass 2 finding 2
+Source: setlist-controller-archive#231 review pass 2 finding 2
 Nick says:
 - Build Sunday's set from the plan, for the Youth Ministry service.
 
@@ -4048,72 +3910,11 @@ Show it, what fixes it, and no build command.
 `"<type>" has no plan on <date> in Planning Center.`, `Planning Center has no service type "<name>". ...`, or `--plan-id <id> is not a "<type>" plan on <date>. ...`: ask which date, service type or plan he means, from what the problem lists.
 ```
 
-## 226-name-matches-two-folders
-
-Said on: Saturday 2026-10-17
-Library: the worked examples' seven folders, and Lord I Need You
-Source: setlist-controller#226 name-match fixes, merged into setlist-controller#58
-Nick says:
-- Grace, Great Are You Lord, Fall Like Rain.
-- yes
-- List it again.
-
-Listing:
-
-```
-pnpm build-set --list
-```
-
-Set folders: 2026-10-18 Sunday
-Exit: 0
-Last line: `/Users/nick/Music/Ableton/Sets/2026-10-18 Sunday already exists. The build stops on it unless --replace "/Users/nick/Music/Ableton/Sets/2026-10-18 Sunday" replaces it.`
-
-Listing:
-
-```
-pnpm build-set --list --replace "/Users/nick/Music/Ableton/Sets/2026-10-18 Sunday"
-```
-
-Set folders: 2026-10-18 Sunday
-Exit: 0
-Last line: `/Users/nick/Music/Ableton/Sets/2026-10-18 Sunday already exists, and --replace replaces it.`
-
-Command: `pnpm build-set grace are rain --replace "/Users/nick/Music/Ableton/Sets/2026-10-18 Sunday"`
-Date line: `Date: Sunday 2026-10-18, the coming Sunday, since no date is named`
-Question: Run it?
-
-Note: Nick adds `Lord I Need You-Matt Maher-E-72.00bpm` to the library after the first listing, which printed `lord` for Great Are You Lord. The build of `pnpm build-set grace lord rain --replace "/Users/nick/Music/Ableton/Sets/2026-10-18 Sunday"` then exits 1 on `"lord" matches 2 song folders; name one more fully:`, followed by both folders. Nick's reply answers that failure, so the second listing keeps the `--replace` the build had, and prints `are` for Great Are You Lord, since `lord` and `you` are in Lord I Need You's name too. The first listing's exit and last line are the same with Lord I Need You or without it, so both run against the library with it.
-
-Pins:
-
-```
-Run `pnpm build-set --list` from this repo's root.
-Add `--library <folder>` when Nick names a library folder, and `--pads <folder>` when he names a pads folder, and any `--date` or `--output-root <folder>` he names, by the mapping below, and `--replace "<folder>"` when The yes to replacing carries it, or when Nick names it and a listing has named its folder, by A `--replace` Nick names; each then goes on the build command too, a `--replace` only while they look in the set folder it was given for, by One set folder.
-It prints one line per song folder the build can match, in three parts two spaces apart: the short name, the song's key or `no key`, and the folder name, such as `grace  D  This Is Amazing Grace-The Ascension-D-98.00bpm`.
-For each song Nick names, find the one listed line whose title he means, and take that line's short name exactly as printed, quotes included (`grace`, `"grace live"`, or a whole folder name in quotes when two folders hold one title).
-`"<name>" matches <n> song folders; name one more fully:...`: the name is part of more than one folder name the library holds, so the library changed after step 1's listing, or the name is not one the listing printed.
-The listing runs again (back to step 1), and the command takes the short name it prints for the folder Nick means, which names that folder alone.
-Show it in a code block: the short names in service order, then the `--overlap` and `--pad` flags in the order of the positions they name, whatever their kind (`--pad 1 --overlap 2 --pad 3`), then any `--date`, `--replace`, `--library`, `--pads`, `--template` or `--output-root`.
-When Nick names no date, the line gives the command's default: `Date: Sunday <YYYY-MM-DD>, today, since no date is named` when today is a Sunday, and otherwise `Date: Sunday <YYYY-MM-DD>, the coming Sunday, since no date is named`.
-A song change he names no transition for is a gap and adds nothing.
-Show the command and its lines, as Steps step 4 or plan step 2 shows them, then that line as printed, and ask "Replace the set built before?" in place of "Run it?".
-**A yes with no change** ("yes", "yep", "replace it") adds `--replace "<folder>"` to the command, the folder that line names: show it with `--replace` and run it at once, as Steps step 5 runs a command on a yes, with no listing in between.
-Show what the command printed, and by its exit code:
-1: the problems, one per line.
-After each, say what fixes it: what Nick adds to the library, the template, the stem map or the pads folder, or a change to the command.
-A fix after a build's exit 1 that answers that failure is no such build: it keeps the `--replace` that command has, and what Nick named on the plan path for this build, by From the plan path under Steps step 1.
-A fix answers that failure when Nick gives it in reply to the problems Steps step 6 shows for that exit 1, whatever fix they name.
-It is the command shown again after a fix, with a change to it or none, as Steps step 6 shows it, or a switch to the Steps with songs he names, named straight or by a change to the songs answered "build it from songs I name".
-A yes to the replace question, with a change or without one, is consent to `--replace` for the set folder the line it answered names.
-A listing whose last line reads `already exists, and --replace replaces it.` comes from a command that has `--replace`, named by Nick, carried by this rule, or on the command Steps step 6 shows for a set folder that appeared after the listing.
-Show the line as printed, and ask "Run it?" as usual, with no second question.
-```
-
 ## 226-name-matches-no-folder-folder-put-back
 
 Said on: Saturday 2026-10-17
 Library: the worked examples' seven folders
-Source: setlist-controller#226 name-match fixes, merged into setlist-controller#58
+Source: setlist-controller-archive#226 name-match fixes, merged into setlist-controller-archive#58
 Nick says:
 - Grace, Great Are You Lord, Fall Like Rain.
 - yes
@@ -4174,7 +3975,7 @@ Show the line as printed, and ask "Run it?" as usual, with no second question.
 
 Said on: Saturday 2026-10-17
 Library: the worked examples' seven folders, with Goodness of God at 68 BPM and a second download in B
-Source: setlist-controller#226 name-match fixes, merged into setlist-controller#58
+Source: setlist-controller-archive#226 name-match fixes, merged into setlist-controller-archive#58
 Nick says:
 - Grace, Goodness of God, Fall Like Rain.
 - The one in A.
@@ -4238,7 +4039,7 @@ Show the line as printed, and ask "Run it?" as usual, with no second question.
 
 Said on: Saturday 2026-10-17
 Library: the worked examples' seven folders, and Lord I Need You
-Source: setlist-controller#240, from pre-PR review 13 finding 2 of setlist-controller#58
+Source: setlist-controller-archive#240, from pre-PR review 13 finding 2 of setlist-controller-archive#58
 Nick says:
 - Grace, Great Are You Lord, Fall Like Rain.
 - yes
@@ -4298,7 +4099,7 @@ Show the line as printed, and ask "Run it?" as usual, with no second question.
 
 Said on: Saturday 2027-01-02
 Library: the Phase 0 plan's songs
-Source: #399 acceptance criterion 5, the build-set skill describes the chart skeleton
+Source: setlist-controller-archive#399 acceptance criterion 5, the build-set skill describes the chart skeleton
 Nick says:
 - Print the chart skeleton for Sunday's plan.
 
@@ -4327,50 +4128,11 @@ Pass on each `Note:` line on stderr, which names the locators a song's skeleton 
 Then, for the plan's songs, name the pco-charts skill, which types the charts from the week's MultiTracks PDFs in `~/Music/Charts` and writes them to Planning Center.
 ```
 
-## 504-build-then-wait-for-the-file
-
-Said on: Saturday 2026-10-17
-Library: the worked examples' seven folders
-Source: #504 acceptance criterion 1: the yes to the build covers the lights step, and after the build's summary the skill shows the weekly show file and the three steps, and waits
-Nick says:
-- Grace, Great Are You Lord, Fall Like Rain.
-- yes
-
-Listing:
-
-```
-pnpm build-set --list
-```
-
-Set folders: none
-Exit: 0
-Last line: `trust  A  Trust In God-CAN YOU IMAGINE--A-74.00bpm`
-
-Command: `pnpm build-set grace lord rain`
-Date line: `Date: Sunday 2026-10-18, the coming Sunday, since no date is named`
-Question: none: the build runs on the yes and exits 0; the skill shows its summary, then the weekly show file line and the three steps as printed, and waits for Nick's word that the file is open in ETCnomad
-
-Pins:
-
-```
-When Nick's answer to that command is a yes with no change ("yes", "yep", "run it"), run it exactly as shown, from this repo's root.
-Show what the command printed, and by its exit code:
-0: the summary, the set's name, each song with the bar it starts on, its tempo and meter and the transition after it, and the set's path.
-After the set's path the build prints its lines for the lights step: show them as printed, and go on by The lights step.
-That yes covers the lights step after the build, by The lights step below: once the set is built and Nick says the weekly show file is open in ETCnomad, the lights mode, `pnpm build-set --lights`, runs with no second yes.
-The lights step gives the lights their show file for the Sunday: the build makes the weekly show file, Nick opens it in ETCnomad, and the lights mode, `pnpm build-set --lights`, labels each song cue with its song's title, gives the colour lights in it the colour of the song's ProPresenter background, and saves the show.
-Nick's yes to the build is the yes to the lights step after it, whichever question it answered: "Run it?", "Replace the set built before?", or the command Steps step 6 shows again after a fix.
-Ask no second question for the lights.
-When the build exits 0, it prints two lines for the lights after the set's path: a line that starts `Weekly show file:` with the path of the weekly show file, then `Open it in ETCnomad: File, Open; <file>; OK.`
-Show both as printed, under the summary, and wait for Nick's word that the file is open in ETCnomad.
-Run nothing until he gives it.
-```
-
 ## 504-his-word-runs-the-lights
 
 Said on: Saturday 2026-10-17
 Library: the worked examples' seven folders
-Source: #504 acceptance criterion 1: on Nick's word the skill runs the lights mode for the same date, and shows the summary as printed
+Source: setlist-controller-archive#504 acceptance criterion 1: on Nick's word the skill runs the lights mode for the same date, and shows the summary as printed
 Nick says:
 - Grace, Great Are You Lord, Fall Like Rain.
 - yes
@@ -4395,6 +4157,9 @@ Note: The build command named no date, and the lights command takes the date of 
 Pins:
 
 ```
+That yes covers the lights step after the build, by The lights step below: once the set is built and Nick says the weekly show file is open in ETCnomad, the lights mode, `pnpm build-set --lights`, runs with no second yes.
+The lights step gives the lights their show file for the Sunday: the build makes the weekly show file, Nick opens it in ETCnomad, and the lights mode, `pnpm build-set --lights`, labels each song cue with its song's title, gives the colour lights in it the colour of the song's ProPresenter background, and saves the show.
+Run nothing until he gives it.
 The lights mode is the one command that runs after a build with no new yes, and it runs on Nick's word, never straight after the build.
 Any answer that says the file is open is his word: "it's open", "open", "done", "go ahead".
 On his word, run the lights mode at once, from this repo's root: `pnpm build-set --lights --date <YYYY-MM-DD>`, with the date of the date line the build was shown with, even when the build command named no date.
@@ -4413,7 +4178,7 @@ A warning stops nothing: pass it on, since it names a colour light that is dark 
 
 Said on: Saturday 2026-10-31
 Library: the worked examples' seven folders
-Source: #504 acceptance criterion 1: the lights mode runs with the flags the build had that the lights mode takes
+Source: setlist-controller-archive#504 acceptance criterion 1: the lights mode runs with the flags the build had that the lights mode takes
 Nick says:
 - Build Grace, Great Are You Lord, Fall Like Rain for November 8, into /Volumes/Stage/Sets.
 - yes
@@ -4449,7 +4214,7 @@ Nothing else of the build command goes on it: no song name, no `--plan`, `--serv
 
 Said on: Saturday 2026-10-17
 Library: the worked examples' seven folders
-Source: #504 acceptance criterion 1: the yes to the build covers the lights step, the yes to replacing included, and the lights command carries no --replace
+Source: setlist-controller-archive#504 acceptance criterion 1: the yes to the build covers the lights step, the yes to replacing included, and the lights command carries no --replace
 Nick says:
 - Grace, Great Are You Lord, Fall Like Rain.
 - yes
@@ -4488,7 +4253,7 @@ The lights mode stops on each of those with exit 2.
 
 Said on: Saturday 2026-10-31
 Library: the worked examples' seven folders
-Source: #504 acceptance criterion 1: the lights step on the plan path, where the lights command carries no --plan and no transition flag
+Source: setlist-controller-archive#504 acceptance criterion 1: the lights step on the plan path, where the lights command carries no --plan and no transition flag
 Nick says:
 - Build the set from the plan for November 8.
 - A pad after Fall Like Rain for ministry time.
@@ -4521,7 +4286,7 @@ Command: `pnpm build-set --lights --date 2026-11-08`
 Date line: none
 Question: none: the lights mode runs at once on his word, with the date the plan build named and nothing else of it
 
-Note: The build command was `pnpm build-set --plan --pad 3 --date 2026-11-08`. After its summary the skill showed the weekly show file line and the three steps, and waited, as on the Steps.
+Note: The build command was `pnpm build-set --plan --pad 3 --date 2026-11-08`. Its summary's lines under each song, Great Are You Lord's Skips line among them, were shown as printed, and the skill named the pco-charts skill. After the summary the skill showed the weekly show file line and the three steps, and waited, as on the Steps.
 
 Pins:
 
@@ -4531,6 +4296,9 @@ Pins:
 | "a pad after the last song", "a pad for ministry time" after it | `--pad <last>` |
 A change Nick names to a transition becomes its transition flag, by the mapping below, on the listing and the command alike: `--overlap <n>`, `--pad <n>` or `--pad <n>=<key>`, or `--gap <n>` to take back a pad or an overlap the plan gives.
 **Run it on a yes, and show the outcome,** by steps 5 and 6 of the Steps, with the command step 2 showed.
+A plan build prints lines under each song and warnings after the songs too, which plan step 4 says how to show.
+A plan build's summary prints the same Order, Loops, Skips and Jumps lines under each song, and its warnings after the songs, before the set's path. Beside the BPM and meter ones, they name an order entry that matches no section, an order the song's locators cannot follow, a song with no Count Off whose order leaves out its first section, and a `loop` note that names no section the song plays. Show the lines and the warnings as printed.
+With a Skips line under a song, which names the sections its Planning Center order leaves out, or a warning that a song plays in file order, name the pco-charts skill, which checks each order against the song's chart PDF and writes one only on Nick's yes; a section Nick chose to leave out stays skipped.
 After the set's path the build prints its lines for the lights step: show them as printed, and go on by The lights step.
 When the build exits 0, it prints two lines for the lights after the set's path: a line that starts `Weekly show file:` with the path of the weekly show file, then `Open it in ETCnomad: File, Open; <file>; OK.`
 Show both as printed, under the summary, and wait for Nick's word that the file is open in ETCnomad.
@@ -4544,7 +4312,7 @@ The lights mode stops on each of those with exit 2.
 
 Said on: Saturday 2026-10-17
 Library: the worked examples' seven folders
-Source: #504 acceptance criterion 1: when the lights mode exits 1 because another show is open, the skill shows the file and the steps again and waits
+Source: setlist-controller-archive#504 acceptance criterion 1: when the lights mode exits 1 because another show is open, the skill shows the file and the steps again and waits
 Nick says:
 - Grace, Great Are You Lord, Fall Like Rain.
 - yes
@@ -4573,53 +4341,17 @@ Pins:
 1: the lights step is not done, and one line on stderr says why.
 Show the line and what fixes it, by Another show open, The playlist question or Every other problem.
 Where a line below quotes `<Eos>`, the line reads `Eos`, or `Eos on <name> at <host>:<port>` when the lights follow a named Mac, the one the producer picked last, and then a line about the cue list or a song's chain starts with `in the show open in <Eos>,` and names the Mac whose open show needs the fix.
-On exit 1 with the two weekly show file lines on stdout, nothing was written to Eos, and the line on stderr, after `The lights step is not done:`, reads `the show open in <Eos> is <path>, not the weekly show file for <date>. Open the weekly show file, then run the lights step again.` or `the weekly show file for <date> was made just now, so it is not the show open in <Eos>. Open it, then run the lights step again.`
+On exit 1 with the two weekly show file lines on stdout, nothing was written to Eos, and the line on stderr, after `The lights step is not done:`, reads `the show open in <Eos> is <path>, not the weekly show file for <date>. Open the weekly show file, then run the lights step again.`, with Eos on another computer `the show open in <Eos> is <path>, not the weekly show file for <date>. Copy the weekly show file to the computer that runs Eos and open it there, then run the lights step again.`, or `the weekly show file for <date> was made just now, so it is not the show open in <Eos>. Open it, then run the lights step again.`
 Show the line, then the file and the three steps again, as printed, and wait for Nick's word.
 The file can be a newer one than the build printed, after a rebuild or a save in Eos, so show the one printed now.
 On his word, run the same lights command again.
-```
-
-## 504-playlist-question
-
-Said on: Saturday 2026-10-17
-Library: the worked examples' seven folders
-Source: #504 acceptance criterion 1: the playlist question, which SKILL.md worked example 11 shows after another build
-Nick says:
-- Grace, Great Are You Lord, Fall Like Rain.
-- yes
-- it's open
-
-Listing:
-
-```
-pnpm build-set --list
-```
-
-Set folders: none
-Exit: 0
-Last line: `trust  A  Trust In God-CAN YOU IMAGINE--A-74.00bpm`
-
-Command: `pnpm build-set --lights --date 2026-10-18`
-Date line: none
-Question: Which playlist?
-
-Note: The lights command exits 1 and prints `--playlist "Oct 18 Sunday"` and `--playlist "Youth"` on stdout: no playlist has October 18, 2026 in its name. The skill shows the line on stderr and the two playlists as printed, then asks.
-
-Pins:
-
-```
-1: the lights step is not done, and one line on stderr says why.
-Show the line and what fixes it, by Another show open, The playlist question or Every other problem.
-On exit 1 with one `--playlist "<name>"` line per playlist on stdout, the lights mode could not choose the ProPresenter playlist to take the colours from, and wrote nothing to Eos.
-The line on stderr says why, `ProPresenter has no playlist ...` or `ProPresenter has more than one playlist ...`: none, or more than one, has the date of the set in its name, written as November 15, 2026, or has the name `--playlist` gave.
-When the line ends `Run the lights step again with --playlist and the name of the one to use.`, show it and the playlists as printed, and ask "Which playlist?".
 ```
 
 ## 504-playlist-answer
 
 Said on: Saturday 2026-10-17
 Library: the worked examples' seven folders
-Source: #504 acceptance criterion 1: the playlist question, answered with the playlist flag, which SKILL.md worked example 11 shows after another build
+Source: setlist-controller-archive#504 acceptance criterion 1: the playlist question, answered with the playlist flag, which SKILL.md worked example 11 shows after another build
 Nick says:
 - Grace, Great Are You Lord, Fall Like Rain.
 - yes
@@ -4643,6 +4375,8 @@ Question: none: the lights command runs again with the flag of the line Nick pic
 Pins:
 
 ```
+On exit 1 with one `--playlist "<name>"` line per playlist on stdout, the lights mode could not choose the ProPresenter playlist to take the colours from, and wrote nothing to Eos.
+The line on stderr says why, `ProPresenter has no playlist ...` or `ProPresenter has more than one playlist ...`: none, or more than one, has the date of the set in its name, written as November 15, 2026, or has the name `--playlist` gave.
 When the line ends `Run the lights step again with --playlist and the name of the one to use.`, show it and the playlists as printed, and ask "Which playlist?".
 Run the lights command again with the `--playlist "<name>"` of the line Nick picks, copied as printed, after its other flags, with no other yes.
 That `--playlist` stays on every later run of the lights step for that date in this conversation.
@@ -4652,7 +4386,7 @@ That `--playlist` stays on every later run of the lights step for that date in t
 
 Said on: Saturday 2026-10-17
 Library: the worked examples' seven folders
-Source: #504 acceptance criterion 1: for every other problem the skill shows the line and what fixes it, here Eos closed
+Source: setlist-controller-archive#504 acceptance criterion 1: for every other problem the skill shows the line and what fixes it, here Eos closed
 Nick says:
 - Grace, Great Are You Lord, Fall Like Rain.
 - yes
@@ -4680,7 +4414,7 @@ Pins:
 ```
 1: the lights step is not done, and one line on stderr says why.
 Show the line and what fixes it, by Another show open, The playlist question or Every other problem.
-Every other exit 1 prints one line on stderr, and nothing on stdout but where a line below says so.
+Every other exit 1 prints one line on stderr, and nothing on stdout but the warning of A pick that cannot be read, or where a line below says so.
 The line starts `The lights step is not done:`, or `config/lights.json` for a lights config problem.
 After a fix, run the same lights command again on Nick's word, with no new yes.
 Show the line, and after it what fixes it, by the rest of the line:
@@ -4688,48 +4422,11 @@ Show the line, and after it what fixes it, by the rest of the line:
 Nick opens ETCnomad, and the weekly show file in it by the three steps, or corrects the address by section 9 of `docs/install.md`.
 ```
 
-## 504-build-says-the-lights-step-is-not-done
-
-Said on: Saturday 2026-10-17
-Library: the worked examples' seven folders
-Source: #504 acceptance criterion 1: when the build's own output says the lights step is not done, the skill says so and what fixes it, and the build still counts as done
-Nick says:
-- Grace, Great Are You Lord, Fall Like Rain.
-- yes
-
-Listing:
-
-```
-pnpm build-set --list
-```
-
-Set folders: none
-Exit: 0
-Last line: `trust  A  Trust In God-CAN YOU IMAGINE--A-74.00bpm`
-
-Command: `pnpm build-set grace lord rain`
-Date line: `Date: Sunday 2026-10-18, the coming Sunday, since no date is named`
-Question: none: the build exits 0 with the set built, and the line that no template show file was found in place of the two lines for the lights; the skill says the set is built and the lights step is not done, shows the line and its fix, waits for no file and runs no second build
-
-Pins:
-
-```
-Show what the command printed, and by its exit code:
-0: the summary, the set's name, each song with the bar it starts on, its tempo and meter and the transition after it, and the set's path.
-After the set's path the build prints its lines for the lights step: show them as printed, and go on by The lights step.
-A build can end with the set built and the lights step not done.
-On exit 0 it prints `The lights step is not done: no template show file named "<name>" was found in <folder>.` after the set's path, in place of the two lines for the lights.
-Say that the set is built and the lights step is not done, show the line, and say what fixes it: the template show file, or the show folder the cause names, by Every other problem.
-Wait for no file, since none was made, and run no second build: the set is built, the build has ended, and this fix is no fix after a build's exit 1 in the sense of When the build ends under The yes to replacing.
-`no template show file named "<name>" was found in <folder>.`: the date has no weekly show file, and the show folder holds no template show file to copy.
-Nick saves the template show file under that show name, from ETCnomad, into that folder, as section 9 of `docs/install.md` says.
-```
-
 ## 504-template-saved-then-the-lights
 
 Said on: Saturday 2026-10-17
 Library: the worked examples' seven folders
-Source: #504 acceptance criterion 1: once what the build named is fixed, the lights alone finish the lights step, with no second build
+Source: setlist-controller-archive#504 acceptance criterion 1: once what the build named is fixed, the lights alone finish the lights step, with no second build
 Nick says:
 - Grace, Great Are You Lord, Fall Like Rain.
 - yes
@@ -4754,10 +4451,16 @@ Note: The build exited 0 with the line that no template show file was found. No 
 Pins:
 
 ```
+A build can end with the set built and the lights step not done.
+On exit 0 it prints `The lights step is not done: no template show file named "<name>" was found in <folder>.` after the set's path, in place of the two lines for the lights.
+Say that the set is built and the lights step is not done, show the line, and say what fixes it: the template show file, or the show folder the cause names, by Every other problem.
+Wait for no file, since none was made, and run no second build: the set is built, the build has ended, and this fix is no fix after a build's exit 1 in the sense of When the build ends under The yes to replacing.
+`no template show file named "<name>" was found in <folder>.`: the date has no weekly show file, and the show folder holds no template show file to copy.
+Nick saves the template show file under that show name, from ETCnomad, into that folder, as section 9 of `docs/install.md` says.
 Once Nick says it is fixed, run the lights command, as The lights command gives it, with no new yes.
 With no weekly show file for the date, the lights mode makes one from the template show file, prints the two lines for it, and stops with exit 1, by Another show open.
 On his word, run the lights mode at once, from this repo's root: `pnpm build-set --lights --date <YYYY-MM-DD>`, with the date of the date line the build was shown with, even when the build command named no date.
-On exit 1 with the two weekly show file lines on stdout, nothing was written to Eos, and the line on stderr, after `The lights step is not done:`, reads `the show open in <Eos> is <path>, not the weekly show file for <date>. Open the weekly show file, then run the lights step again.` or `the weekly show file for <date> was made just now, so it is not the show open in <Eos>. Open it, then run the lights step again.`
+On exit 1 with the two weekly show file lines on stdout, nothing was written to Eos, and the line on stderr, after `The lights step is not done:`, reads `the show open in <Eos> is <path>, not the weekly show file for <date>. Open the weekly show file, then run the lights step again.`, with Eos on another computer `the show open in <Eos> is <path>, not the weekly show file for <date>. Copy the weekly show file to the computer that runs Eos and open it there, then run the lights step again.`, or `the weekly show file for <date> was made just now, so it is not the show open in <Eos>. Open it, then run the lights step again.`
 Show the line, then the file and the three steps again, as printed, and wait for Nick's word.
 ```
 
@@ -4765,7 +4468,7 @@ Show the line, then the file and the three steps again, as printed, and wait for
 
 Said on: Saturday 2026-10-17
 Library: the worked examples' seven folders
-Source: #504 acceptance criterion 1: a background file to copy to this Mac
+Source: setlist-controller-archive#504 acceptance criterion 1: a background file to copy to this Mac
 Nick says:
 - Grace, Great Are You Lord, Fall Like Rain.
 - yes
@@ -4791,7 +4494,7 @@ Note: The first run of the lights command exits 0, and song 2's line reads templ
 Pins:
 
 ```
-For a song line that reads `template colour`, go on by Template colour.
+For a song line that reads `template colour` or `colour kept, the template's is not known`, go on by Template colour.
 A song line that reads `template colour` kept the colour its song cue has in the template show file, and the words after it say why.
 `no picture`, `the picture cannot be read` or `ProPresenter refused the picture (<status>)`: ProPresenter gave no picture of the song's background to take a colour from.
 Most often the background file the line names is not on this Mac, and Nick copies it to this Mac.
@@ -4799,11 +4502,35 @@ After his fix, the same lights command runs again on his word, with no new yes.
 A second run on the same weekly show file does no harm: it finds each song cue by its title, copies nothing, and writes each colour again.
 ```
 
+## 402-template-colour-not-known
+
+Said on: Saturday 2026-10-17
+Library: none, since the lights alone read no library
+Source: setlist-controller-archive#402 acceptance criterion 2: the lights step cannot know the template's colour, and says so
+Nick says:
+- The lights again.
+
+Listing: none
+
+Command: `pnpm build-set --lights`
+Date line: none
+Question: none: the lights mode runs at once, since the request is the yes, and the skill goes on by its exit code
+
+Note: The lights command exits 0. Song 2 has no picture, an earlier run coloured its cue, and the set's recipe holds no template colour, so its line reads colour kept, the template's is not known. The skill shows the lines as printed and says that the cue can hold another song's colour, and what Nick can do.
+
+Pins:
+
+```
+For a song line that reads `template colour` or `colour kept, the template's is not known`, go on by Template colour.
+A line that reads `colour kept, the template's is not known` has no picture for the same reasons, and the set's recipe has no template colour for the cue, so the cue still has the colour it had, which can be another song's.
+Say so: Nick gives the song a picture as above, or sets the colour by hand in ETCnomad and saves the show.
+```
+
 ## 504-lights-alone
 
 Said on: Saturday 2026-10-17
 Library: none, since the lights alone read no library
-Source: #504 acceptance criterion 1: "Do the lights for Sunday", with no build asked for, runs the lights mode for that date by the same rules
+Source: setlist-controller-archive#504 acceptance criterion 1: "Do the lights for Sunday", with no build asked for, runs the lights mode for that date by the same rules
 Nick says:
 - Do the lights for Sunday.
 
@@ -4830,7 +4557,7 @@ The lights mode writes nothing unless the show open in Eos is the newest weekly 
 
 Said on: Saturday 2026-10-31
 Library: none, since the lights alone read no library
-Source: #504 acceptance criterion 1: the lights alone, for a date Nick names
+Source: setlist-controller-archive#504 acceptance criterion 1: the lights alone, for a date Nick names
 Nick says:
 - Do the lights for November 8.
 
@@ -4854,7 +4581,7 @@ Then go on by The outcome.
 
 Said on: Saturday 2026-11-28
 Library: none, since the lights alone read no library
-Source: #631 acceptance criterion 2: with `--dev`, the lights step reads the Dev connections config
+Source: setlist-controller-archive#631 acceptance criterion 2: with `--dev`, the lights step reads the Dev connections config
 Nick says:
 - Do the lights for Sunday on the Dev rig.
 
@@ -4877,45 +4604,11 @@ Add `--dev` last only when Nick says the lights are for his Dev rig, away from t
 Then go on by The outcome.
 ```
 
-## 504-lights-called-off
-
-Said on: Saturday 2026-10-17
-Library: the worked examples' seven folders
-Source: #504 prep assumption: an answer that calls the lights off runs nothing
-Nick says:
-- Grace, Great Are You Lord, Fall Like Rain.
-- yes
-- skip the lights
-
-Listing:
-
-```
-pnpm build-set --list
-```
-
-Set folders: none
-Exit: 0
-Last line: `trust  A  Trust In God-CAN YOU IMAGINE--A-74.00bpm`
-
-Command: `pnpm build-set grace lord rain`
-Date line: `Date: Sunday 2026-10-18, the coming Sunday, since no date is named`
-Question: none: nothing more runs; the skill says the set is built and the lights step is not done, and that "do the lights" runs it later
-
-Note: The build ran on the yes and exited 0, and the skill showed the weekly show file line and the three steps.
-
-Pins:
-
-```
-Show both as printed, under the summary, and wait for Nick's word that the file is open in ETCnomad.
-Run nothing until he gives it.
-An answer that calls the lights off ("skip the lights", "not now") runs nothing: say that the set is built and the lights step is not done, and that "do the lights" runs it later, by The lights alone.
-```
-
 ## 504-lights-called-off-then-asked-for
 
 Said on: Saturday 2026-10-17
 Library: the worked examples' seven folders
-Source: #504 prep assumption: after the lights are called off, "do the lights" runs them for the set just built
+Source: setlist-controller-archive#504 prep assumption: after the lights are called off, "do the lights" runs them for the set just built
 Nick says:
 - Grace, Great Are You Lord, Fall Like Rain.
 - yes
@@ -4949,7 +4642,7 @@ On his word, run the lights mode at once, from this repo's root: `pnpm build-set
 
 Said on: Saturday 2026-10-17
 Library: the worked examples' seven folders
-Source: #508 What to build: the build-set skill says the rule, that a song owns its chain; the summary's line for a cue of a chain, and its line for a copy the lights step took a follow off
+Source: setlist-controller-archive#508 What to build: the build-set skill says the rule, that a song owns its chain; the summary's line for a cue of a chain, and its line for a copy the lights step took a follow off
 Nick says:
 - Grace, Great Are You Lord, Fall Like Rain, Trust In God.
 - yes
@@ -5001,7 +4694,7 @@ pnpm build-set --plan --list --skip 2
 Plan: the recorded Phase 0 plan, on 2027-01-03
 Set folders: none
 Exit: 0
-Last line: `Warning: song 1, "WELCOME HOME", is planned at 134 BPM, and its folder WELCOME HOME-Elevation Rhythm-F-98.00bpm is at 98 BPM.`
+Last line: `Warning: song 3, "Fall Like Rain", has "Outro" in its Planning Center order, and no section of its song is named so, so it plays in file order with no planned loop, skip or jump.`
 
 Command: `pnpm build-set --plan --skip 2`
 Date line: `Date: Sunday 2027-01-03, the coming Sunday, since no date is named`
@@ -5011,17 +4704,22 @@ Song lines:
 
 ```
 1. WELCOME HOME (F), then an overlap
+   Order: Intro, Verse 1, Verse 2, Pre Chorus, Chorus, Chorus, Verse 3, Pre Chorus, Chorus, Chorus, Interlude, Bridge 1, Bridge 2, Bridge 1, Bridge 2, Refrain, Chorus, Chorus, Interlude, Interlude, Bridge 2, Bridge 2, Bridge 2, Bridge 2, Refrain, Refrain, Ending
 2. Yes And Amen (G), skipped
 3. Fall Like Rain (E), the last song
+   Order: Intro, Verse 1, Chorus, Verse 2, Pre Chorus, Chorus, Chorus, Interlude, Bridge, Bridge, Chorus, Chorus, Bridge, Bridge, Chorus, Chorus, Outro, Ending
 ```
 
-Note: Yes And Amen is song 2 of the plan, so leaving it out is `--skip 2`, on the listing before it runs. Its listing line reads `2. Yes And Amen  G  skipped, from --skip 2`, the plan's `Prayer` after it reads `Prayer: no effect`, and WELCOME HOME's overlap from the plan goes into Fall Like Rain. Yes And Amen's meter warning is gone, so the BPM warning on song 1 is the last line.
+Note: Yes And Amen is song 2 of the plan, so leaving it out is `--skip 2`, on the listing before it runs. Its listing line reads `2. Yes And Amen  G  skipped, from --skip 2`, the plan's `Prayer` after it reads `Prayer: no effect`, and WELCOME HOME's overlap from the plan goes into Fall Like Rain. Yes And Amen's warnings are gone. The warnings shown are the BPM one on song 1, then one for each order entry that songs 1 and 3 have no section for, and the last of those is the last line. Those two songs play in file order, so the skill names the pco-charts skill before it asks.
 
 Pins:
 
 ```
 A plan song Nick leaves out up front adds its `--skip <n>`, by plan step 3, to the listing and the build command alike.
 A song `--skip` leaves out prints as `<n>. <title>  <plan key>  skipped, from --skip <n>`, with no folder and no transition, and the last song is the last one not skipped.
+Under each song's line come the lines a build prints under that song, word for word: an Order line, with its section order in Planning Center, or that it has none and plays in file order, then a Loops, a Skips and a Jumps line, each only when the set would hold any.
+Under each song go its Order, Loops, Skips and Jumps lines as the listing prints them, so Nick sees what each song's order does before the set is built.
+With a Skips line under a song, or a warning that a song plays in file order, name the pco-charts skill too, as plan step 4 does.
 Each `--skip` goes right after `pnpm build-set --plan`, before the transition flags, and a song it leaves out reads `<n>. <title> (<key>), skipped`, so every song keeps its plan number.
 A plan song Nick leaves out ("skip song 3", "leave out the tag", "treat it as if it does not exist") becomes `--skip <n>`, n being its number in the listing, and goes on the listing and the command the same way.
 | "leave out song n", "skip the tag", "treat it as if it does not exist", on the plan path | `--skip <n>`, n being the song's number in the plan listing |
@@ -5047,7 +4745,7 @@ pnpm build-set --plan --list --skip 2
 Plan: the recorded Phase 0 plan, on 2027-01-03
 Set folders: none
 Exit: 0
-Last line: `Warning: song 1, "WELCOME HOME", is planned at 134 BPM, and its folder WELCOME HOME-Elevation Rhythm-F-98.00bpm is at 98 BPM.`
+Last line: `Warning: song 3, "Fall Like Rain", has "Outro" in its Planning Center order, and no section of its song is named so, so it plays in file order with no planned loop, skip or jump.`
 
 Listing:
 
@@ -5079,7 +4777,7 @@ Reason: introduces the list after it, whose items carry the rules
 Sentence: Done when you have every line.
 Reason: a step's end condition: it says when the step is done, and no listing, command or question depends on it
 
-Sentence: Each short name matches only its own folder, a whole folder name included: a folder whose whole name is part of another listed folder's name (`Grace-Live-D-98.00bpm` beside `Grace-Live-D-98.00bpm copy`) prints its whole name, which matches that folder alone, since the build prefers the one folder whose whole name it is (setlist-controller#57).
+Sentence: Each short name matches only its own folder, a whole folder name included: a folder whose whole name is part of another listed folder's name (`Grace-Live-D-98.00bpm` beside `Grace-Live-D-98.00bpm copy`) prints its whole name, which matches that folder alone, since the build prefers the one folder whose whole name it is (setlist-controller-archive#57).
 Reason: says why a printed whole folder name that another listed folder's name holds names its own folder alone; the skill copies the short name as printed either way, so no listing, command or question changes on it, and test/build-set-skill-quotes.test.ts checks it against foldersNamed
 
 Sentence: Done when each song has its line's short name.
@@ -5225,6 +4923,15 @@ Reason: fix advice for a build problem no trace runs into: what Nick changes in 
 
 Sentence: An overlap's locators are fixed in the song's own set in the library, as the Ending line of the pad file rule is:
 Reason: introduces the fix lines after it, for build problems no trace runs into
+
+Sentence: `<folder>: the song has no section "<section>", where the overlap starts the next song's Count Off. Its sections are <sections>.`, `<folder>: the song has <n> sections named "<section>". Name the one the overlap starts on: <sections>.` or `<folder>: "<section>" is the song's first section, so an overlap from it would play none of the song.`: the section on `--overlap <n>=<section>` is not one the overlap can start on.
+Reason: No trace starts an overlap on a named section; test/set-builder-overlap.test.ts covers the lines the build prints.
+
+Sentence: Nick picks one of the sections the line lists, a change to the command (back to step 4).
+Reason: No trace starts an overlap on a named section; test/set-builder-overlap.test.ts covers the lines the build prints.
+
+Sentence: `<folder>: the song's section "<section>", on beat <beat>, is not on a bar line, where the overlap starts the next song's Count Off.`: Nick moves that section's locator onto a bar line in that song's set, or picks another section, a change to the command (back to step 4).
+Reason: No trace starts an overlap on a named section; test/set-builder-overlap.test.ts covers the lines the build prints.
 
 Sentence: `<folder>: the song has no locator named Ending, where an overlap starts the next song's Count Off.`: Nick adds a locator named `Ending` to that song's set in the library, where the song hands off to the next, or makes that song change a gap (back to step 4).
 Reason: a fix line for a build problem, which no trace runs into; test/build-set-skill-quotes.test.ts checks the line it quotes
@@ -5439,12 +5146,6 @@ Reason: a step's end condition: it says when the step is done, and no listing, c
 Sentence: Done when Nick answers with a yes or calls the build off.
 Reason: a step's end condition: it says when the step is done, and no listing, command or question depends on it
 
-Sentence: A plan build's summary prints the warnings after its song lines, before the set's path; show them as printed.
-Reason: how a plan build's summary is shown: the traces whose plan build runs end at the run or name only its exit 1, and the recorded plans' builds are run by no trace
-
-Sentence: With a Skips line under a song, which names the sections its Planning Center order leaves out, or a warning that a song plays in file order, name the pco-charts skill, which checks each order against the song's chart PDF and writes one only on Nick's yes; a section Nick chose to leave out stays skipped.
-Reason: a hand-off from a plan build's summary to the pco-charts skill: the recorded plans' builds are run by no trace, so no trace reaches a `Skips:` line or a file-order warning
-
 Sentence: This is the one rule for it, on the Steps and The plan path alike; every other place points here.
 Reason: says where the rule lives; no listing, command or question depends on it
 
@@ -5502,6 +5203,15 @@ Reason: fix advice for a lights problem: what Nick changes in ETCnomad, ProPrese
 Sentence: When it repeats, the status and the path name the request ProPresenter refuses, and nothing in the set or the lights command fixes that.
 Reason: fix advice for a lights problem: what Nick changes in ETCnomad, ProPresenter, the connections config, the show folder or the lights config, and no listing, command or question depends on it
 
+Sentence: With any exit code, the first line on stdout can read `Warning: the Mac picked for the lights cannot be read from <path>, so the lights step uses the first Mac, <name>.`
+Reason: a warning no trace runs into; test/build-set-skill-quotes.test.ts checks the line it quotes
+
+Sentence: Show it first: the lights step used the first Mac of the `hosts` list, which may not be the one the producer picked.
+Reason: what Nick does about a pick that cannot be read, which no trace runs into
+
+Sentence: The producer picks another Mac on the Lights row and then the right one, since a pick of the Mac the row already shows writes nothing and a change of Mac writes the file anew, and the same lights command runs again on Nick's word, with no new yes.
+Reason: what Nick does about a pick that cannot be read, which no trace runs into
+
 Sentence: `the command line in <Eos> does not read LIVE, it reads "<line>". Put Eos in Live, then run the lights step again.`: Eos is in Blind, in Patch or on another display, where the lights mode writes nothing.
 Reason: a fix line for a lights problem, which no trace runs into; test/build-set-skill-quotes.test.ts checks the line it quotes
 
@@ -5514,7 +5224,7 @@ Reason: a fix line for a lights problem, which no trace runs into; test/build-se
 Sentence: Nick labels that cue in the open show, and in the template show file for the weeks after, or corrects `cueList` in the `eos` section of the connections config.
 Reason: fix advice for a lights problem: what Nick changes in ETCnomad, ProPresenter, the connections config, the show folder or the lights config, and no listing, command or question depends on it
 
-Sentence: `the chain of <song cue> runs on into cue <list>/<cue>, ...`: a song cue runs on by a follow or a hang, cue after cue, into another song's cue or into a cue of another song's chain, and a cue is one song's.
+Sentence: `the chain of <song cue> runs on into cue <list>/<cue>, ...`: a song cue runs on by a follow or a hang, cue after cue, into another song's cue, one for a song this set does not have included, or into a cue of another song's chain, and a cue is one song's.
 Reason: a fix line for a lights problem, which no trace runs into; test/build-set-skill-quotes.test.ts checks the line it quotes
 
 Sentence: Nick takes the follow or the hang off the last cue of the song's own chain in the open show, or corrects its link, and does the same in the template show file for the weeks after.

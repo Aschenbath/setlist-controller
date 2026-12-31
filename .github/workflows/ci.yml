@@ -16,12 +16,12 @@ permissions:
 
 jobs:
   # The suite runs in shards (setlist-controller#227). On one 4-CPU runner `pnpm test` took 463 to 574 s
-  # (runs 47379472081, 47374891151 and 47352236919). Vitest splits the files into equal counts by the hash of each
-  # file's path, not by duration (Vitest 5, BaseSequencer.shard), so test/shard-sequencer.ts splits them by the seconds
-  # each file took on CI's shards instead (test/shard-timings.json, which each shard uploads for the next refresh). No
-  # shard can finish before its slowest file, so the slowest file in test/shard-timings.json is the floor of the run.
-  # The lint, the type check, the config check and the build run beside the shards, in a job of their own, so no shard
-  # waits on them.
+  # (runs 47379472081, 47374891151 and 47352236919). test/shard-sequencer.ts splits the files by the seconds each took
+  # on CI's shards (test/shard-timings.json, which each shard uploads for the next refresh). No shard can finish before
+  # its slowest file, so that file is the floor of the run.
+  # Six shards, since the files then take about as long as the contract suite, which runs on Live's own clock for 32 s
+  # (setlist-controller#396). More shards would not end the run sooner.
+  # The lint, the type check, the config check and the build run beside the shards, in a job of their own.
   #
   # Runs on the public repository only (setlist-controller#604): the private archive's 2-CPU runner timed the test step
   # out (3e3657a). A pull request from a branch of this repository is already checked by the push of that branch, so
@@ -37,11 +37,14 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4, 5, 6]
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - &pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - &node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .node-version
           cache: pnpm
@@ -62,19 +65,37 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: .node-version
-          cache: pnpm
+      - *checkout
+      - *pnpm
+      - *node
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm check:config
       - run: pnpm build
+
+  # One job for each suite, so none waits on another (setlist-controller#396). The contract suite waits on the clock and
+  # the skill suite keeps every CPU busy, so they do not share a runner, and the skill suite's files go over two.
+  extra:
+    name: ${{ matrix.suite }} tests
+    if: ${{ !github.event.repository.private && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      # A failed suite leaves the others running, so one run reports every failing suite.
+      fail-fast: false
+      matrix:
+        suite: [contract, skill --shard=1/2, skill --shard=2/2, scripts]
+    env:
+      # The skill suite starts the build-set command once for each listing. With the cache, only the first start compiles
+      # the command's source. The other suites run without it.
+      NODE_COMPILE_CACHE: ${{ startsWith(matrix.suite, 'skill') && '/tmp/node-compile-cache' || '' }}
+    steps:
+      - *checkout
+      - *pnpm
+      - *node
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test:${{ matrix.suite }}
 
   # The check the ruleset on main requires by this exact name (docs/merge-rules.md). A matrix job reports one check per
   # shard, under the shard's name. A required job that is skipped reports success (GitHub Docs, "Using conditions to
@@ -83,7 +104,7 @@ jobs:
   # single job did.
   check:
     name: Lint, type check, test and build
-    needs: [test, static]
+    needs: [test, static, extra]
     if: ${{ always() && !github.event.repository.private && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -92,8 +113,11 @@ jobs:
         env:
           SHARDS: ${{ needs.test.result }}
           STATIC: ${{ needs.static.result }}
+          EXTRA: ${{ needs.extra.result }}
         run: |
           echo "The shards ended in: $SHARDS"
           echo "The lint, type check, config check and build ended in: $STATIC"
+          echo "The contract, skill and script tests ended in: $EXTRA"
           test "$SHARDS" = success
           test "$STATIC" = success
+          test "$EXTRA" = success

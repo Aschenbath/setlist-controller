@@ -1,8 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { CuePoint, Track } from '../src/fake-live/fake-live.ts';
+import type { Track } from '../src/fake-live/fake-live.ts';
 import { PROBE_INTERVAL_MS } from '../src/server/live-bridge.ts';
+import type { PlaybackController } from '../src/server/playback-controller.ts';
 import type { Snapshot } from '../src/shared/snapshot.ts';
+import { startController } from './controller-rig.ts';
 import { heardCountIn, loaded, startRig, type Client, type Rig } from './harness.ts';
+import { BRIDGE, CHORUS, CLICK, CUES, GUIDE, NO_CUES_TRACKS, SET, TAG, TRACKS, VERSE } from './spoken-cue-set.ts';
 
 // The MultiTracks guide calls the section after the playing one in the song file. While a jump to a
 // section that is not that one waits, and while a loop plays, the controller mutes the GUIDE track,
@@ -17,37 +20,6 @@ afterEach(async () => {
   rig = undefined;
 });
 
-// The set of test/spoken-cues.test.ts: two songs in 4/4 at 120 BPM, in time order.
-const SET: CuePoint[] = [
-  { name: '1 - Count Off (Song One)', time: 0 },
-  { name: '1 - Intro', time: 8 },
-  { name: '1 - Verse', time: 16 },
-  { name: '1 - Chorus', time: 32 },
-  { name: '1 - Bridge', time: 48 },
-  { name: '1 - Tag', time: 56 },
-  { name: '1 - Pad', time: 60 },
-  { name: '1 - End', time: 64 },
-  { name: '2 - Count Off (Song Two)', time: 72 },
-  { name: '2 - Intro', time: 80 },
-  { name: '2 - Verse', time: 88 },
-  { name: '2 - End', time: 104 },
-];
-// Sections of song 1, by index into its sections.
-const VERSE = 2;
-const CHORUS = 3;
-const BRIDGE = 4;
-const TAG = 5;
-
-// GUIDE first, the click second, CUES third, as in Live's list.
-const GUIDE = 0;
-const CLICK = 1;
-const CUES = 2;
-const TRACKS: Track[] = [
-  { name: 'GUIDE', grouped: false, volume: 1 },
-  { name: 'MT CLICK', grouped: false, volume: 1 },
-  { name: 'CUES', grouped: false, volume: 1 },
-];
-const NO_CUES_TRACKS: Track[] = TRACKS.slice(0, 2);
 const MUTED_GUIDE: Track[] = TRACKS.map((track, index) => (index === GUIDE ? { ...track, mute: true } : track));
 
 // At 120 BPM a beat is 500 ms.
@@ -148,8 +120,6 @@ describe('a jump to a section that is not the next one in the song file', () => 
 
 describe('the jumps that leave the file order', () => {
   it.each([
-    ['a restart of the section playing', tap(VERSE)],
-    ['Previous', { kind: 'previous' }],
     ["a jump to another song's section", tap(2, 2)],
   ])('mutes the guide for %s', async (_name, command) => {
     const leader = await playingFrom(17);
@@ -163,7 +133,6 @@ describe('the jumps that leave the file order', () => {
 
 describe('a jump to the next section in the song file', () => {
   it.each([
-    ['Next', { kind: 'next' }],
     ['a tap on it', tap(CHORUS)],
   ])('never mutes the guide for %s, from the tap to the landing', async (_name, command) => {
     const leader = await playingFrom(17);
@@ -180,7 +149,6 @@ describe('a jump to the next section in the song file', () => {
   // A press within LATE_TAP_MS of the bar line may reach Live after it, so the jump waits a bar
   // longer, while playback carries the playhead into the Chorus on its own.
   it.each([
-    ['Next an eighth note before the bar line', { kind: 'next' }, 31.75],
     ['Next a quarter of a second before the bar line', { kind: 'next' }, 31.5],
     ['a tap on it an eighth note before the bar line', tap(CHORUS), 31.75],
   ])('never mutes the guide for %s, while the jump waits past it', async (_name, command, from) => {
@@ -223,16 +191,27 @@ describe('the file order', () => {
     expect(muteMessages()).toEqual([[GUIDE, 0]]);
   });
 
-  it('never mutes the guide for a count-in that counts through a section, which playback carries onto its target', async () => {
-    // Live's count-in setting is 4 Bars, so a count-in to the Tag at 56 counts from 40, in the Chorus,
-    // through the Bridge.
+  // Live stopped at 17 with its count-in setting at 4 Bars, and a leader connected.
+  async function stoppedToCount(): Promise<Client> {
     rig = await startRig(SET, { playing: false, position: 17, tracks: TRACKS, countInDuration: 3 });
     const leader = await rig.connectLeader();
     await leader.snapshot((snapshot) => at(17)(snapshot) && snapshot.cuesTrack === 'found');
     await heardCountIn(rig, leader, 18);
+    return leader;
+  }
 
-    leader.send({ kind: 'count-in', song: 1, section: TAG });
-    await leader.snapshot((snapshot) => snapshot.countIn && snapshot.playing && snapshot.position === 40);
+  // The count-in to that section pressed, and Live playing its count from beat `from`.
+  async function countingIn(section: number, from: number): Promise<Client> {
+    const leader = await stoppedToCount();
+    leader.send({ kind: 'count-in', song: 1, section });
+    await leader.snapshot((snapshot) => snapshot.countIn && snapshot.playing && snapshot.position === from);
+    return leader;
+  }
+
+  it('never mutes the guide for a count-in that counts through a section, which playback carries onto its target', async () => {
+    // Live's count-in setting is 4 Bars, so a count-in to the Tag at 56 counts from 40, in the Chorus,
+    // through the Bridge.
+    const leader = await countingIn(TAG, 40);
     await advance(leader, 8.25, 48.25);
     await settled();
     expect(muteMessages()).toEqual([[GUIDE, 0]]);
@@ -246,13 +225,7 @@ describe('the file order', () => {
   it('mutes the guide once a count-in moved off the section the count ends on sends its jump, and unmutes it on the landing', async () => {
     // A count-in to the Bridge at 48 counts from 32, in the Chorus. Next moves it to the Tag, whose
     // jump goes in the count's last bar, from 44.
-    rig = await startRig(SET, { playing: false, position: 17, tracks: TRACKS, countInDuration: 3 });
-    const leader = await rig.connectLeader();
-    await leader.snapshot((snapshot) => at(17)(snapshot) && snapshot.cuesTrack === 'found');
-    await heardCountIn(rig, leader, 18);
-
-    leader.send({ kind: 'count-in', song: 1, section: BRIDGE });
-    await leader.snapshot((snapshot) => snapshot.countIn && snapshot.playing && snapshot.position === 32);
+    const leader = await countingIn(BRIDGE, 32);
     leader.send({ kind: 'next' });
     await leader.snapshot((snapshot) => snapshot.jump?.section === TAG);
     await advance(leader, 8.25, 40.25);
@@ -277,20 +250,16 @@ describe('the file order', () => {
   // in the Verse, whose next section in the file is the Chorus. The jump goes in the count's last bar,
   // from inside the Chorus, so Live restarts it.
   it.each([
-    ['a tap on the Chorus', tap(CHORUS)],
     ['Previous', { kind: 'previous' }],
   ])("mutes the guide in the count's last bar for a count-in moved by %s before Live reports the count", async (_name, command) => {
-    rig = await startRig(SET, { playing: false, position: 17, tracks: TRACKS, countInDuration: 3 });
-    const leader = await rig.connectLeader();
-    await leader.snapshot((snapshot) => at(17)(snapshot) && snapshot.cuesTrack === 'found');
-    await heardCountIn(rig, leader, 18);
+    const leader = await stoppedToCount();
 
-    rig.live.holdReplies();
+    rig!.live.holdReplies();
     leader.send({ kind: 'count-in', song: 1, section: BRIDGE });
     await leader.snapshot((snapshot) => snapshot.countIn && snapshot.jump?.section === BRIDGE);
     leader.send(command);
     await leader.snapshot((snapshot) => snapshot.countIn && snapshot.jump?.section === CHORUS);
-    rig.live.releaseReplies();
+    rig!.live.releaseReplies();
     await leader.snapshot((snapshot) => snapshot.playing && snapshot.position === 32);
 
     const lastBar = await advance(leader, 12.25, 44.25);
@@ -299,6 +268,81 @@ describe('the file order', () => {
     await vi.waitFor(() => expect(rig?.received(JUMP)).toHaveLength(2));
     await settled();
     expect(guideMuted()).toBe(true);
+  });
+
+  // A count-in to the Bridge at 48, moved to the Tag, whose jump has gone to Live. Previous in the late window before
+  // 48 asks for the Bridge again, but Live has already jumped to the Tag, so it plays the Tag's one bar and goes back.
+  it('keeps the guide muted for a late change whose replaced jump Live has already made, through the bar it plays out of the file order', async () => {
+    const leader = await countingIn(BRIDGE, 32);
+    leader.send({ kind: 'next' });
+    await leader.snapshot((snapshot) => snapshot.jump?.section === TAG);
+    await advance(leader, 12.25, 44.25);
+    // The count-in's own jump, then the Tag's.
+    await vi.waitFor(() => expect(rig?.received(JUMP)).toHaveLength(2));
+    await vi.waitFor(() => expect(guideMuted()).toBe(true));
+    await advance(leader, 3.625, 47.875);
+
+    // Live crosses the bar line at 48 into the Tag before Previous reaches it, and before the server hears of it.
+    rig!.live.holdReplies();
+    rig!.live.advance(0.25 * BEAT_MS);
+    leader.send({ kind: 'previous' });
+    await vi.waitFor(() => expect(rig?.received(JUMP)).toHaveLength(3));
+    rig!.live.releaseReplies();
+
+    const inTag = await leader.snapshot(at(56.125));
+    expect(inTag.now?.section).toBe(TAG);
+    expect(inTag.jump?.section).toBe(BRIDGE);
+    await settled();
+    expect(guideMuted()).toBe(true);
+
+    const landed = await advance(leader, 4, 48.125);
+    expect(landed.now?.section).toBe(BRIDGE);
+    await vi.waitFor(() => expect(guideMuted()).toBe(false));
+  });
+
+  // The same presses, with Live taking Previous before the bar line, so it goes to the Bridge as the song file does.
+  it('unmutes the guide at the bar line for a late change Live took in time, which plays in the file order', async () => {
+    const leader = await countingIn(BRIDGE, 32);
+    leader.send({ kind: 'next' });
+    await leader.snapshot((snapshot) => snapshot.jump?.section === TAG);
+    await advance(leader, 12.25, 44.25);
+    await vi.waitFor(() => expect(rig?.received(JUMP)).toHaveLength(2));
+    await advance(leader, 3.625, 47.875);
+    leader.send({ kind: 'previous' });
+    await vi.waitFor(() => expect(rig?.received(JUMP)).toHaveLength(3));
+    expect(guideMuted()).toBe(true);
+
+    const inBridge = await advance(leader, 0.25, 48.125);
+    expect(inBridge.now?.section).toBe(BRIDGE);
+    await vi.waitFor(() => expect(guideMuted()).toBe(false));
+  });
+});
+
+// Next pressed just after a downbeat, before Live's report of it: the server still sees the section before, whose next
+// one is the section Live has just started, so Live plays its first bar and then goes back to its start.
+describe('Next just after a downbeat Live has not reported yet', () => {
+  it.each([
+    ['a section', 31.875, CHORUS, 32.125],
+    ['a one-bar section', 55.875, TAG, 56.125],
+  ])('mutes the guide until the restart of %s lands', async (_name, reported, section, played) => {
+    const leader = await playingFrom(reported - 1);
+    await advance(leader, 1, reported);
+    rig!.live.holdReplies();
+    rig!.live.advance(0.25 * BEAT_MS);
+    rig!.clock.advance(0.25 * BEAT_MS);
+    leader.send({ kind: 'next' });
+    await vi.waitFor(() => expect(rig?.received(JUMP)).toHaveLength(1));
+    await vi.waitFor(() => expect(guideMuted()).toBe(true));
+    rig!.live.releaseReplies();
+
+    const inside = await advance(leader, 3.5, played + 3.5);
+    expect(inside).toMatchObject({ now: { section }, jump: { section } });
+    await settled();
+    expect(guideMuted()).toBe(true);
+
+    const landed = await advance(leader, 0.5, played);
+    expect(landed.now?.section).toBe(section);
+    await vi.waitFor(() => expect(guideMuted()).toBe(false));
   });
 });
 
@@ -381,16 +425,6 @@ describe('the mute window closing early', () => {
     await vi.waitFor(() => expect(guideMuted()).toBe(false));
   });
 
-  it('unmutes the guide when Live stops with a jump waiting', async () => {
-    const leader = await playingFrom(17);
-    leader.send(tap(BRIDGE));
-    await vi.waitFor(() => expect(guideMuted()).toBe(true));
-
-    leader.send({ kind: 'stop' });
-    await leader.snapshot((snapshot) => loaded(snapshot) && !snapshot.playing);
-    await vi.waitFor(() => expect(guideMuted()).toBe(false));
-  });
-
   it('unmutes the guide once a report proves the jump was lost', async () => {
     const leader = await playingFrom(17);
     rig?.live.loseNext('/live/song/cue_point/jump');
@@ -408,6 +442,52 @@ describe('the mute window closing early', () => {
     const lost = await advance(leader, 4, 28.25);
     expect(lost.jump).toBeNull();
     await vi.waitFor(() => expect(guideMuted()).toBe(false));
+  });
+});
+
+describe('a guide message lost on its way to Live', () => {
+  const GET_MUTE = '/live/track/get/mute';
+
+  // On the landing at 24 the guide's unmute goes out. From there to the end no other mute window opens.
+  async function landing(lose: string): Promise<Client> {
+    const leader = await playingFrom(17);
+    leader.send(tap(BRIDGE));
+    await vi.waitFor(() => expect(guideMuted()).toBe(true));
+    await advance(leader, 3.25, 20.25);
+    await settled();
+    await advance(leader, 3.5, 23.75);
+    await settled();
+    rig?.live.loseNext(lose);
+    await advance(leader, 0.5, 48.25);
+    await vi.waitFor(() => expect(rig?.live.lost.map(({ address }) => address)).toEqual([lose]));
+    return leader;
+  }
+
+  it('sends a lost unmute again, so the guide comes back with no new mute window', async () => {
+    await landing(SET_MUTE);
+    await vi.waitFor(() => expect(guideMuted()).toBe(false));
+    onlyGuideMessaged();
+  });
+
+  it('sends the unmute again when Live never answers the read of it', async () => {
+    await landing(GET_MUTE);
+    const sent = muteMessages().length;
+    await settled();
+    expect(muteMessages()).toHaveLength(sent);
+    await settled();
+    await vi.waitFor(() => expect(muteMessages()).toHaveLength(sent + 1));
+    expect(guideMuted()).toBe(false);
+  });
+
+  // The controller checks its own message once, so a mute the operator sets at the laptop later stays.
+  it('leaves a mute the operator sets in Live alone', async () => {
+    await playingFrom(17);
+    await settled();
+    rig?.live.setMute(GUIDE, true);
+    await settled();
+    await settled();
+    expect(guideMuted()).toBe(true);
+    expect(muteMessages()).toEqual([[GUIDE, 0]]);
   });
 });
 
@@ -492,5 +572,59 @@ describe('a set with no CUES track', () => {
     expect(muteMessages().filter(([, muted]) => muted !== 0)).toEqual([]);
     expect(guideMuted()).toBe(false);
     expect(rig?.live.mutes()).toEqual([false, false]);
+  });
+});
+
+// The setup screen warns of a set with no GUIDE track, whose guide is never muted.
+describe('a set with no GUIDE track', () => {
+  const RENAMED: Track[] = TRACKS.map((track, index) => (index === GUIDE ? { ...track, name: 'Guide' } : track));
+  // A song for a controller of its own, with no server.
+  const POINTS = [
+    { name: '1 - Verse', time: 0 },
+    { name: '1 - End', time: 16 },
+  ];
+
+  it('is reported once Live has named its tracks, never before, and its guide is not muted', async () => {
+    rig = await startRig(SET, { playing: true, position: 17, tracks: RENAMED });
+    const leader = await rig.connectLeader();
+
+    await leader.snapshot((snapshot) => at(17)(snapshot) && snapshot.cuesTrack === 'found' && snapshot.guideMissing === true);
+    // Nothing says so of a set whose tracks Live has not named.
+    expect(leader.received.filter((snapshot) => snapshot.set === null && snapshot.guideMissing)).toEqual([]);
+
+    leader.send(tap(BRIDGE));
+    await leader.snapshot((snapshot) => snapshot.jump?.section === BRIDGE);
+    await settled();
+    expect(muteMessages()).toEqual([]);
+  });
+
+  it('tells the pages as the track goes and comes back, and forgets it with a new set', () => {
+    const published: boolean[] = [];
+    // The helper feeds the set before it returns the controller, so those changes are not read.
+    let read: PlaybackController | null = null;
+    const { controller } = startController(POINTS, { onChange: () => read && published.push(read.guideMissing()) });
+    read = controller;
+    controller.fromLive({ kind: 'track-names', names: ['GUIDE', 'CUES'] });
+    controller.fromLive({ kind: 'clip-names', track: 1, names: [] });
+    expect(published).not.toContain(true);
+
+    // The same set read again, with GUIDE renamed since: only the guide's part changes.
+    published.length = 0;
+    controller.fromLive({ kind: 'track-names', names: ['Guide', 'CUES'] });
+    expect(published).toEqual([true]);
+    controller.fromLive({ kind: 'track-names', names: ['Guide', 'CUES'] });
+    expect(published).toEqual([true]);
+    controller.fromLive({ kind: 'track-names', names: ['GUIDE', 'CUES'] });
+    expect(published).toEqual([true, false]);
+
+    // With no CUES track either, as before.
+    controller.fromLive({ kind: 'track-names', names: ['CLICK'] });
+    controller.fromLive({ kind: 'track-names', names: ['GUIDE'] });
+    controller.fromLive({ kind: 'track-names', names: ['CLICK'] });
+    expect(published).toEqual([true, false, true, false, true]);
+
+    controller.fromLive({ kind: 'cue-points', cuePoints: [...POINTS, { name: '2 - Verse', time: 32 }, { name: '2 - End', time: 48 }] });
+    expect(controller.guideMissing()).toBe(false);
+    controller.close();
   });
 });

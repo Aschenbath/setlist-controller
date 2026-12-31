@@ -125,13 +125,42 @@ export type PlaybackState = {
   // The jump the leader asked for that Live has not made yet: Live jumps on the next bar line while
   // playing. A section, or a song's End after Next on its last section. Null when no jump waits.
   jump: JumpTarget | null;
+  // Present while a jump waits for a bar line, or a count-in for the end of its count: the bars Live still plays before
+  // it lands, the one playing included, so 1 in the last bar. Only the controller can tell, since a jump may wait for its
+  // spoken call first, a count-in's target may move while its count does not, and the target says nothing of when
+  // it lands (setlist-controller#365, setlist-controller#179). Absent for a jump while Live is stopped, which
+  // Live makes at once. A page given none reads as it did before the field.
+  jumpBars?: number;
   // Whether the waiting jump is a count-in's target: the leader pressed Count in while Live was
   // stopped, Live plays the song's Count Off, and the jump lands where the Count Off ends. False
   // whenever jump is null, and for a tap, Next, Previous or Play from start.
   countIn: boolean;
+  // Present while countIn is true: the beats the count plays, from its start to where it lands, which the pages cannot
+  // tell, since they do not know Live's count-in setting (setlist-controller#158). The two are the same beat once the
+  // count has played out and its jump still waits.
+  countInBeats?: { from: number; to: number };
+  // Present while countIn is true: the section the song plays after the count-in's target, an index into its
+  // sections, or 'end' for its End. It leaves out a planned jump already made in this play of the song, which the
+  // pages cannot tell, so they name it as Next and never work it out (setlist-controller#141).
+  countInNext?: number | 'end';
+  // Present once a planned jump has been made in this play of a song, until the song starts again or another one plays:
+  // the section that carries each jump made, which playback then passes in file order. The pages cannot tell, since
+  // Live's playhead says nothing of the way it came (setlist-controller#140).
+  jumpsMade?: SectionAddress[];
+  // Present while the waiting jump is a planned one: the section that carries it, whose jump is made once this one lands.
+  // A tap on the same target makes no planned jump, and the two look alike without this (setlist-controller#161).
+  jumpMakes?: SectionAddress;
+  // Present while the section playing is a planned loop with passes to come: how many it still plays after the one
+  // playing, or 'open' for one that holds until released. Absent on its last pass and once the leader releases it. A
+  // stopped playhead in it has them all to come. The loop's own `left` counts a loop only once Live reports it on, and
+  // says nothing of an open one (setlist-controller#159).
+  passesLeft?: number | 'open';
   // Whether a start the server sent while Live was stopped (Play, Play from start or Count in) waits
   // for Live to report it. The leader's Play is off until it does, or until the start counts as lost.
   starting: boolean;
+  // Present while a skip or a restore from Edit mode waits for the read that shows it done, when the server
+  // ignores another one, so the page shows every Skip and Restore as disabled (setlist-controller#201).
+  renaming?: true;
   // Each song's end toggle, by song number, for every song in the set. Empty until the set is known.
   // A song whose End sits on the next song's first locator starts on "continue", every other song on
   // "stop", and every toggle goes back to that default when a read finds the set changed.
@@ -162,28 +191,27 @@ export type SongTiming = {
   source: 'build' | 'tempo';
 };
 
-// What the hub sends to every page: the playback state, the fade's phase, the chart revision, the CUES
-// track and each song's starting meter in beats per bar, by song number. The foot pedal's status is not in it;
-// the setup screen asks the laptop's server for that (see setup.ts). Nor are the charts, which a
-// page fetches from CHARTS_API (routes.ts) when chartRevision changes: the revision rises each time
-// the server reads a changed set manifest, from 1 at its start. Each song's meter comes from the
-// set manifest's per-song meter, falling back to Live's meter for that song or Live's current time
-// signature (4 for 4/4 before Live reports one), so the whole-set timeline draws accurate bar grids
-// before Live visits later songs. Empty until the set is known. The power is the playback Mac's, as
-// the server last read it, which the leader, producer and setup pages warn on (power.ts). Each song's timing, by song
-// number, holds the song's durations (SongTiming): every song the set manifest times, and, for a set it does not time,
-// each song once Live has played in it. A song with no timing is left out. Empty until the set is known.
-//
-// cuesTrack says whether Live's set has a CUES track, the track the spoken cues play on: 'found' or
-// 'missing', and null until Live has named its tracks since the set was read. A set with none plays no
-// spoken cue, and the setup screen warns of it.
+// What the hub sends to every page. The foot pedal's status is not in it (setup.ts), nor are the charts,
+// which a page fetches from CHARTS_API (routes.ts) when chartRevision changes.
 export type Snapshot = PlaybackState & {
   fade: FadePhase | null;
+  // Rises each time the server reads a changed set manifest, from 1 at its start.
   chartRevision: number;
+  // Each song's beats in a bar, by song number: the set manifest's meter, else Live's for that song, else
+  // Live's current signature, so the timeline draws its bar grids before Live visits later songs.
   songMeters: Record<number, number>;
+  // By song number. A song with no timing is left out.
   songTimings: Record<number, SongTiming>;
   power: PowerState;
+  // Whether Live's set has a CUES track. Null until Live has named its tracks since the set was read.
   cuesTrack: 'found' | 'missing' | null;
+  // Whether Live has named its tracks with no GUIDE track among them, so the guide is never muted. A page
+  // given none takes it for false.
+  guideMissing?: boolean;
+  // The locators' cue clip names with no clip, and the cue clips with no locator. 'failed' when Live never
+  // sent the clips' names, and null while the CUES track is not known or the set has none. A page given
+  // none takes it for null.
+  cueClips?: { missing: string[]; unused: string[] } | 'failed' | null;
 };
 
 // Whether the producer has a connection target following the set. Every target starts disarmed on
@@ -207,6 +235,13 @@ export type ConnectionButton = {
   id: string;
   // What the button shows.
   label: string;
+  // Whether the page runs it only on press-and-hold, as the leader's Stop, so a stray tap never
+  // runs it, such as the ATEM's Stop recording. Left out for a button a tap runs.
+  hold?: boolean;
+  // Whether the page greys it and the server ignores a press of it, since it has nothing to act on
+  // now, such as the ATEM's Stop recording on a switcher that is not recording. Left out for a button
+  // that can run.
+  disabled?: boolean;
 };
 
 // One choice a target offers the producer to pick from, such as one of ProPresenter's playlists.
@@ -254,6 +289,8 @@ export type Connection = {
   problems: string[];
   // Whether the target can be reached, as it last reported. Offline until it first reports.
   connection: 'online' | 'offline';
+  // A check alone, with no cue to arm or fire. Absent for a target that follows cues.
+  followsCues?: false;
   arm: ArmState;
   // Why the target is paused. Null unless arm is paused.
   pause: PauseReason | null;
@@ -277,6 +314,10 @@ export type Connection = {
   // The index in list of the line the target marks, such as its live cue's, which the row marks and
   // scrolls its list to. Null while offline, for a disabled target, and when the target marks none.
   listCurrent: number | null;
+  // What the target last reported to show in the row's top bar, beside its status and arm state,
+  // such as the ATEM's "Recording 12:34" while it records. Null for none, while offline, and for a
+  // disabled target.
+  indicator: string | null;
   // How late the cues reach the target, in milliseconds (connections.ts).
   lateness: ConnectionLateness;
 };
@@ -293,24 +334,16 @@ export type ConnectionLateness = {
   actedMedian: number | null;
 };
 
-// What a target's pre-service check found: every song and section in the set matches its own file
-// with nothing else wrong with that file, or not. When not, names holds the songs and sections it
-// cannot match, and problems what keeps it from checking them or is otherwise wrong with its file that
-// is not a failed match, such as no playlist picked, a cue that never fires or a cue list that is not
-// there, each in set order as the target words it; at least one of the two is not empty, and names is
-// empty when the only thing wrong is with the file. Either way it carries its notes: what a matched
-// file does that the producer may want to know but need not fix, such as a section with no group of
-// its name that shows slide 1, in set order as the target words them, empty when there are none. A
-// check with notes and no name or problem is matched. A matched check carries its pass text, the line
-// the page shows when it passes, as its target words it, such as "Every song and section matches.".
-// A target that matches no names checks its own
-// device instead, such as the ATEM's inputs, and reports what is wrong with it (problems) and what it
-// found (notes), as the target words them. Not checked until a check against a known set answers, and
-// again once the target goes offline, or when the check fails.
+// What a target's pre-service check found, each line in set order as the target words it.
 export type PreServiceCheck =
+  // Until a check against a known set answers, once the target goes offline, and when the check fails.
   | { kind: 'not-checked' }
+  // Every song and section matches the target's own file, with nothing else wrong with it. A check with
+  // notes, which the producer need not fix, and no problem is matched.
   | { kind: 'matched'; passText: string; notes: string[] }
+  // At least one of names, the songs and sections with no match, and problems is not empty.
   | { kind: 'unmatched'; names: string[]; problems: string[]; notes: string[] }
+  // A target that matches no names checks its own device instead, such as the ATEM's inputs.
   | { kind: 'device'; problems: string[]; notes: string[] };
 
 // The connection targets' part of the producer's snapshot, which the server publishes beside the

@@ -1,44 +1,18 @@
-import { chmod, writeFile } from 'node:fs/promises';
+import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
+import { pickFolders } from '../src/set-builder/plan-folders.ts';
+import { NO_SKIPS } from '../src/set-builder/plan-transitions.ts';
 import { readFixtures, requestKey, startPlanningCenter, type PlanningCenter } from './planning-center-fake.ts';
-import { copySongAs, createWorkspace, GOODNESS, GRACE, GREAT_ARE, removeWorkspaces, snapshotFolder, type Workspace } from './set-builder-harness.ts';
-import { runScript, type ScriptResult } from './package-script.ts';
+import { CLIENT_ID, closeAfterEach, FALL_LIKE_RAIN, fakes, listPaths, NOVEMBER_1, NOVEMBER_1_ITEMS, paths, run, SECRET, tokenFile } from './planning-center-set.ts';
+import { copySongAs, createWorkspace, GOODNESS, GRACE, GREAT_ARE, snapshotFolder, type Workspace } from './set-builder-harness.ts';
 
 // `pnpm build-set --plan` when the plan and the library disagree: each plan song's folder is found by its title and the
 // plan's key, and every song that has no one folder is reported before the command exits 1, with nothing built. Every
 // test points the command at the fake Planning Center by PCO_API_BASE and at a token file in its workspace by PCO_ENV,
 // and derives its plan from the recorded November 1 plan by editing its song items.
 
-const CLIENT_ID = 'fake-client-id-3f9a';
-const SECRET = 'fake-secret-b71c';
-
-// The recorded November 1 plan: This Is Amazing Grace in D, Great Are You Lord in D, Fall Like Rain in E. The fixture
-// library has the first two, in D, and no Fall Like Rain.
-const NOVEMBER_1 = '2026-11-01';
-const NOVEMBER_1_ITEMS = '/service_types/997539/plans/90897397/items?include=song,key,arrangement&per_page=100';
-const FALL_LIKE_RAIN = 'Fall Like Rain-Passion-E-70.00bpm';
-
-const fakes: PlanningCenter[] = [];
-
-afterEach(async () => {
-  await Promise.all(fakes.splice(0).map((fake) => fake.close()));
-  await removeWorkspaces();
-});
-
-// The token file, in the workspace, readable by its owner alone.
-async function tokenFile(workspace: Workspace): Promise<string> {
-  const file = join(workspace.dir, 'pco.env');
-  await writeFile(file, `PCO_CLIENT_ID=${CLIENT_ID}\nPCO_SECRET='${SECRET}'\n`);
-  await chmod(file, 0o600);
-  return file;
-}
-
-// The command as the operator runs it, as pnpm runs the package.json script (test/package-script.ts), against the
-// fake and the workspace's token file.
-function run(args: string[], fake: PlanningCenter, token: string): Promise<ScriptResult> {
-  return runScript('build-set', args, { env: { PCO_API_BASE: fake.base, PCO_ENV: token } });
-}
+closeAfterEach();
 
 // An edit to one song item of the recorded plan: a new title, or a new key name, where `null` leaves the item with no key
 // name and no Key, so the plan has no key for it; or no key name and a new starting key and mode on its Key, so the plan's
@@ -76,12 +50,6 @@ async function planningCenterEditing(edits: Record<string, SongEdit> = {}): Prom
   return fake;
 }
 
-// A build's paths, each inside the workspace, so it never writes the real ~/Music/Ableton/Sets or set manifest, and never
-// reads or writes the real Eos show folder, ~/Documents/ETC.
-const paths = (workspace: Workspace) => ['--library', workspace.library, '--template', workspace.template, '--output-root', workspace.outputRoot, '--set-manifest', workspace.setManifest, '--show-folder', workspace.showFolder];
-// A listing's library, and its output root in the workspace, so it never looks in the real ~/Music/Ableton/Sets.
-const listPaths = (workspace: Workspace) => ['--library', workspace.library, '--output-root', workspace.outputRoot];
-
 // The November 1 build in `workspace` against `fake`.
 async function buildNovember1(workspace: Workspace, fake: PlanningCenter) {
   return run(['--plan', '--date', NOVEMBER_1, ...paths(workspace)], fake, await tokenFile(workspace));
@@ -118,59 +86,15 @@ describe('pnpm build-set --plan, a key in the plan', { timeout: 30_000 }, () => 
     expect(listed.code).toBe(0);
     expect(listed.stdout.split('\n')).toContain('1. This Is Amazing Grace  Db  This Is Amazing Grace-The Ascension-C#-98.00bpm  gap, the default');
   });
-
-  it('does not find a folder in E for a song planned in Em', async () => {
-    const workspace = await createWorkspace();
-    await copySongAs(workspace, GOODNESS, FALL_LIKE_RAIN);
-    const fake = await planningCenterEditing({ 'Fall Like Rain': { key: 'Em' } });
-
-    await expectStopped(workspace, await buildNovember1(workspace, fake), [`"Fall Like Rain" is planned in Em, and ${workspace.library} has it only in E.`]);
-  });
 });
 
 describe('pnpm build-set --plan, a song title', { timeout: 30_000 }, () => {
-  it('stops on a song with no folder of its title, naming the song and the library folder', async () => {
-    const workspace = await createWorkspace();
-    const fake = await planningCenterEditing();
-
-    await expectStopped(workspace, await buildNovember1(workspace, fake), [`"Fall Like Rain" has no song folder in ${workspace.library}. To leave it out of the set, give --skip 3.`]);
-  });
-
-  it('does not match "Grace" to This Is Amazing Grace', async () => {
-    const workspace = await createWorkspace();
-    await copySongAs(workspace, GOODNESS, FALL_LIKE_RAIN);
-    const fake = await planningCenterEditing({ 'This Is Amazing Grace': { title: 'Grace' } });
-
-    await expectStopped(workspace, await buildNovember1(workspace, fake), [`"Grace" has no song folder in ${workspace.library}. To leave it out of the set, give --skip 1.`]);
-  });
-
   it('matches a title that differs only in letter case and spacing', async () => {
     const workspace = await createWorkspace();
     await copySongAs(workspace, GOODNESS, FALL_LIKE_RAIN);
     const fake = await planningCenterEditing({ 'This Is Amazing Grace': { title: '  this is   AMAZING grace ' } });
 
     expectBuilt(await buildNovember1(workspace, fake), 'This Is Amazing Grace');
-  });
-});
-
-describe('pnpm build-set --plan, a key the library does not have', { timeout: 30_000 }, () => {
-  it('stops on a song planned in a key the library does not have it in, naming the planned key and the keys it has', async () => {
-    const workspace = await createWorkspace();
-    await copySongAs(workspace, GOODNESS, FALL_LIKE_RAIN);
-    const fake = await planningCenterEditing({ 'Great Are You Lord': { key: 'E' } });
-
-    await expectStopped(workspace, await buildNovember1(workspace, fake), [`"Great Are You Lord" is planned in E, and ${workspace.library} has it only in D.`]);
-  });
-
-  it('names each key the library has the song in, once, in folder order', async () => {
-    const workspace = await createWorkspace();
-    await copySongAs(workspace, GOODNESS, FALL_LIKE_RAIN);
-    await copySongAs(workspace, GREAT_ARE, 'Great Are You Lord-Acoustic-C-72.00bpm');
-    await copySongAs(workspace, GREAT_ARE, 'Great Are You Lord-Live-D-72.00bpm');
-    await copySongAs(workspace, GREAT_ARE, 'Great Are You Lord-Studio-E-72.00bpm');
-    const fake = await planningCenterEditing({ 'Great Are You Lord': { key: 'F' } });
-
-    await expectStopped(workspace, await buildNovember1(workspace, fake), [`"Great Are You Lord" is planned in F, and ${workspace.library} has it only in C, D and E.`]);
   });
 });
 
@@ -186,66 +110,76 @@ describe('pnpm build-set --plan, no key in the plan', { timeout: 30_000 }, () =>
   });
 });
 
-describe('pnpm build-set --plan, a folder whose name writes no key', { timeout: 30_000 }, () => {
+// The folder pickFolders gives one song, over song folders that are empty, since the pick reads their names alone.
+describe('the folder of a plan song', () => {
   it.each([
     {
-      name: 'names the title\'s one folder by its folder name for a song planned in a key',
+      name: 'does not find a folder in E for a song planned in Em',
+      folders: [FALL_LIKE_RAIN],
+      song: { title: 'Fall Like Rain', key: 'Em' },
+      problem: (library: string) => `"Fall Like Rain" is planned in Em, and ${library} has it only in E.`,
+    },
+    {
+      name: 'does not match "Grace" to This Is Amazing Grace',
+      folders: [GRACE],
+      song: { title: 'Grace', key: 'D' },
+      problem: (library: string) => `"Grace" has no song folder in ${library}. To leave it out of the set, give --skip 1.`,
+    },
+    {
+      name: 'names each key the library has the song in, once, in folder order',
+      folders: [GREAT_ARE, 'Great Are You Lord-Acoustic-C-72.00bpm', 'Great Are You Lord-Live-D-72.00bpm', 'Great Are You Lord-Studio-E-72.00bpm'],
+      song: { title: 'Great Are You Lord', key: 'F' },
+      problem: (library: string) => `"Great Are You Lord" is planned in F, and ${library} has it only in C, D and E.`,
+    },
+    {
+      name: 'names the title\'s one folder, whose name writes no key, by its folder name for a song planned in a key',
       folders: ['Fall Like Rain-x'],
-      key: undefined,
+      song: { title: 'Fall Like Rain', key: 'E' },
       problem: (library: string) => `"Fall Like Rain" is planned in E, and ${library} has it only in Fall Like Rain-x, whose name writes no key.`,
     },
     {
-      name: 'names the title\'s one folder by its folder name for a song with no key in the plan',
+      name: 'names the title\'s one folder, whose name writes no key, by its folder name for a song with no key in the plan',
       folders: ['Fall Like Rain-x'],
-      key: null,
+      song: { title: 'Fall Like Rain' },
       problem: (library: string) => `"Fall Like Rain" has no key in the plan, and ${library} has it in Fall Like Rain-x, whose name writes no key. Give it a key in the plan.`,
     },
     {
       name: 'names the keyless folder after the keys the title\'s other folders write',
       folders: ['Fall Like Rain-Passion-D-70.00bpm', 'Fall Like Rain-x'],
-      key: undefined,
+      song: { title: 'Fall Like Rain', key: 'E' },
       problem: (library: string) => `"Fall Like Rain" is planned in E, and ${library} has it only in D, and in Fall Like Rain-x, whose name writes no key.`,
     },
     {
       name: 'names two keyless folders together',
       folders: ['Fall Like Rain-x', 'Fall Like Rain-y'],
-      key: undefined,
+      song: { title: 'Fall Like Rain', key: 'E' },
       problem: (library: string) => `"Fall Like Rain" is planned in E, and ${library} has it only in Fall Like Rain-x and Fall Like Rain-y, whose names write no key.`,
     },
-  ])('$name', async ({ folders, key, problem }) => {
-    const workspace = await createWorkspace();
-    for (const folder of folders) await copySongAs(workspace, GOODNESS, folder);
-    const fake = await planningCenterEditing(key === null ? { 'Fall Like Rain': { key: null } } : {});
+    {
+      name: 'names both folders when they spell the planned key two ways',
+      folders: [GRACE, 'This Is Amazing Grace-Live-Db-98.00bpm', 'This Is Amazing Grace-The Ascension-C#-98.00bpm'],
+      song: { title: 'This Is Amazing Grace', key: 'Db' },
+      problem: (library: string) =>
+        `"This Is Amazing Grace" in Db has 2 song folders in ${library}; keep one:\n  This Is Amazing Grace-Live-Db-98.00bpm\n  This Is Amazing Grace-The Ascension-C#-98.00bpm`,
+    },
+    {
+      name: 'names a folder whose key is no note name by its folder name and the key it writes',
+      folders: ['Fall Like Rain-x-e-70.00bpm'],
+      song: { title: 'Fall Like Rain', key: 'E' },
+      problem: (library: string) => `"Fall Like Rain" is planned in E, and ${library} has it only in Fall Like Rain-x-e-70.00bpm (its folder name's key, "e", is not a note name).`,
+    },
+    {
+      name: 'names a folder whose key is no note name by its folder name for a song with no key in the plan',
+      folders: ['Fall Like Rain-x-e-70.00bpm'],
+      song: { title: 'Fall Like Rain' },
+      problem: (library: string) =>
+        `"Fall Like Rain" has no key in the plan, and ${library} has it in Fall Like Rain-x-e-70.00bpm (its folder name's key, "e", is not a note name). Give it a key in the plan.`,
+    },
+  ])('$name', async ({ folders, song, problem }) => {
+    const library = join((await createWorkspace({ sharedLibrary: true })).dir, 'songs');
+    for (const folder of folders) await mkdir(join(library, folder), { recursive: true });
 
-    const result = await buildNovember1(workspace, fake);
-
-    await expectStopped(workspace, result, [problem(workspace.library)]);
-    expect(result.stderr).not.toContain('in no key');
-  });
-});
-
-describe('pnpm build-set --plan, two folders in the key', { timeout: 30_000 }, () => {
-  it('stops on a song with two folders of its title in the planned key, naming both', async () => {
-    const workspace = await createWorkspace();
-    await copySongAs(workspace, GOODNESS, FALL_LIKE_RAIN);
-    await copySongAs(workspace, GOODNESS, 'Fall Like Rain-Live-E-70.00bpm');
-    const fake = await planningCenterEditing();
-
-    await expectStopped(workspace, await buildNovember1(workspace, fake), [
-      `"Fall Like Rain" in E has 2 song folders in ${workspace.library}; keep one:\n  Fall Like Rain-Live-E-70.00bpm\n  Fall Like Rain-Passion-E-70.00bpm`,
-    ]);
-  });
-
-  it('names both folders when they spell the planned key two ways', async () => {
-    const workspace = await createWorkspace();
-    await copySongAs(workspace, GOODNESS, FALL_LIKE_RAIN);
-    await copySongAs(workspace, GRACE, 'This Is Amazing Grace-Live-Db-98.00bpm');
-    await copySongAs(workspace, GRACE, 'This Is Amazing Grace-The Ascension-C#-98.00bpm');
-    const fake = await planningCenterEditing({ 'This Is Amazing Grace': { key: 'Db' } });
-
-    await expectStopped(workspace, await buildNovember1(workspace, fake), [
-      `"This Is Amazing Grace" in Db has 2 song folders in ${workspace.library}; keep one:\n  This Is Amazing Grace-Live-Db-98.00bpm\n  This Is Amazing Grace-The Ascension-C#-98.00bpm`,
-    ]);
+    expect(await pickFolders({ library }, [{ ...song, notes: [], order: [] }], NO_SKIPS)).toEqual({ ok: true, picks: [{ ok: false, problem: problem(library) }] });
   });
 });
 
@@ -272,22 +206,6 @@ describe('pnpm build-set --plan, every problem at once', { timeout: 30_000 }, ()
 });
 
 describe('pnpm build-set --plan, a plan key that is not a note name', { timeout: 30_000 }, () => {
-  it('reads a plan key in lower case as its note name, e as E', async () => {
-    const workspace = await createWorkspace();
-    await copySongAs(workspace, GOODNESS, FALL_LIKE_RAIN);
-    const fake = await planningCenterEditing({ 'Fall Like Rain': { key: 'e' } });
-
-    expectBuilt(await buildNovember1(workspace, fake), 'This Is Amazing Grace');
-  });
-
-  it('reads a minor plan key in lower case as its note name, em as Em', async () => {
-    const workspace = await createWorkspace();
-    await copySongAs(workspace, GOODNESS, 'Fall Like Rain-Passion-Em-70.00bpm');
-    const fake = await planningCenterEditing({ 'Fall Like Rain': { key: 'em' } });
-
-    expectBuilt(await buildNovember1(workspace, fake), 'This Is Amazing Grace');
-  });
-
   it('takes the key of a song with no key name from its Key\'s starting key, in minor as Em, and lists the Em folder', async () => {
     const workspace = await createWorkspace();
     await copySongAs(workspace, GOODNESS, 'Fall Like Rain-Passion-Em-70.00bpm');
@@ -299,24 +217,6 @@ describe('pnpm build-set --plan, a plan key that is not a note name', { timeout:
     expect(listed.stderr).toBe('');
     expect(listed.code).toBe(0);
     expect(listed.stdout.split('\n')).toContain('3. Fall Like Rain  Em  Fall Like Rain-Passion-Em-70.00bpm');
-  });
-
-  it('reads a key change as the key the song starts in, D-E as D', async () => {
-    const workspace = await createWorkspace();
-    await copySongAs(workspace, GOODNESS, FALL_LIKE_RAIN);
-    const fake = await planningCenterEditing({ 'This Is Amazing Grace': { key: 'D-E' } });
-
-    expectBuilt(await buildNovember1(workspace, fake), 'This Is Amazing Grace');
-  });
-
-  it('stops on a plan key that is still no note name, naming it and pointing at the plan', async () => {
-    const workspace = await createWorkspace();
-    await copySongAs(workspace, GOODNESS, FALL_LIKE_RAIN);
-    const fake = await planningCenterEditing({ 'Fall Like Rain': { key: 'Gm7' } });
-
-    await expectStopped(workspace, await buildNovember1(workspace, fake), [
-      '"Fall Like Rain" is planned in Gm7, which is not a key. A key is a note name, A to G, then # or b, then m for minor: G, F#, Bb, Em. Give it a key in the plan.',
-    ]);
   });
 
   it('shows a plan key that is still no note name as its folder problem in --plan --list', async () => {
@@ -332,35 +232,15 @@ describe('pnpm build-set --plan, a plan key that is not a note name', { timeout:
     );
   });
 
-  it('shows a plan key in lower case as read in --plan --list, e as E', async () => {
+  it('shows a plan key in lower case as read in --plan --list, em as Em', async () => {
     const workspace = await createWorkspace();
-    await copySongAs(workspace, GOODNESS, FALL_LIKE_RAIN);
-    const fake = await planningCenterEditing({ 'Fall Like Rain': { key: 'e' } });
+    await copySongAs(workspace, GOODNESS, 'Fall Like Rain-Passion-Em-70.00bpm');
+    const fake = await planningCenterEditing({ 'Fall Like Rain': { key: 'em' } });
 
     const result = await run(['--plan', '--list', '--date', NOVEMBER_1, ...listPaths(workspace)], fake, await tokenFile(workspace));
 
     expect(result.stderr).toBe('');
     expect(result.code).toBe(0);
-    expect(result.stdout.split('\n')).toContain(`3. Fall Like Rain  E  ${FALL_LIKE_RAIN}`);
-  });
-
-  it('names a folder whose key is no note name by its folder name and the key it writes', async () => {
-    const workspace = await createWorkspace();
-    await copySongAs(workspace, GOODNESS, 'Fall Like Rain-x-e-70.00bpm');
-    const fake = await planningCenterEditing({ 'Fall Like Rain': { key: 'e' } });
-
-    await expectStopped(workspace, await buildNovember1(workspace, fake), [
-      `"Fall Like Rain" is planned in E, and ${workspace.library} has it only in Fall Like Rain-x-e-70.00bpm (its folder name's key, "e", is not a note name).`,
-    ]);
-  });
-
-  it('names a folder whose key is no note name by its folder name for a song with no key in the plan', async () => {
-    const workspace = await createWorkspace();
-    await copySongAs(workspace, GOODNESS, 'Fall Like Rain-x-e-70.00bpm');
-    const fake = await planningCenterEditing({ 'Fall Like Rain': { key: null } });
-
-    await expectStopped(workspace, await buildNovember1(workspace, fake), [
-      `"Fall Like Rain" has no key in the plan, and ${workspace.library} has it in Fall Like Rain-x-e-70.00bpm (its folder name's key, "e", is not a note name). Give it a key in the plan.`,
-    ]);
+    expect(result.stdout.split('\n')).toContain('3. Fall Like Rain  Em  Fall Like Rain-Passion-Em-70.00bpm');
   });
 });

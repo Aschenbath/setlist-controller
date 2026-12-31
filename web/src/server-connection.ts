@@ -17,12 +17,9 @@ export type ServerConnection = {
   // Sends while the connection is open. A command sent while it is down is dropped, not queued: a
   // jump or a stop that lands seconds late is worse than none.
   send(command: PageCommand): void;
-  // Sets the hello each socket opens with, and sends it at once while the connection is open.
+  // Sends a changed hello at once while the connection is open. While it is down, the next socket
+  // opens with the newest hello.
   introduce(hello: DeviceHello): void;
-  // Sets the hello each socket opens with, and sends nothing on the open one: each Dismiss goes on its
-  // own frame from the tab it was tapped in, and an ID from another tab or tapped while the socket was
-  // down reaches the hub in the next hello.
-  keep(hello: DeviceHello): void;
   // Closes the connection for good. Nothing reconnects after it.
   close(): void;
 };
@@ -38,7 +35,12 @@ export type ConnectionOptions = {
   onReload?(): void;
   // The device's active message from the producer, or null when it has none.
   onMessage?(message: BandMessage | null): void;
+  // The hello a socket opens with, asked for as each one opens, or null for a page that sends none.
+  hello?(): DeviceHello | null;
   visibility: Visibility;
+  retryDelaysMs?: readonly number[];
+  connectTimeoutMs?: number;
+  silenceMs?: number;
 };
 
 // The wait before each try, in milliseconds, counted from 0 since the last open. Every wait is
@@ -51,13 +53,23 @@ const RETRY_DELAYS_MS = [250, 500, 1000, 1500];
 // apart.
 const CONNECT_TIMEOUT_MS = 1500;
 
-export function retryDelay(attempt: number): number {
-  return RETRY_DELAYS_MS[Math.min(attempt, RETRY_DELAYS_MS.length - 1)]!;
+function retryDelay(attempt: number, delays: readonly number[] = RETRY_DELAYS_MS): number {
+  return delays[Math.min(attempt, delays.length - 1)]!;
 }
 
-export function connectToServer({ url, onSnapshot, onStatus, onReload = () => location.reload(), onMessage, visibility }: ConnectionOptions): ServerConnection {
+export function connectToServer({
+  url,
+  onSnapshot,
+  onStatus,
+  onReload = () => location.reload(),
+  onMessage,
+  hello,
+  visibility,
+  retryDelaysMs = RETRY_DELAYS_MS,
+  connectTimeoutMs = CONNECT_TIMEOUT_MS,
+  silenceMs = SILENCE_MS,
+}: ConnectionOptions): ServerConnection {
   let socket: WebSocket | null = null;
-  let hello: DeviceHello | null = null;
   // The open socket a wake replaced. It carries commands until the fresh socket opens.
   let previous: WebSocket | null = null;
   let attempt = 0;
@@ -77,7 +89,7 @@ export function connectToServer({ url, onSnapshot, onStatus, onReload = () => lo
       if (previous) onStatus?.(false);
       open();
       opened.close();
-    }, CONNECT_TIMEOUT_MS);
+    }, connectTimeoutMs);
     // Armed on open and again on every message. A socket the page is showing that hears nothing in
     // that time is dead: the page reports down and opens a fresh socket at once, and this one's close
     // schedules nothing. A hidden page leaves it to the wake.
@@ -89,13 +101,14 @@ export function connectToServer({ url, onSnapshot, onStatus, onReload = () => lo
         onStatus?.(false);
         open();
         opened.close();
-      }, SILENCE_MS);
+      }, silenceMs);
     };
     opened.addEventListener('open', () => {
       clearTimeout(connecting);
       attempt = 0;
       listen();
-      if (hello) opened.send(JSON.stringify(hello));
+      const greeting = hello?.();
+      if (greeting) opened.send(JSON.stringify(greeting));
       if (socket === opened) retire();
     });
     opened.addEventListener('message', (event) => {
@@ -131,7 +144,7 @@ export function connectToServer({ url, onSnapshot, onStatus, onReload = () => lo
       }
       socket = null;
       onStatus?.(false);
-      retry = setTimeout(open, retryDelay(attempt));
+      retry = setTimeout(open, retryDelay(attempt, retryDelaysMs));
       attempt += 1;
     });
   };
@@ -164,11 +177,7 @@ export function connectToServer({ url, onSnapshot, onStatus, onReload = () => lo
       if (target?.readyState === WebSocket.OPEN) target.send(JSON.stringify(command));
     },
     introduce(next) {
-      hello = next;
       if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(next));
-    },
-    keep(next) {
-      hello = next;
     },
     close() {
       visibility.removeEventListener('visibilitychange', wake);

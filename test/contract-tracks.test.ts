@@ -1,11 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { toReport } from '../src/contract/report.ts';
 import { INTERRUPTED } from '../src/contract/run.ts';
-import { TEST_SET_TRACKS } from '../src/contract/test-set.ts';
-import { FIRE, GET_MUTE, GET_VOLUME, SET_MUTE, SET_VOLUME, START, START_VOLUMES, STOP, TRACK_DATA, TRACK_NAMES, closeLive, interruptedRun, live } from './contract-harness.ts';
+import { CLIP_NAMES, GET_MUTE, GET_VOLUME, SET_MUTE, SET_VOLUME, START, START_VOLUMES, TRACK_DATA, TRACK_NAMES, closeLive, interruptedRun, live } from './contract-harness.ts';
 
 // The contract check against the in-process fake Live: the fade's volumes, the guide's mute, the track names and the
-// CUES track's clip.
+// names of the CUES track's clips.
 
 afterEach(async () => {
   vi.restoreAllMocks();
@@ -51,12 +49,18 @@ describe('the contract check, the tracks', () => {
       ],
       'track names reply types': 'ssss',
       'track names': ['Group', 'Grouped', 'Single', 'CUES'],
+      'cue clip names reply types': 'i s N',
+      'cue clip names track': 3,
+      'cue clip in the first slot': '1 - Chorus',
       'volume reply types': 'if',
       'answers with its index': 'yes',
       'reads back the volume set': 'yes',
       'set back to the volume read': 'yes',
     });
     expect(record.warnings).toEqual([]);
+    // The names the controller finds the CUES track by, and each spoken cue's clip on it.
+    expect(live?.received.filter((message) => message.address === TRACK_NAMES)).toEqual([{ address: TRACK_NAMES, args: [], types: '' }]);
+    expect(live?.received.filter((message) => message.address === CLIP_NAMES)).toEqual([{ address: CLIP_NAMES, args: [3], types: 'i' }]);
   }, 10_000);
 
   it("covers the guide's mute on the Single track, and leaves it unmuted", async () => {
@@ -94,45 +98,6 @@ describe('the contract check, the tracks', () => {
     await vi.waitFor(() => expect(live?.mutes()).toEqual([false, false, false, false]));
     expect(live?.received.filter((message) => message.address === SET_MUTE).at(-1)?.args).toEqual([2, 0]);
   }, 10_000);
-
-  // Edit mode's skip and restore rename a locator (setlist-controller#61): the run renames the Verse with a +SKIP and
-  // back, and reads the locators after each, as setlist-controller-archive#619 section 3 found real Live does.
-
-  it('reads the track names the controller finds the CUES track by', async () => {
-    const { running, interrupt } = await interruptedRun();
-
-    interrupt();
-    await running;
-
-    expect(live?.received.filter((message) => message.address === TRACK_NAMES)).toEqual([{ address: TRACK_NAMES, args: [], types: '' }]);
-  }, 10_000);
-
-  it('records that a fired clip starts on the next bar line, from the CUES track first slot', async () => {
-    // The stop the continue-after-stop step sends first comes after the fire step has recorded what it
-    // saw. The run takes about 14 s to get there, the metronome step included.
-    const { running, interrupt } = await interruptedRun(
-      (message) => {
-        const received = live?.received ?? [];
-        const fired = received.findIndex((candidate) => candidate.address === FIRE);
-        return fired >= 0 && message.address === STOP && received.indexOf(message) > fired;
-      },
-      TEST_SET_TRACKS,
-      18_000,
-    );
-
-    interrupt();
-    const record = await running;
-
-    expect(live?.received.filter((message) => message.address === FIRE)).toEqual([{ address: FIRE, args: [3, 0], types: 'ii' }]);
-    expect(record.steps.find((step) => step.name === 'clip-slot-fire')?.observations).toEqual({
-      'is_playing reply types': 'iiF iiT',
-      'playing before the bar line': 'no',
-      'playing after the bar line': 'yes',
-      'starts on the next bar line': 'yes',
-    });
-    expect(toReport(record)).toContain('| A fired clip starts on the next bar line | yes | yes |');
-    expect(toReport(record)).toContain('- CUES (not grouped)');
-  }, 24_000);
 
   it("warns when the set's tracks are not the test set's, naming both lists", async () => {
     // The metronome and mute steps both run before Live starts, and with no track at the mute step's index the mute

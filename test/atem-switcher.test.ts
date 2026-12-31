@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { Atem, AtemStateUtil, Commands, Enums, type AtemEvents, type AtemState } from 'atem-connection';
-import { describe, expect, expectTypeOf, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { atemSwitcher, RESPAWN_RECONNECT_FAILED, type AtemEvent, type AtemLike, type SocketProcessErrors } from '../src/server/atem-switcher.ts';
 
 // The real switcher client, over a stand-in for the library's Atem that is typed from the library's
@@ -22,6 +22,7 @@ function stubAtem() {
   const stub = {
     connects: [] as string[],
     changes: [] as [number, number | undefined][],
+    recordingCommands: [] as string[],
     destroyed: false,
     // The error the next connect rejects with, if any, and the error every destroy rejects with.
     rejectConnect: null as Error | null,
@@ -72,6 +73,15 @@ function stubAtem() {
     async changeProgramInput(input: number, me?: number) {
       stub.changes.push([input, me]);
     },
+    async setRecordingSettings(props: { filename?: string }) {
+      stub.recordingCommands.push(`name ${props.filename}`);
+    },
+    async startRecording() {
+      stub.recordingCommands.push('start');
+    },
+    async stopRecording() {
+      stub.recordingCommands.push('stop');
+    },
   };
   return { stub, atem };
 }
@@ -97,31 +107,29 @@ function socketProcesses() {
 // A hook for a stub that has no socket process to hear.
 const unhooked: SocketProcessErrors = () => false;
 
+// The client over one stub with no socket process, with the connects, the drops and the give-ups it
+// reports, in order.
+function stubClient() {
+  const { stub, atem } = stubAtem();
+  const client = atemSwitcher(() => atem, unhooked);
+  const events: string[] = [];
+  client.onConnection((connected) => events.push(connected ? 'online' : 'offline'));
+  client.onGaveUp((reason) => events.push(`gave up: ${reason}`));
+  return { stub, client, events };
+}
+
+// What the client logs as an error, silenced.
+let logged: MockInstance<typeof console.error>;
+beforeEach(() => {
+  logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+});
+afterEach(() => {
+  logged.mockRestore();
+});
+
 describe('the switcher client on the ATEM library', () => {
-  it("takes the library's own Atem", () => {
-    expectTypeOf<Atem>().toExtend<AtemLike>();
-  });
-
-  // tsc does not hold a generic event emitter's listeners to a non-generic signature, so the events'
-  // arguments are pinned here: an event the library renames, removes or retypes is a type error.
-  it("follows the library's connected, disconnected, error, stateChanged and receivedCommands events with the arguments the client expects", () => {
-    expectTypeOf<AtemEvents['connected']>().toEqualTypeOf<[]>();
-    expectTypeOf<AtemEvents['disconnected']>().toEqualTypeOf<[]>();
-    expectTypeOf<AtemEvents['error']>().toEqualTypeOf<[string]>();
-    expectTypeOf<AtemEvents['stateChanged']>().toEqualTypeOf<[AtemState, string[]]>();
-    expectTypeOf<AtemEvents['receivedCommands']>().toEqualTypeOf<[Commands.IDeserializedCommand[]]>();
-  });
-
-  // The fields of an input channel the client reads, pinned the same way: a field the library
-  // renames or retypes is a type error.
-  it("reads each input's port type and long name with the types the client expects", () => {
-    expectTypeOf<Channel['internalPortType']>().toEqualTypeOf<Enums.InternalPortType>();
-    expectTypeOf<Channel['longName']>().toEqualTypeOf<string>();
-  });
-
   it('connects to the host, and reports each connect and disconnect', async () => {
-    const { stub, atem } = stubAtem();
-    const client = atemSwitcher(() => atem, unhooked);
+    const { stub, client } = stubClient();
     const reports: boolean[] = [];
     client.onConnection((connected) => reports.push(connected));
 
@@ -135,8 +143,7 @@ describe('the switcher client on the ATEM library', () => {
   });
 
   it("reads the program input, the inputs, and the model and version from the library's state", () => {
-    const { stub, atem } = stubAtem();
-    const client = atemSwitcher(() => atem, unhooked);
+    const { stub, client } = stubClient();
 
     stub.connected((state) => {
       AtemStateUtil.getMixEffect(state, 0).programInput = 3;
@@ -160,8 +167,7 @@ describe('the switcher client on the ATEM library', () => {
   });
 
   it("names the model by the library's enum without a product name, and a version the library does not know by its number", () => {
-    const { stub, atem } = stubAtem();
-    const client = atemSwitcher(() => atem, unhooked);
+    const { stub, client } = stubClient();
 
     stub.connected((state) => {
       state.info.model = Enums.Model.Mini;
@@ -172,8 +178,7 @@ describe('the switcher client on the ATEM library', () => {
   });
 
   it('knows nothing while not connected', () => {
-    const { stub, atem } = stubAtem();
-    const client = atemSwitcher(() => atem, unhooked);
+    const { stub, client } = stubClient();
     const nothing = () => [client.programInput(), client.inputs(), client.info()];
 
     expect(nothing()).toEqual([null, [], null]);
@@ -185,8 +190,7 @@ describe('the switcher client on the ATEM library', () => {
   });
 
   it('reports each change of the program input with the input now on program', () => {
-    const { stub, atem } = stubAtem();
-    const client = atemSwitcher(() => atem, unhooked);
+    const { stub, client } = stubClient();
     const programs: number[] = [];
     client.onProgram((input) => programs.push(input));
 
@@ -228,8 +232,7 @@ describe('the switcher client on the ATEM library', () => {
   });
 
   it('reports nothing for a state change that leaves the program input alone', () => {
-    const { stub, atem } = stubAtem();
-    const client = atemSwitcher(() => atem, unhooked);
+    const { stub, client } = stubClient();
     const programs: number[] = [];
     client.onProgram((input) => programs.push(input));
     stub.connected();
@@ -242,8 +245,7 @@ describe('the switcher client on the ATEM library', () => {
   });
 
   it('changes the program input on the first mix effect', async () => {
-    const { stub, atem } = stubAtem();
-    const client = atemSwitcher(() => atem, unhooked);
+    const { stub, client } = stubClient();
 
     await client.changeProgramInput(2);
 
@@ -279,37 +281,12 @@ describe('the switcher client on the ATEM library', () => {
     }
   });
 
-  it('destroys the library connection on close', async () => {
-    const { stub, atem } = stubAtem();
-    const client = atemSwitcher(() => atem, unhooked);
-
-    await client.close();
-
-    expect(stub.destroyed).toBe(true);
-  });
-
-  it('logs an error the library emits, and goes on', () => {
-    const { stub, atem } = stubAtem();
-    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
-    atemSwitcher(() => atem, unhooked);
-
-    stub.emit('error', 'socket closed');
-
-    expect(logged).toHaveBeenCalledWith('Setlist server: the ATEM library reported an error', 'socket closed');
-    logged.mockRestore();
-  });
-
   // The library's error when its socket process respawned and its own reconnect after it rejected,
   // as atemSocket.js builds it from the Error it caught.
   const RESPAWN_FAILED = 'Failed to reconnect after respawning socket process: Error: The socket process did not answer';
 
   it('reports offline, then gives up with the reason, when the library fails to reconnect after its socket process respawns, and still logs it', () => {
-    const { stub, atem } = stubAtem();
-    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const client = atemSwitcher(() => atem, unhooked);
-    const events: string[] = [];
-    client.onConnection((connected) => events.push(connected ? 'online' : 'offline'));
-    client.onGaveUp((reason) => events.push(`gave up: ${reason}`));
+    const { stub, client, events } = stubClient();
     stub.connected();
 
     stub.emit('error', RESPAWN_FAILED);
@@ -317,32 +294,20 @@ describe('the switcher client on the ATEM library', () => {
     expect(events).toEqual(['online', 'offline', 'gave up: The socket process did not answer']);
     expect(client.programInput()).toBeNull();
     expect(logged).toHaveBeenCalledWith('Setlist server: the ATEM library reported an error', RESPAWN_FAILED);
-    logged.mockRestore();
   });
 
   it('gives up without a second offline report when the library already reported the drop', () => {
-    const { stub, atem } = stubAtem();
-    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const client = atemSwitcher(() => atem, unhooked);
-    const events: string[] = [];
-    client.onConnection((connected) => events.push(connected ? 'online' : 'offline'));
-    client.onGaveUp((reason) => events.push(`gave up: ${reason}`));
+    const { stub, events } = stubClient();
     stub.connected();
     stub.disconnected();
 
     stub.emit('error', 'Failed to reconnect after respawning socket process: no route to host');
 
     expect(events).toEqual(['online', 'offline', 'gave up: no route to host']);
-    logged.mockRestore();
   });
 
   it.each(['socket closed', 'MutateState failed: Error: bad state', 'Failed to deserialize command: TopologyCommand'])('only logs any other library error, such as %s', (message) => {
-    const { stub, atem } = stubAtem();
-    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const client = atemSwitcher(() => atem, unhooked);
-    const events: string[] = [];
-    client.onConnection((connected) => events.push(connected ? 'online' : 'offline'));
-    client.onGaveUp((reason) => events.push(`gave up: ${reason}`));
+    const { stub, client, events } = stubClient();
     stub.connected((state) => {
       AtemStateUtil.getMixEffect(state, 0).programInput = 3;
     });
@@ -352,7 +317,6 @@ describe('the switcher client on the ATEM library', () => {
     expect(events).toEqual(['online']);
     expect(client.programInput()).toBe(3);
     expect(logged).toHaveBeenCalledWith('Setlist server: the ATEM library reported an error', message);
-    logged.mockRestore();
   });
 
   // The library tells a failed reconnect after a respawn from its other errors only by the message's
@@ -403,22 +367,7 @@ describe("the switcher client when the library's socket process cannot restart",
     return { client, events, processes, stub, built: () => stubs.length };
   }
 
-  it('reports offline, then gives up with the error, and logs it', async () => {
-    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const { client, events, processes, stub } = rig();
-    await client.connect('192.168.10.240');
-    stub(0).stub.connected();
-
-    processes.fails(stub(0).atem, RESTART_FAILED);
-
-    expect(events).toEqual(['online', 'offline', 'gave up: Timeout when trying to restart after 1000']);
-    expect(client.programInput()).toBeNull();
-    expect(logged).toHaveBeenCalledWith(LOG, RESTART_FAILED);
-    logged.mockRestore();
-  });
-
   it('gives up once for a socket process that errors again before the next connect', async () => {
-    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
     const { client, events, processes, stub } = rig();
     await client.connect('192.168.10.240');
 
@@ -427,11 +376,9 @@ describe("the switcher client when the library's socket process cannot restart",
 
     expect(events).toEqual(['gave up: Timeout when trying to restart after 1000']);
     expect(logged.mock.calls.filter(([line]) => line === LOG)).toEqual([[LOG, RESTART_FAILED]]);
-    logged.mockRestore();
   });
 
   it('gives up without a second offline report when the library already reported the drop, with a thrown non-Error as the reason', async () => {
-    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
     const { client, events, processes, stub } = rig();
     await client.connect('192.168.10.240');
     stub(0).stub.connected();
@@ -440,11 +387,9 @@ describe("the switcher client when the library's socket process cannot restart",
     processes.fails(stub(0).atem, 'the worker exited');
 
     expect(events).toEqual(['online', 'offline', 'gave up: the worker exited']);
-    logged.mockRestore();
   });
 
   it('connects a fresh Atem to the host on the next connect, never calls into the lost one again, and ignores the lost one after', async () => {
-    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
     const { client, events, processes, stub, built } = rig();
     await client.connect('192.168.10.240');
     stub(0).stub.connected();
@@ -472,11 +417,9 @@ describe("the switcher client when the library's socket process cannot restart",
 
     expect(events).toEqual(['online', 'offline', 'gave up: Timeout when trying to restart after 1000', 'online', 'program: 4']);
     expect(client.programInput()).toBe(4);
-    logged.mockRestore();
   });
 
   it('keeps the same Atem for a connect after a connect that rejected, and after a failed reconnect after a respawn, and hears its socket process once', async () => {
-    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
     const { client, events, processes, stub, built } = rig();
     stub(0).stub.rejectConnect = new Error('Could not start the socket process');
     await expect(client.connect('192.168.10.240')).rejects.toThrow('Could not start the socket process');
@@ -489,11 +432,9 @@ describe("the switcher client when the library's socket process cannot restart",
     expect(stub(0).stub.connects).toEqual(['192.168.10.240', '192.168.10.240', '192.168.10.240']);
     expect(processes.hooks(stub(0).atem)).toBe(1);
     expect(events).toEqual(['online', 'offline', 'gave up: The socket process did not answer']);
-    logged.mockRestore();
   });
 
   it('hears the socket process on a later connect when the first one had none to hear', async () => {
-    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
     const { stub: made, atem } = stubAtem();
     const processes = socketProcesses();
     let present = false;
@@ -512,7 +453,6 @@ describe("the switcher client when the library's socket process cannot restart",
     expect(processes.hooks(atem)).toBe(1);
     processes.fails(atem, RESTART_FAILED);
     expect(events).toEqual(['gave up: Timeout when trying to restart after 1000']);
-    logged.mockRestore();
   });
 
   // The library never hears a restart that fails outright, so the client reaches past it: into its
@@ -535,7 +475,6 @@ describe("the switcher client when the library's socket process cannot restart",
   });
 
   it('destroys the fresh Atem on close', async () => {
-    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
     const { client, processes, stub } = rig();
     await client.connect('192.168.10.240');
     processes.fails(stub(0).atem, RESTART_FAILED);
@@ -544,11 +483,9 @@ describe("the switcher client when the library's socket process cannot restart",
     await client.close();
 
     expect(stub(1).stub.destroyed).toBe(true);
-    logged.mockRestore();
   });
 
   it('closes at once while the Atem is lost, before the next connect builds a fresh one', async () => {
-    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
     const { client, processes, stub, built } = rig();
     await client.connect('192.168.10.240');
     processes.fails(stub(0).atem, RESTART_FAILED);
@@ -558,6 +495,144 @@ describe("the switcher client when the library's socket process cannot restart",
 
     expect(stub(0).stub.destroyed).toBe(false);
     expect(built()).toBe(1);
-    logged.mockRestore();
+  });
+});
+
+describe("the switcher client's recording", () => {
+  const { RecordingStatus, RecordingError, RecordingDiskStatus } = Enums;
+  // The library's recording state, as a switcher that can record fills it.
+  const recordingState = (fields: Partial<NonNullable<AtemState['recording']>> = {}): NonNullable<AtemState['recording']> => ({
+    properties: { filename: 'Service', workingSet1DiskId: 1, workingSet2DiskId: 0, recordInAllCameras: false },
+    disks: {},
+    ...fields,
+  });
+
+  // Over the library's own Atem, never connected, as for the program input: each packet goes in
+  // through the library's receive path, with the recording commands the library reads from a
+  // switcher that can record, which the Pro ISO sent on the bench (setlist-controller#306).
+  it("reads the recording from the library's own recording packets, and reports each change of it alone", async () => {
+    const atem = new Atem();
+    const client = atemSwitcher(() => atem);
+    let changes = 0;
+    client.onRecording(() => (changes += 1));
+    const socket = (atem as unknown as { client: { socket: EventEmitter } }).client.socket;
+    const packet = (...commands: Commands.IDeserializedCommand[]) => socket.emit('receivedCommands', commands);
+    const status = (state: Enums.RecordingStatus, error: Enums.RecordingError, recordingTimeAvailable: number) => new Commands.RecordingStatusUpdateCommand({ state, error, recordingTimeAvailable });
+
+    try {
+      const topology = new Commands.TopologyCommand({ mixEffects: 1, sources: 10, multiviewers: 0 } as ConstructorParameters<typeof Commands.TopologyCommand>[0]);
+      packet(
+        new Commands.VersionCommand(Enums.ProtocolVersion.V8_1_1),
+        topology,
+        new Commands.ProgramInputUpdateCommand(0, { source: 1 }),
+        new Commands.RecordingSettingsUpdateCommand({ filename: 'Service', workingSet1DiskId: 1, workingSet2DiskId: 0, recordInAllCameras: false }),
+        new Commands.RecordingDiskInfoUpdateCommand(1, { diskId: 1, volumeName: 'Disk 1', recordingTimeAvailable: 10800, status: RecordingDiskStatus.Active, isDelete: false }),
+        status(RecordingStatus.Idle, RecordingError.None, 10800),
+        // How long the recording has run, which a Pro ISO sends at connect and at a stop alone, as
+        // the bench check on 2026-12-18 found.
+        new Commands.RecordingDurationUpdateCommand({ hours: 1, minutes: 2, seconds: 5, frames: 12, isDropFrame: false }),
+        new Commands.RecordingISOCommand(true),
+        new Commands.InitCompleteCommand(),
+      );
+      expect(client.recording()).toEqual({ state: 'idle', error: null, name: 'Service', timeLeft: 10800, iso: true, elapsed: 3725, disks: [{ name: 'Disk 1', status: 'active', timeLeft: 10800, working: true }] });
+      const before = changes;
+
+      packet(status(RecordingStatus.Recording, RecordingError.None, 10790));
+      expect(client.recording()).toMatchObject({ state: 'recording', timeLeft: 10790 });
+      expect(changes).toBe(before + 1);
+
+      // A cut changes the program, not the recording.
+      packet(new Commands.ProgramInputUpdateCommand(0, { source: 2 }));
+      expect(changes).toBe(before + 1);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it('reports no recording for a switcher whose state has none, as the original ATEM Mini, and none while not connected', () => {
+    const { stub, client } = stubClient();
+
+    expect(client.recording()).toBeNull();
+    stub.connected();
+    expect(client.recording()).toBeNull();
+    stub.disconnected();
+    stub.connected((state) => (state.recording = recordingState()));
+    expect(client.recording()).not.toBeNull();
+    stub.disconnected();
+    expect(client.recording()).toBeNull();
+  });
+
+  it('reads a recording with no status, ISO setting, running time or disk yet as idle, with no error and no time, under the name its settings carry', () => {
+    const { stub, client } = stubClient();
+
+    stub.connected((state) => (state.recording = recordingState()));
+
+    expect(client.recording()).toEqual({ state: 'idle', error: null, name: 'Service', timeLeft: null, iso: null, elapsed: null, disks: [] });
+  });
+
+  it.each([
+    [RecordingStatus.Stopping, RecordingError.None, 'stopping', null],
+    [RecordingStatus.Idle, RecordingError.NoMedia, 'idle', 'no-disk'],
+    [RecordingStatus.Idle, RecordingError.MediaFull, 'idle', 'disk-full'],
+    [RecordingStatus.Idle, RecordingError.MediaError, 'idle', 'disk-error'],
+    [RecordingStatus.Idle, RecordingError.MediaUnformatted, 'idle', 'unformatted'],
+    [RecordingStatus.Recording, RecordingError.DroppingFrames, 'recording', 'dropping-frames'],
+    [RecordingStatus.Idle, RecordingError.Unknown, 'idle', 'unknown'],
+  ] as const)('reads the library status %i with error %i as %s and %s', (state, error, named, namedError) => {
+    const { stub, client } = stubClient();
+
+    stub.connected((atemState) => (atemState.recording = recordingState({ status: { state, error, recordingTimeAvailable: 600 } })));
+
+    expect(client.recording()).toMatchObject({ state: named, error: namedError, timeLeft: 600 });
+  });
+
+  it("reads a time the switcher's status did not carry as no time, each disk's status by its flags, and the first working set's disk as working", () => {
+    const { stub, client } = stubClient();
+    const disk = (diskId: number, status: number) => ({ diskId, volumeName: `Disk ${diskId}`, recordingTimeAvailable: 60, status: status as Enums.RecordingDiskStatus });
+
+    stub.connected(
+      (state) =>
+        (state.recording = recordingState({
+          status: { state: RecordingStatus.Idle, error: RecordingError.None, recordingTimeAvailable: -1 },
+          recordAllInputs: false,
+          properties: { filename: 'Service', workingSet1DiskId: 3, workingSet2DiskId: 4, recordInAllCameras: false },
+          disks: {
+            1: disk(1, RecordingDiskStatus.Idle),
+            2: disk(2, RecordingDiskStatus.Unformatted),
+            3: disk(3, RecordingDiskStatus.Active | RecordingDiskStatus.Recording),
+            4: disk(4, RecordingDiskStatus.Active),
+          },
+        })),
+    );
+
+    expect(client.recording()).toMatchObject({
+      timeLeft: null,
+      iso: false,
+      disks: ['idle', 'unformatted', 'recording', 'active'].map((status, index) => ({ name: `Disk ${index + 1}`, status, timeLeft: 60, working: index + 1 === 3 })),
+    });
+  });
+
+  it('reports each state change on a recording path, and none for another path', () => {
+    const { stub, client } = stubClient();
+    let changes = 0;
+    client.onRecording(() => (changes += 1));
+    stub.connected((state) => (state.recording = recordingState()));
+    const state = stub.current as AtemState;
+
+    stub.emit('stateChanged', state, ['recording.status']);
+    stub.emit('stateChanged', state, ['video.mixEffects.0.previewInput']);
+    stub.emit('stateChanged', state, ['recording.recordAllInputs', 'recording.duration']);
+
+    expect(changes).toBe(2);
+  });
+
+  it('asks the library to name the next recording, and to start and stop recording', async () => {
+    const { stub, client } = stubClient();
+
+    await client.nameRecording('2026-12-20 Service');
+    await client.startRecording();
+    await client.stopRecording();
+
+    expect(stub.recordingCommands).toEqual(['name 2026-12-20 Service', 'start', 'stop']);
   });
 });

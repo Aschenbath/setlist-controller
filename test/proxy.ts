@@ -7,15 +7,10 @@ export type Proxy = {
   port: number;
   // How many connections the proxy has accepted, dropped ones included.
   connections: number;
-  // When the proxy accepted each connection, in performance.now() milliseconds, in order.
-  acceptedAt: readonly number[];
   // Destroys every open connection, and from then on every new one at once, as a dropped Wi-Fi does.
   drop(): void;
-  // Destroys every open connection, and from then on holds each new one open but forwards nothing,
-  // so its handshake never comes back, as a lost packet on a lossy Wi-Fi leaves it.
-  stall(): void;
-  // Holds each new connection open but forwards nothing, as stall() does, and leaves every open
-  // connection as it is.
+  // Holds each new connection open but forwards nothing, so its handshake never comes back, as a lost packet on a lossy
+  // Wi-Fi leaves it. Leaves every open connection as it is.
   hang(): void;
   // Destroys every connection that forwards, and leaves held ones held.
   cut(): void;
@@ -33,25 +28,25 @@ export type Proxy = {
 };
 
 export async function startProxy(targetPort: number): Promise<Proxy> {
-  const open = new Set<{ client: Socket; upstream: Socket; frozen: boolean; paused: boolean }>();
+  const open = new Set<{ client: Socket; upstream: Socket; frozen: boolean }>();
   const held = new Set<Socket>();
-  let mode: 'forward' | 'drop' | 'stall' = 'forward';
-  const acceptedAt: number[] = [];
+  let mode: 'forward' | 'drop' | 'hang' = 'forward';
+  let connections = 0;
 
   const listener = createServer((client) => {
-    acceptedAt.push(performance.now());
+    connections += 1;
     if (mode === 'drop') {
       client.destroy();
       return;
     }
-    if (mode === 'stall') {
+    if (mode === 'hang') {
       held.add(client);
       client.on('close', () => held.delete(client));
       client.on('error', () => {});
       return;
     }
     const upstream = connectTcp(targetPort, '127.0.0.1');
-    const pair = { client, upstream, frozen: false, paused: false };
+    const pair = { client, upstream, frozen: false };
     open.add(pair);
     const forward = (from: Socket, to: Socket) =>
       from.on('data', (data) => {
@@ -88,19 +83,14 @@ export async function startProxy(targetPort: number): Promise<Proxy> {
   return {
     port: address.port,
     get connections() {
-      return acceptedAt.length;
+      return connections;
     },
-    acceptedAt,
     drop() {
       mode = 'drop';
       destroyAll();
     },
-    stall() {
-      mode = 'stall';
-      destroyAll();
-    },
     hang() {
-      mode = 'stall';
+      mode = 'hang';
     },
     cut() {
       for (const { client, upstream } of open) {
@@ -116,17 +106,10 @@ export async function startProxy(targetPort: number): Promise<Proxy> {
       for (const pair of open) pair.frozen = true;
     },
     pause() {
-      for (const pair of open) {
-        pair.paused = true;
-        pair.upstream.pause();
-      }
+      for (const { upstream } of open) upstream.pause();
     },
     resume() {
-      for (const pair of open) {
-        if (!pair.paused) continue;
-        pair.paused = false;
-        pair.upstream.resume();
-      }
+      for (const { upstream } of open) upstream.resume();
     },
     close() {
       mode = 'drop';

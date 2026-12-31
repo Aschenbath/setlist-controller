@@ -1,10 +1,14 @@
+import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve } from 'node:path';
+import { promisify } from 'node:util';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { parseXml, XmlElement } from '@rgrove/parse-xml';
-import { setName } from '../src/set-builder/build-set.ts';
+import { expect } from 'vitest';
+import { buildSet, setName, type BuildOptions, type BuildResult } from '../src/set-builder/build-set.ts';
+import { runBuildSetCli, type BuildSetCliResult } from '../src/set-builder/main.ts';
 import { stemMapShape } from '../src/set-builder/recipe.ts';
 
 // The set builder's test harness. Every test works in its own folder under the git-ignored dist/, inside
@@ -43,15 +47,10 @@ const PROJECT_INFO_FILES = ['Project8_1.cfg', 'MTicon.icns'];
 export type Workspace = { dir: string; library: string; template: string; outputRoot: string; setManifest: string; showFolder: string };
 
 const workspaces: string[] = [];
+let goldenPromise: Promise<string> | undefined;
 
-// A copy of the fixture library, with what the fixtures leave out written into each song's folder: a tiny WAV
-// at every path the song's clips refer to and its .asd analysis file beside it, both last modified at the
-// clip's LastModDate as in the real library, and an Ableton Project Info folder. Every file's bytes name its
-// song and path, so a file copied from the wrong song or stem never equals the right one.
-export async function createWorkspace(): Promise<Workspace> {
-  await mkdir(join(REPO_ROOT, 'dist'), { recursive: true });
-  const dir = await mkdtemp(join(REPO_ROOT, 'dist/set-builder-'));
-  workspaces.push(dir);
+// Builds the fixture library (with generated WAVs, .asd files, mtimes, and Ableton Project Info) inside `dir`.
+export async function prepareGoldenLibrary(dir: string): Promise<string> {
   const library = join(dir, 'library');
   await cp(FIXTURE_LIBRARY, library, { recursive: true });
   for (const song of FIXTURE_SONGS) {
@@ -66,6 +65,57 @@ export async function createWorkspace(): Promise<Workspace> {
     await mkdir(projectInfo);
     for (const file of PROJECT_INFO_FILES) await writeFile(join(projectInfo, file), `${file} of ${song}`);
   }
+  return library;
+}
+
+// Reuses the golden fixture library created once per Vitest run by test/global-setup.ts, falling back to a local copy
+// when a test runs outside Vitest globalSetup.
+function goldenLibrary(): Promise<string> {
+  const shared = process.env.SETLIST_GOLDEN_LIBRARY;
+  if (shared && existsSync(shared)) return Promise.resolve(shared);
+  if (!goldenPromise) {
+    goldenPromise = (async () => {
+      await mkdir(join(REPO_ROOT, 'dist'), { recursive: true });
+      const dir = await mkdtemp(join(REPO_ROOT, 'dist/set-builder-golden-'));
+      workspaces.push(dir);
+      return prepareGoldenLibrary(dir);
+    })();
+  }
+  return goldenPromise;
+}
+
+// Runs the set-builder CLI in-process (no child node spawn) with the same cwd/env semantics as runScript('build-set').
+export function runBuildSet(
+  args: string[],
+  { cwd = REPO_ROOT, env = {}, lightsConfigPath, stemMapPath }: { cwd?: string; env?: NodeJS.ProcessEnv; lightsConfigPath?: string; stemMapPath?: string } = {},
+): Promise<BuildSetCliResult> {
+  return runBuildSetCli(args, {
+    cwd,
+    env: { ...process.env, ...env, npm_lifecycle_event: 'build-set', INIT_CWD: cwd },
+    lightsConfigPath,
+    stemMapPath,
+  });
+}
+
+// Copies the library with every file's times. On a Mac its own cp clones each file: 48 ms, against 204 ms for fs.cp and
+// 168 ms for fs.cp with COPYFILE_FICLONE (medians of 15 on a busy Mac, 2026-12-29). It is named by its path, since
+// another cp first on the PATH may have no -c.
+async function copyLibrary(from: string, to: string): Promise<void> {
+  if (process.platform === 'darwin') await promisify(execFile)('/bin/cp', ['-cRp', from, to]);
+  else await cp(from, to, { recursive: true, preserveTimestamps: true });
+}
+
+// A copy of the fixture library, with what the fixtures leave out written into each song's folder: a tiny WAV
+// at every path the song's clips refer to and its .asd analysis file beside it, both last modified at the
+// clip's LastModDate as in the real library, and an Ableton Project Info folder. Every file's bytes name its
+// song and path, so a file copied from the wrong song or stem never equals the right one.
+export async function createWorkspace({ sharedLibrary = false }: { sharedLibrary?: boolean } = {}): Promise<Workspace> {
+  await mkdir(join(REPO_ROOT, 'dist'), { recursive: true });
+  const dir = await mkdtemp(join(REPO_ROOT, 'dist/set-builder-'));
+  workspaces.push(dir);
+  const golden = await goldenLibrary();
+  const library = sharedLibrary ? golden : join(dir, 'library');
+  if (!sharedLibrary) await copyLibrary(golden, library);
   return {
     dir,
     library,
@@ -78,6 +128,48 @@ export async function createWorkspace(): Promise<Workspace> {
 
 export async function removeWorkspaces(): Promise<void> {
   await Promise.all(workspaces.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+}
+
+// A build's paths, each inside the workspace, so it never writes the real ~/Music/Ableton/Sets or set manifest, and never
+// reads or writes the real Eos show folder, ~/Documents/ETC.
+export const buildPaths = (workspace: Workspace) => [
+  '--library',
+  workspace.library,
+  '--template',
+  workspace.template,
+  '--output-root',
+  workspace.outputRoot,
+  '--set-manifest',
+  workspace.setManifest,
+  '--show-folder',
+  workspace.showFolder,
+];
+
+// What buildSet takes to build `songs` in `workspace` for DATE with the committed stem map, with any option `extras` gives.
+export async function buildOptions(workspace: Workspace, songs: string[], extras: Partial<BuildOptions> = {}): Promise<BuildOptions> {
+  return {
+    library: workspace.library,
+    template: workspace.template,
+    stemMap: await readStemMap(),
+    songs,
+    date: DATE,
+    outputRoot: workspace.outputRoot,
+    ...extras,
+  };
+}
+
+// Builds `songs` over an output root that holds an earlier set, and checks that the build, whether it returns or throws,
+// left the output root exactly as it was: every stop rule is checked before anything is written.
+export async function stoppedBuild(workspace: Workspace, songs: string[], extras: Partial<BuildOptions> = {}): Promise<BuildResult> {
+  const earlier = join(workspace.outputRoot, '2026-10-11 Sunday');
+  await mkdir(earlier, { recursive: true });
+  await writeFile(join(earlier, '2026-10-11 Sunday.als'), 'An earlier set');
+  const before = await snapshotFolder(workspace.outputRoot);
+  try {
+    return await buildSet(await buildOptions(workspace, songs, extras));
+  } finally {
+    expect(await snapshotFolder(workspace.outputRoot)).toEqual(before);
+  }
 }
 
 // The built project's folder, which holds the set, its Ableton Project Info and the copied audio. It and the set are
@@ -151,21 +243,15 @@ export async function readStemMap(): Promise<Record<string, string[]>> {
 
 // Variant inputs, derived from the committed fixtures inside a workspace.
 
-async function editSet(path: string, edit: (xml: string) => string): Promise<void> {
+// A change made in Live and saved: `edit` on the XML of the set at `path`.
+export async function editSet(path: string, edit: (xml: string) => string): Promise<void> {
   const xml = await readSetXml(path);
   const edited = edit(xml);
   if (edited === xml) throw new Error(`The edit changed nothing in ${path}`);
   await writeFile(path, gzipSync(edited));
 }
 
-// The song as if MultiTracks had left out its blank-named end marker.
-export async function removeBlankLocator(workspace: Workspace, song: string): Promise<void> {
-  await editSet(join(workspace.library, song, 'MultiTrack.als'), (xml) =>
-    xml.replace(/\n\t*<Locator Id="\d+">(?:(?!<\/Locator>)[\s\S])*?<Name Value=" " \/>[\s\S]*?<\/Locator>/, ''),
-  );
-}
-
-// The song as if its locator named `name` had been deleted in Live.
+// The song as if its locator named `name` had been deleted in Live. MultiTracks names a song's end marker with one space.
 export async function removeLocator(workspace: Workspace, song: string, name: string): Promise<void> {
   await editSet(join(workspace.library, song, 'MultiTrack.als'), (xml) =>
     xml.replace(new RegExp(`\\n\\t*<Locator Id="\\d+">(?:(?!</Locator>)[\\s\\S])*?<Name Value="${name}" />[\\s\\S]*?</Locator>`), ''),
@@ -181,13 +267,6 @@ export async function removeLocators(workspace: Workspace, song: string): Promis
 export async function nameBlankLocator(workspace: Workspace, song: string, name: string): Promise<void> {
   await editSet(join(workspace.library, song, 'MultiTrack.als'), (xml) =>
     xml.replace(/(<Locator Id="\d+">(?:(?!<\/Locator>)[\s\S])*?<Name Value=)" "/, `$1"${name}"`),
-  );
-}
-
-// The song as if its blank-named end marker had been moved to beat `time`.
-export async function moveBlankLocator(workspace: Workspace, song: string, time: number): Promise<void> {
-  await editSet(join(workspace.library, song, 'MultiTrack.als'), (xml) =>
-    xml.replace(/(<Locator Id="\d+">(?:(?!<\/Locator>)[\s\S])*?<Time Value=)"[^"]*"((?:(?!<\/Locator>)[\s\S])*?<Name Value=" ")/, `$1"${time}"$2`),
   );
 }
 
@@ -301,6 +380,19 @@ export async function copySongAs(workspace: Workspace, song: string, folder: str
   await cp(join(workspace.library, song), join(workspace.library, folder), { recursive: true, errorOnExist: true, force: false });
 }
 
+// Fall Like Rain as `folder`, a copy of Goodness of God whose thirteen sections take the names of the recorded November 1
+// plan's order for it, so the plan's order plays it whole and gives no warning.
+const FALL_LIKE_RAIN_SECTIONS = ['Intro', 'Verse 1', 'Chorus', 'Verse 2', 'Pre Chorus', 'Chorus', 'Interlude', 'Bridge', 'Chorus', 'Bridge', 'Chorus', 'Outro', 'Ending'];
+export async function addFallLikeRain(workspace: Workspace, folder: string): Promise<void> {
+  await copySongAs(workspace, GOODNESS, folder);
+  await editSet(join(workspace.library, folder, 'MultiTrack.als'), (xml) => {
+    let section = 0;
+    return xml.replaceAll(/<Locator Id="\d+">[\s\S]*?<\/Locator>/g, (locator) =>
+      /<Name Value="(Count Off| )" \/>/.test(locator) ? locator : locator.replace(/<Name Value="[^"]*" \/>/, `<Name Value="${FALL_LIKE_RAIN_SECTIONS[section++]}" />`),
+    );
+  });
+}
+
 // The template as if it had been saved with the arrangement loop on and the playhead at beat 8.
 export async function saveTemplateLooping(workspace: Workspace): Promise<void> {
   await editSet(workspace.template, (xml) =>
@@ -349,8 +441,6 @@ async function addSingleTrack(workspace: Workspace, name: string): Promise<void>
 export const PAD_MODIFIED = 1_760_000_000;
 
 export type PadOptions = {
-  // The WAV's sample rate. A low rate keeps a pad of many seconds small.
-  sampleRate?: number;
   // The folder the pad goes in: the library's _pads folder by default.
   folder?: string;
   // Writes a LIST chunk of an odd length, so followed by a pad byte, between the fmt and data chunks, as pad packs ship.
@@ -363,7 +453,9 @@ export type PadOptions = {
 // A silent 16-bit mono PCM pad `seconds` long, written as `<key>.wav` and last modified at PAD_MODIFIED. Returns its
 // path.
 export async function addPad(workspace: Workspace, key: string, seconds: number, options: PadOptions = {}): Promise<string> {
-  const { sampleRate = 1000, folder = join(workspace.library, '_pads'), listChunk = false, cutShort = 0 } = options;
+  // A low sample rate keeps a pad of many seconds small.
+  const sampleRate = 1000;
+  const { folder = join(workspace.library, '_pads'), listChunk = false, cutShort = 0 } = options;
   const path = join(folder, `${key}.wav`);
   await mkdir(folder, { recursive: true });
   const list = Buffer.concat([Buffer.from('INFOISFT'), Buffer.from([5, 0, 0, 0]), Buffer.from('Pads\0')]);
@@ -442,13 +534,26 @@ export function singleTrack(root: XmlElement, name: string): XmlElement {
 // The main track's envelope events for its Tempo or TimeSignature parameter, each as [Time, Value], in stored order.
 // The envelope is matched by the parameter's AutomationTarget Id, never by position.
 export function envelopeEvents(root: XmlElement, parameter: 'Tempo' | 'TimeSignature'): [number, number][] {
-  const mainTrack = element(root, 'LiveSet', 'MainTrack');
+  const envelope = envelopeOf(element(root, 'LiveSet', 'MainTrack'), parameter);
+  return elements(element(envelope, 'Automation', 'Events')).map((event) => [Number(event.attributes.Time), Number(event.attributes.Value)]);
+}
+
+// The main track's envelope for its Tempo or TimeSignature parameter, matched by the parameter's AutomationTarget Id,
+// never by position.
+export function envelopeOf(mainTrack: XmlElement, parameter: 'Tempo' | 'TimeSignature'): XmlElement {
   const target = element(mainTrack, 'DeviceChain', 'Mixer', parameter, 'AutomationTarget').attributes.Id;
   const envelope = elements(element(mainTrack, 'AutomationEnvelopes', 'Envelopes'), 'AutomationEnvelope').find(
     (candidate) => value(candidate, 'EnvelopeTarget', 'PointeeId') === target,
   );
   if (!envelope) throw new Error(`No envelope for ${parameter}`);
-  return elements(element(envelope, 'Automation', 'Events')).map((event) => [Number(event.attributes.Time), Number(event.attributes.Value)]);
+  return envelope;
+}
+
+// The tempo at a set beat, from a tempo envelope's events: Live ramps from each tempo event to the next.
+export function tempoAt(map: [number, number][], beat: number): number {
+  const [time, tempo] = map.findLast(([at]) => at <= beat) ?? [beat, Number.NaN];
+  const next = map.find(([at]) => at > beat);
+  return next ? tempo + ((beat - time) / (next[0] - time)) * (next[1] - tempo) : tempo;
 }
 
 // The set's locators, in stored order, each with its Time and Name.
@@ -457,6 +562,21 @@ export function locatorList(root: XmlElement): { time: number; name: string }[] 
     time: Number(value(locator, 'Time')),
     name: value(locator, 'Name'),
   }));
+}
+
+// Checks that no audio track of the built set holds two clips that sound at once: sorted by start, each clip ends at or
+// before the next one starts.
+export function expectNoOverlappingClips(root: XmlElement): void {
+  for (const track of elements(element(root, 'LiveSet', 'Tracks'), 'AudioTrack')) {
+    const clips = arrangementClips(track)
+      .map((clip) => ({ start: Number(value(clip, 'CurrentStart')), end: Number(value(clip, 'CurrentEnd')) }))
+      .toSorted((a, b) => a.start - b.start);
+    clips.slice(1).forEach(({ start }, index) => {
+      const before = clips[index];
+      if (!before) throw new Error('No clip before');
+      expect(before.end, `a clip on ${trackName(track)} that starts on ${start}`).toBeLessThanOrEqual(start);
+    });
+  }
 }
 
 // Each clip's file, as the path from the song's folder, and the file's modification time in Unix seconds.
@@ -476,15 +596,16 @@ function labelledWav(label: string): Buffer {
   return wav(44100, Buffer.concat([text, Buffer.alloc(text.length % 2)]));
 }
 
-// A 16-bit mono PCM WAV of `samples` at `sampleRate`, with `chunks`, each [id, body], between its fmt and data chunks.
-// A chunk of an odd length is followed by a pad byte, as RIFF requires.
-function wav(sampleRate: number, samples: Buffer, chunks: [string, Buffer][] = []): Buffer {
-  const chunk = (id: string, body: Buffer) => {
-    const header = Buffer.alloc(8);
-    header.write(id, 0);
-    header.writeUInt32LE(body.length, 4);
-    return Buffer.concat([header, body, Buffer.alloc(body.length % 2)]);
-  };
+// A chunk of a RIFF file. One of an odd length is followed by a pad byte, as RIFF requires.
+export function wavChunk(id: string, body: Buffer): Buffer {
+  const header = Buffer.alloc(8);
+  header.write(id, 0);
+  header.writeUInt32LE(body.length, 4);
+  return Buffer.concat([header, body, Buffer.alloc(body.length % 2)]);
+}
+
+// The fmt chunk of a 16-bit mono PCM WAV at `sampleRate`.
+export function wavFormat(sampleRate: number): Buffer {
   const format = Buffer.alloc(16);
   format.writeUInt16LE(1, 0);
   format.writeUInt16LE(1, 2);
@@ -492,5 +613,10 @@ function wav(sampleRate: number, samples: Buffer, chunks: [string, Buffer][] = [
   format.writeUInt32LE(sampleRate * 2, 8);
   format.writeUInt16LE(2, 12);
   format.writeUInt16LE(16, 14);
-  return chunk('RIFF', Buffer.concat([Buffer.from('WAVE'), chunk('fmt ', format), ...chunks.map(([id, body]) => chunk(id, body)), chunk('data', samples)]));
+  return wavChunk('fmt ', format);
+}
+
+// A 16-bit mono PCM WAV of `samples` at `sampleRate`, with `chunks`, each [id, body], between its fmt and data chunks.
+export function wav(sampleRate: number, samples: Buffer, chunks: [string, Buffer][] = []): Buffer {
+  return wavChunk('RIFF', Buffer.concat([Buffer.from('WAVE'), wavFormat(sampleRate), ...chunks.map(([id, body]) => wavChunk(id, body)), wavChunk('data', samples)]));
 }

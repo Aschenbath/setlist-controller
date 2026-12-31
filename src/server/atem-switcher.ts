@@ -1,6 +1,6 @@
 import { createRequire } from 'node:module';
 import { Atem, Commands, Enums, type AtemEvents } from 'atem-connection';
-import type { SwitcherClient } from './atem.ts';
+import type { RecordingDiskStatus, RecordingError, SwitcherClient, SwitcherRecording } from './atem.ts';
 
 // The production switcher client, on the atem-connection library. This is the only module that
 // imports the library, and only native-loaders.ts loads it, by dynamic import, when main.ts asks, so
@@ -11,25 +11,23 @@ import type { SwitcherClient } from './atem.ts';
 // and receivedCommands and stateChanged for each change of the program input. The library emits
 // stateChanged only while connected, for a cut the client asked for and for one made at the ATEM
 // alike. A connect that rejects started no socket, so nothing in the library retries it; the adapter
-// connects again (atem.ts). Two faults leave nothing in the library trying again, so the client
-// reports offline and gives up, and the adapter connects again. One is an error event: the library's
-// socket process respawned and the library's own reconnect after it rejected. The other the library
-// never hears: its socket process could not restart, so threadedclass, which runs it, emitted an error
-// on the process and killed it. The client hears that error on the socket process itself, and since a
-// killed process can never connect again, it drops that Atem and builds a fresh one for the next
-// connect. An error on the socket process while it runs, such as a crash threadedclass then heals with
-// a restart, is only logged, since the library reconnects after the restart by itself.
+// connects again (atem.ts). Two faults leave nothing in the library trying again, so the client gives
+// up and the adapter connects again: a reconnect that failed after the socket process respawned
+// (RESPAWN_RECONNECT_FAILED), and a socket process that could not restart (hook).
 //
 // The library applies a whole packet from the ATEM to its state and then emits one stateChanged with
 // the final state, so a packet that carries an operator's cut and the client's own would read as the
 // last cut alone. A report carries each program change of a packet, in order: the client keeps the
 // program input commands of each packet from receivedCommands, which the library emits first, and
 // reports each on the stateChanged that follows from the same packet.
+//
+// The recording is the library's state.recording, which the library builds only once the switcher
+// sends its recording settings, as a switcher that can record does on connect and the original ATEM
+// Mini never does. Each change of it comes on stateChanged with a path under `recording`.
 
 // The part of the library's Atem the client uses, with each member and each event's arguments taken
-// from the library's own types, so a member or an event the library renames or removes is a type
-// error here. The test pins the arguments of the five events the client follows, so an event the
-// library retypes is a type error there.
+// from the library's own types, so a member or an event the library renames, removes or retypes is a
+// type error in this file.
 export type AtemEvent = 'connected' | 'disconnected' | 'error' | 'stateChanged' | 'receivedCommands';
 export type AtemLike = {
   on<T extends AtemEvent>(event: T, listener: (...args: AtemEvents[T]) => void): unknown;
@@ -37,11 +35,16 @@ export type AtemLike = {
   destroy: Atem['destroy'];
   readonly state: Atem['state'];
   changeProgramInput: Atem['changeProgramInput'];
+  setRecordingSettings: Atem['setRecordingSettings'];
+  startRecording: Atem['startRecording'];
+  stopRecording: Atem['stopRecording'];
 };
 
 // The path the library's stateChanged event gives for a change of the program input on the first
 // mix effect, the only one the client uses.
 const PROGRAM_PATH = 'video.mixEffects.0.programInput';
+// Every path the library's stateChanged gives for a change of the recording starts with this.
+const RECORDING_PATH = 'recording';
 
 const SIGNALS = ['SIGINT', 'SIGTERM'] as const;
 
@@ -60,6 +63,7 @@ export function atemSwitcher(make: () => AtemLike = () => new Atem(), onSocketPr
   const listeners: ((connected: boolean) => void)[] = [];
   const programListeners: ((input: number) => void)[] = [];
   const gaveUpListeners: ((reason: string) => void)[] = [];
+  const recordingListeners: (() => void)[] = [];
   const follow = (next: boolean) => {
     connected = next;
     for (const listener of listeners) listener(next);
@@ -93,7 +97,9 @@ export function atemSwitcher(make: () => AtemLike = () => new Atem(), onSocketPr
     atem.on('stateChanged', (state, paths) => {
       const kept = packet;
       packet = [];
-      if (!live() || !paths.includes(PROGRAM_PATH)) return;
+      if (!live()) return;
+      if (paths.some((path) => path === RECORDING_PATH || path.startsWith(`${RECORDING_PATH}.`))) for (const listener of recordingListeners) listener();
+      if (!paths.includes(PROGRAM_PATH)) return;
       const input = state.video.mixEffects[0]?.programInput;
       if (input === undefined) return;
       for (const one of kept.length > 0 ? kept : [input]) for (const listener of programListeners) listener(one);
@@ -163,7 +169,63 @@ export function atemSwitcher(make: () => AtemLike = () => new Atem(), onSocketPr
       return { model: info.productIdentifier ?? Enums.Model[info.model] ?? String(info.model), version: version(info.apiVersion) };
     },
     changeProgramInput: (input) => current.atem.changeProgramInput(input, 0),
+    recording() {
+      const recording = state()?.recording;
+      return recording ? recordingOf(recording) : null;
+    },
+    onRecording: (listener) => void recordingListeners.push(listener),
+    nameRecording: (filename) => current.atem.setRecordingSettings({ filename }),
+    startRecording: () => current.atem.startRecording(),
+    stopRecording: () => current.atem.stopRecording(),
   };
+}
+
+type LibraryRecording = NonNullable<Atem['state']>['recording'] & object;
+
+// The library's recording state as the adapter reads it. A switcher that has not sent its status yet
+// reads as idle with no error and no time; a status with no time in it the library gives as -1.
+// The working disk is the first working set's; the library deletes a disk the switcher reports
+// removed, so a pulled disk is gone from the list. An empty name is no name.
+function recordingOf({ status, recordAllInputs, disks, properties, duration }: LibraryRecording): SwitcherRecording {
+  const time = status?.recordingTimeAvailable;
+  return {
+    elapsed: duration ? duration.hours * 3600 + duration.minutes * 60 + duration.seconds : null,
+    state: status?.state === Enums.RecordingStatus.Recording ? 'recording' : status?.state === Enums.RecordingStatus.Stopping ? 'stopping' : 'idle',
+    error: status ? recordingError(status.error) : null,
+    name: properties.filename === '' ? null : properties.filename,
+    timeLeft: time === undefined || time < 0 ? null : time,
+    iso: recordAllInputs ?? null,
+    disks: Object.values(disks).flatMap((disk) => (disk ? [{ name: disk.volumeName, status: diskStatus(disk.status), timeLeft: disk.recordingTimeAvailable, working: disk.diskId === properties.workingSet1DiskId }] : [])),
+  };
+}
+
+function recordingError(error: Enums.RecordingError): RecordingError | null {
+  switch (error) {
+    case Enums.RecordingError.None:
+      return null;
+    case Enums.RecordingError.NoMedia:
+      return 'no-disk';
+    case Enums.RecordingError.MediaFull:
+      return 'disk-full';
+    case Enums.RecordingError.MediaError:
+      return 'disk-error';
+    case Enums.RecordingError.MediaUnformatted:
+      return 'unformatted';
+    case Enums.RecordingError.DroppingFrames:
+      return 'dropping-frames';
+    default:
+      return 'unknown';
+  }
+}
+
+// A disk's status is a set of flags: unformatted first, since it means the disk cannot record, then
+// recording, then active.
+function diskStatus(status: Enums.RecordingDiskStatus): RecordingDiskStatus {
+  const has = (flag: Enums.RecordingDiskStatus) => (status & flag) === flag;
+  if (has(Enums.RecordingDiskStatus.Unformatted)) return 'unformatted';
+  if (has(Enums.RecordingDiskStatus.Recording)) return 'recording';
+  if (has(Enums.RecordingDiskStatus.Active)) return 'active';
+  return 'idle';
 }
 
 // The part of threadedclass's ThreadedClassManager the client uses, loaded from atem-connection's own

@@ -1,11 +1,11 @@
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, rename, rm } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
-import { parseSet } from '../server/set-parser.ts';
-import { withFlags, withLoopFlag, type SectionFlags } from '../shared/locator-flags.ts';
+import type { Song as SetSong } from '../shared/snapshot.ts';
+import { withFlags, type SectionFlags } from '../shared/locator-flags.ts';
 import { itemsNamed, occurrenceAt } from '../shared/occurrence.ts';
-import { cueSlots } from '../shared/spoken-cues.ts';
-import { child, childElements, readAls, valueOf, writeAls, type AlsDocument, type Element } from './als.ts';
+import { cueClipName, cueSlots } from '../shared/spoken-cues.ts';
+import { child, readAls, valueOf, writeAls, type AlsDocument, type Element } from './als.ts';
 import { audioCopies, audioProblems, carryOver, copyAudio, copyCues, copyPads, copyProjectInfo, keepReplacedSet } from './audio.ts';
 import { introProblems, overlapProblems, padProblems, padTrackProblems, stemProblems, templateProblems } from './checks.ts';
 import { placeCues, type CueFile } from './cue-clips.ts';
@@ -15,22 +15,19 @@ import { barLength, meterCodeAt, timeSignature } from './meter.ts';
 import { applyLiveEdits, type LiveEdits, type LocatorCarry } from './live-edits.ts';
 import { isKey, readPads, type Pad, type PadsReading } from './pads.ts';
 import { plannedFlags, type OrderWarning } from './plan-order.ts';
-import { buildRecipe, SET_RECIPE_FILE, writeRecipe, type RecipeExtras } from './recipe.ts';
+import { buildRecipe, SET_RECIPE_FILE, type RecipeExtras } from './recipe.ts';
 import { mainEvents, readSong, type Song, type SongReading } from './song.ts';
 import { isDate } from './set-date.ts';
 import { tempoAt } from './tempo.ts';
 import { readPcm } from './wav.ts';
 import { cuesTrack, sharedTargetNames, templateTargets, type Target } from './template.ts';
 import type { SongDurations } from '../shared/set-manifest.ts';
-import { setDurations } from './set-durations.ts';
-import { isEndMarker, placeSongs, type PlacedSong } from './timeline.ts';
+import { setDurations, setSongs } from './set-durations.ts';
+import { writeJsonAtomic } from './set-manifest.ts';
+import { findOverlapStart, isEndMarker, placeSongs, type PlacedSong } from './timeline.ts';
 import { writeSet, writtenLocators } from './write-set.ts';
 
-// The set builder's one entry point, buildSet, and its checks alone, setProblems, which --plan --list runs. The command
-// (main.ts) and the tests drive these functions; the pieces they call (finding each song in the library, finding the
-// template's targets, reading a song and the pad files, checking the template, the songs and their audio against the
-// stem map and each other, placing the songs on the timeline, writing the set, copying the audio and the pads) stay
-// internal.
+// The set builder's entry points: buildSet, and its checks alone, checkSet, which --plan --list runs.
 
 // Each template group or single-track name, mapped to the exact MultiTracks stem names it takes.
 export type StemMap = Record<string, string[]>;
@@ -42,7 +39,8 @@ export type StemMap = Record<string, string[]>;
 // a note name (isKey), its own when it is given one, and otherwise the next song's key. A pad may also follow the last
 // song: its Pad section holds the song's own starting tempo and meter, its key is the song's own by default, and the set
 // ends after a fade at its end.
-export type Transition = { type: 'gap' } | { type: 'overlap' } | { type: 'pad'; key?: string };
+// An overlap's `from` names the section of the song it starts on in place of the Ending, such as `Vamp@2`.
+export type Transition = { type: 'gap' } | { type: 'overlap'; from?: string } | { type: 'pad'; key?: string };
 
 // A song moved to another key by a pitch shift of its pitched stems: the key it now plays in, a note name (isKey) of
 // the same kind, major or minor, as its folder's, and the semitones from its folder's key, from -11 to 11 and never 0.
@@ -52,7 +50,7 @@ export type Transposition = { key: string; semitones: number };
 export type SummaryTransition = Exclude<Transition, { type: 'pad' }> | { type: 'pad'; key: string };
 
 // What the build reads and checks: every input but where it writes the set. --plan --list checks a plan's songs with it
-// (setProblems). The listing learns the output root, but these checks never take it, so a set folder that already exists
+// (checkSet). The listing learns the output root, but these checks never take it, so a set folder that already exists
 // is never one of the build's problems in the listing; the listing reports it as its own line.
 export type CheckOptions = {
   library: string;
@@ -96,11 +94,14 @@ export type BuildOptions = CheckOptions & {
   voice?: Voice;
   // A plan build's arrangement order and item notes for each song position, counted from 1, which give the planned
   // loops, skips and jumps the Sunday set's locators carry (plan-order.ts). A build with none writes no flag.
-  orders?: Partial<Record<number, SongOrder>>;
+  orders?: SongOrders;
 };
 
 // A song's arrangement order as Planning Center holds it, and the text of its item notes.
 export type SongOrder = { order: string[]; notes: string[] };
+
+// The orders by song position, counted from 1.
+export type SongOrders = Partial<Record<number, SongOrder>>;
 
 // One song of a built set, as the command's summary shows it.
 export type SongSummary = {
@@ -114,6 +115,10 @@ export type SongSummary = {
   // The transition after the song, on every song but the last, and on the last song when a pad follows it.
   transition?: SummaryTransition;
   shift?: Transposition;
+} & OrderSummary;
+
+// The order part of a song's summary, which a build's summary and --plan --list both print (order-lines.ts).
+export type OrderSummary = {
   // For a song the build had an order for: the order as read; each looped section the built set holds as its flag
   // writes it, `Chorus +LOOP:2`; each skipped section, `Verse 2`; each section with a planned jump and its target,
   // `Bridge >>> Chorus@2`; a section named `Chorus@1` when the song has more than one section of that name, each list in
@@ -144,7 +149,7 @@ export function setFolder(outputRoot: string, date: string): string {
 }
 
 // Every input is read and checked before anything is written, and every problem found comes back in one result: the
-// problems setProblems gives, in its order, then a set folder that already exists. A build with a problem writes nothing.
+// problems checkSet gives, in its order, then a set folder that already exists. A build with a problem writes nothing.
 export async function buildSet(options: BuildOptions): Promise<BuildResult> {
   checkInputs(options);
   const name = setName(options.date);
@@ -157,16 +162,18 @@ export async function buildSet(options: BuildOptions): Promise<BuildResult> {
   const transitions = options.transitions ?? {};
   const { pads: padsRead } = padReading;
   const padFiles = Object.fromEntries(Object.entries(padsRead).map(([position, pad]) => [position, pad.file]));
-  const { placed, orderWarnings } = withPlannedFlags(placeSongs(songs, transitions), options.orders ?? {});
-  writeSet(set, targets, placed, options.stemMap, { projectFolder: folder }, padFiles, options.unpitched ?? []);
-  if (options.liveEdits !== undefined) {
-    const { edits, untouched, boundary, oldStarts } = options.liveEdits;
-    applyLiveEdits(set, edits, { untouched, boundary, oldStarts, placed });
+  const { placed: flagged, orderWarnings } = withPlannedFlags(placeSongs(songs, transitions), options.orders ?? {});
+  const { liveEdits } = options;
+  const placed = liveEdits === undefined ? flagged : flagged.map((song) => (liveEdits.untouched.has(song.number) ? withUncutFlags(song, liveEdits.uncut) : song));
+  writeSet(set, targets, placed, options.stemMap, folder, padFiles, options.unpitched ?? []);
+  if (liveEdits !== undefined) {
+    const { edits, ...carry } = liveEdits;
+    applyLiveEdits(set, edits, { ...carry, placed });
   }
   const liveSet = child(set.root, 'LiveSet');
   const spoken = await renderCues(liveSet, placed, options);
   if (!spoken.ok) return { ok: false, problems: [spoken.problem] };
-  placeCues(liveSet, spoken.cues, clipShape(placed), { projectFolder: folder });
+  placeCues(liveSet, spoken.cues, clipShape(placed), folder);
   const copies = audioCopies(songs);
   const recipe = buildRecipe({
     date: options.date,
@@ -176,7 +183,10 @@ export async function buildSet(options: BuildOptions): Promise<BuildResult> {
     stemMap: options.stemMap,
     ...(options.unpitched === undefined ? {} : { unpitched: options.unpitched }),
     pads: options.pads,
-    songs: placed.map(({ song, offset }) => ({ folder: song.folder, title: song.title, start: offset, ...(song.shift === undefined ? {} : { shift: song.shift }) })),
+    songs: placed.map(({ song, number, offset }) => {
+      const order = options.orders?.[number];
+      return { folder: song.folder, title: song.title, start: offset, ...(song.shift === undefined ? {} : { shift: song.shift }), ...(order === undefined ? {} : { order }) };
+    }),
     transitions,
     extras: options.recipe,
   });
@@ -189,7 +199,7 @@ export async function buildSet(options: BuildOptions): Promise<BuildResult> {
     await copyPads(into, Object.values(padFiles));
     await copyCues(into, spoken.cues);
     await writeAls(join(into, `${name}.als`), set);
-    await writeRecipe(join(into, SET_RECIPE_FILE), recipe);
+    await writeJsonAtomic(join(into, SET_RECIPE_FILE), recipe);
     if (options.carryOver === true && existsSync(folder)) {
       await carryOver(folder, into);
       await keepReplacedSet(setPath, into, name);
@@ -222,7 +232,7 @@ const orderSections = (song: Song) => song.locators.filter((locator) => valueOf(
 // Each placed song with the flags its order and notes give, by locator, and each song's order warnings by song number;
 // a song with no order as placed. The flags of a section the built set drops, as an overlap drops its song's Ending, are
 // not written, and the order's check runs without them.
-function withPlannedFlags(placed: PlacedSong[], orders: Partial<Record<number, SongOrder>>): { placed: PlacedSong[]; orderWarnings: Map<number, OrderWarning[]> } {
+function withPlannedFlags(placed: PlacedSong[], orders: SongOrders): { placed: PlacedSong[]; orderWarnings: Map<number, OrderWarning[]> } {
   const orderWarnings = new Map<number, OrderWarning[]>();
   const flagged = placed.map((song) => {
     const given = orders[song.number];
@@ -250,9 +260,23 @@ function withPlannedFlags(placed: PlacedSong[], orders: Partial<Record<number, S
   return { placed: flagged, orderWarnings };
 }
 
-// The order part of a song's summary, for a song the build had an order for: the order, the loops, skips and jumps the
-// built set holds, and the warnings.
-function orderSummary(placed: PlacedSong, given: SongOrder | undefined, orderWarnings: OrderWarning[]): Pick<SongSummary, 'order' | 'loops' | 'skips' | 'jumps' | 'orderWarnings'> {
+// The transition as the summary and the listing name an overlap: `overlap`, or `overlap from Vamp@2`.
+export function overlapName({ from }: { from?: string }): string {
+  return from === undefined ? 'overlap' : `overlap from ${from}`;
+}
+
+// An edit's untouched song, whose locators Live saved: of its planned flags, only those of the sections the overlap had
+// cut, when the edit takes it away (LocatorCarry's uncut), and otherwise none. The set takes every
+// other section of the song as Live saved it, whatever its order says.
+function withUncutFlags(placed: PlacedSong, uncut: LocatorCarry['uncut']): PlacedSong {
+  const { flags, ...rest } = placed;
+  const old = uncut.get(placed.number);
+  const cutFrom = old && findOverlapStart(placed.song, old.from);
+  if (flags === undefined || cutFrom === undefined) return rest;
+  return { ...rest, flags: new Map([...flags].filter(([locator]) => Number(valueOf(locator, 'Time')) >= cutFrom)) };
+}
+
+function orderSummary(placed: PlacedSong, given: SongOrder | undefined, orderWarnings: OrderWarning[]): OrderSummary {
   if (!given) return {};
   const sections = orderSections(placed.song);
   const names = sections.map((locator) => ({ name: valueOf(locator, 'Name') }));
@@ -264,35 +288,44 @@ function orderSummary(placed: PlacedSong, given: SongOrder | undefined, orderWar
   });
   return {
     order: given.order,
-    loops: labelled.flatMap(({ label, flags: { loop } }) => (loop ? [withLoopFlag(label, loop)] : [])),
+    loops: labelled.flatMap(({ label, flags: { loop } }) => (loop ? [withFlags(label, { loop })] : [])),
     skips: labelled.flatMap(({ label, flags: { skip } }) => (skip ? [label] : [])),
     jumps: labelled.flatMap(({ label, flags: { jump } }) => (jump ? [withFlags(label, { jump })] : [])),
     orderWarnings,
   };
 }
 
-// The spoken cues of the built set, rendered, when the template has a CUES track: one per slot of the shared rule
-// (cueSlots) over the songs the built set's locators give, read as the controller reads them (parseSet), so the slots
-// are the ones it fires, and so a section the build drops, as an overlap drops its song's Ending, gets none. Each is
-// rendered at the tempo (tempoAt) and in the meter where its section first starts in its song. The name's override is
-// read from the library's _cues folder. A template with no CUES track gets none, and nothing is rendered. A word the voice
-// cannot speak, or an override that cannot be read, is the one problem that stops the build.
+// The spoken cues of the built set, when the template has a CUES track. They come from the songs the built set's own
+// locators give, read as the controller reads them, so a section the build drops, as an overlap drops its song's
+// Ending, gets none.
 async function renderCues(liveSet: Element, placed: PlacedSong[], options: BuildOptions): Promise<{ ok: true; cues: CueFile[] } | { ok: false; problem: string }> {
   if (!cuesTrack(liveSet)) return { ok: true, cues: [] };
-  const locators = childElements(child(liveSet, 'Locators', 'Locators'), 'Locator');
-  const { songs } = parseSet(locators.map((locator) => ({ name: valueOf(locator, 'Name'), time: Number(valueOf(locator, 'Time')) })));
-  const render = cueRenderer(options.voice ?? sayVoice(), join(options.library, CUES_FOLDER));
+  return speakCues(setSongs(liveSet), options, (number, start) => {
+    const song = placed.find((candidate) => candidate.number === number);
+    if (!song) throw new Error(`The built set has no song ${number}.`);
+    const beat = start - song.offset;
+    const tempo = tempoAt(song.song, beat);
+    if (tempo === undefined) throw new Error(`${song.song.folder} has no tempo.`);
+    return { tempo, code: meterCodeAt(song.meter, beat) };
+  });
+}
+
+// Each cue of these songs, rendered, one per slot of the shared rule (cueSlots). `heldAt` gives the tempo and the meter
+// the set holds on the beat where a section first starts in its song. A word the voice cannot speak, or an override in
+// the library's _cues folder that cannot be read, is the one problem that comes back.
+export async function speakCues(
+  songs: SetSong[],
+  { library, voice }: { library: string; voice?: Voice | undefined },
+  heldAt: (song: number, beat: number) => { tempo: number; code: number },
+): Promise<{ ok: true; cues: CueFile[] } | { ok: false; problem: string }> {
+  const render = cueRenderer(voice ?? sayVoice(), join(library, CUES_FOLDER));
   const modified = Math.floor(Date.now() / 1000);
   const readings = await Promise.all(
-    cueSlots(songs).list.map(async ({ song: number, name, slot }) => {
-      const label = `${number} - ${name}`;
+    cueSlots(songs).map(async ({ song: number, name, slot }) => {
+      const label = cueClipName(number, name);
       const start = songs.find((song) => song.number === number)?.sections.find((section) => section.name === name)?.time;
-      const song = placed.find((candidate) => candidate.number === number);
-      if (start === undefined || !song) throw new Error(`The built set has no section ${label}.`);
-      const beat = start - song.offset;
-      const tempo = tempoAt(song.song, beat);
-      if (tempo === undefined) throw new Error(`${song.song.folder} has no tempo.`);
-      const code = meterCodeAt(song.meter, beat);
+      if (start === undefined) throw new Error(`The built set has no section ${label}.`);
+      const { tempo, code } = heldAt(number, start);
       const [numerator = 4, denominator = 4] = timeSignature(code).split('/').map(Number);
       try {
         const bytes = await render(name, tempo, code);
@@ -316,17 +349,15 @@ function clipShape(placed: PlacedSong[]): Element {
   return shape;
 }
 
-// Every problem the build would stop on but a set folder that already exists, which --plan --list reports as its own
-// line, read and checked as buildSet does and in its order, with nothing written: the template's first, a template with
-// no PAD track for a build that asks for a pad last among them, then each song's in service order (a name that matches no one song folder gives its problem in the
-// song's place), then each overlap's in service order, then each song an overlap or a pad goes into that has no section
-// after its Count Off, in service order, then each pad's in service order, then each pad after a song with no Ending,
-// and each pad file too short for its clip, in service order (padProblems), then the audio files the songs would copy to
-// one place. A library that cannot be listed gives its one problem in the songs' place, and no song is read. It throws as
-// the build does: on no song, a transition at no song position, and a template it cannot read.
-export async function setProblems(options: CheckOptions): Promise<string[]> {
+// Every problem buildSet would stop on, in its order, with nothing written, but a set folder that already exists:
+// --plan --list reports that on its own line. With no problem, also the order part of each song's summary.
+export async function checkSet(options: CheckOptions & Pick<BuildOptions, 'orders'>): Promise<{ problems: string[]; orders: OrderSummary[] }> {
   checkInputs(options);
-  return (await readInputs(options)).problems;
+  const { problems, inputs } = await readInputs(options);
+  if (inputs === undefined || problems.length > 0) return { problems, orders: [] };
+  const orders = options.orders ?? {};
+  const { placed, orderWarnings } = withPlannedFlags(placeSongs(inputs.songs, options.transitions), orders);
+  return { problems, orders: placed.map((song) => orderSummary(song, orders[song.number], orderWarnings.get(song.number) ?? [])) };
 }
 
 // What the build writes from, once every input is read: the template, its targets, the songs read in service order, and
@@ -339,7 +370,7 @@ function checkInputs(options: CheckOptions): void {
   checkTransitions(options);
 }
 
-// Every input read, with the problems found (setProblems gives their order), and the inputs the build writes from;
+// Every input read, with the problems found (checkSet gives their order), and the inputs the build writes from;
 // none when the library cannot be listed.
 async function readInputs(options: CheckOptions): Promise<{ problems: string[]; inputs?: Inputs }> {
   const pads = padsFolder(options);
@@ -405,13 +436,10 @@ function checkTransitions({ songs, transitions = {} }: CheckOptions): void {
   }
 }
 
-// A build that replaces writes the new project into a hidden folder beside the old one, and only once it is whole puts
-// it in the old folder's place and removes the old folder. The new set is in place by then, so a file that cannot be
-// removed leaves the hidden folder behind rather than failing the build. For a full --replace build, nothing of the old
-// set (its audio, a file added by hand, Live's Backup folder) is left among the new one; an edit opts in to carryOver
-// inside writeProject to clone untouched entries and the replaced .als across. A build that fails part way through
-// writing, such as on a WAV the library holds but cannot read, removes what it wrote and leaves the old set as it was.
-async function replaceFolder(folder: string, writeProject: (into: string) => Promise<void>): Promise<void> {
+// The swap comes last, once the new project is whole, so a build that fails part way through writing leaves the old set
+// as it was. The new set is in place before the old folder is removed, so a file that cannot be removed leaves the
+// hidden folder behind rather than failing the build.
+export async function replaceFolder(folder: string, writeProject: (into: string) => Promise<void>): Promise<void> {
   const work = await mkdtemp(join(dirname(folder), `.${basename(folder)} replacing `));
   const next = join(work, 'new');
   try {
@@ -449,7 +477,7 @@ function summary({ song, number, bar, meter, transition }: PlacedSong, pads: Rec
 }
 
 // The song a name matched, as read, or the name's own problem and no song.
-function readMatch(library: string, match: SongMatch): Promise<SongReading> {
+export function readMatch(library: string, match: SongMatch): Promise<SongReading> {
   if (!match.ok) return Promise.resolve({ problems: [match.problem] });
   return readSong(library, match.folder).catch(unreadable(match.folder));
 }

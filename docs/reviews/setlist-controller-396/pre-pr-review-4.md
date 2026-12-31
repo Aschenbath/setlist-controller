@@ -1,0 +1,43 @@
+# Pre-PR review: setlist-controller#396 fake Eos noDelay (adversarial)
+
+**Branch:** `setlist-controller-396-fake-eos-nodelay` vs `origin/main` (merge-base `a9f13b30e9d593c9cdfd0ec3aa45bb6acca4caf7`, "Merge pull request #395 from nick-vogel/setlist-controller-394-compute-wins")
+**Reviewed at:** HEAD `825ee46575d6d44f6385b8d2bbd11fe073381c2d` (`setlist-controller#396 The fake Eos sends each packet at once, so its tests do not wait on Linux's delayed acknowledgement`) + 0 files with uncommitted changes, 0 untracked files at start, 1 file total (`test/fake-eos.ts`), +4 / -1
+**Reviewed against:** `nick-vogel/setlist-controller#396`, `AGENTS.md`, `.claude/rules/public-repository.md`, `.claude/rules/testing.md`
+**Date:** 2026-12-27
+**Reviewer:** Gemini Neon (High), adversarial pass
+
+## What was verified and how
+
+| Check | Method | Result |
+| --- | --- | --- |
+| All Eos and lights Vitest suites | `pnpm exec vitest run test/fake-eos.test.ts test/eos.test.ts test/set-builder-lights-first-run.test.ts test/set-builder-lights-chain.test.ts test/set-builder-lights-config.test.ts test/set-builder-lights-pictures.test.ts test/set-builder-edit.test.ts test/set-builder-edit-key.test.ts test/start-up.test.ts` | Pass (9 files, 582 tests passed) |
+| Static checks, build, and private-terms guard | `pnpm typecheck`, `pnpm lint`, `pnpm check:config`, `pnpm build`, `pnpm check:private --range origin/main..HEAD` | Pass (all five exited 0) |
+| Attack 1: `createServer({ noDelay: true })` option preservation, `onconnection` ordering, and `refuse()`/`accept()` persistence | Node runtime inspection of `net.Server` `onconnection` plus `diagnostics_channel` (`net.server.socket`) check of `kSetNoDelay` and server options across initial connect, second connect, and `refuse()` -> `accept()` on `HEAD` vs `BASE` (`a9f13b30`), plus `@types/node` `ServerOpts` check against `.node-version` (`24`) | **Held** |
+| Attack 2: `startFakeEos({ refusing: true })` -> `accept()`, immediate disconnects and half-closes during `connectBurst()`, 200-cue Unicode/decimal show, and malformed/zero-length frames | Node harness against `HEAD` `startFakeEos` testing `refusing: true` (`ECONNREFUSED` then `accept()` with `kSetNoDelay === true`), 20 immediate client destroys and a half-close during the 46-packet connect burst, a 200-cue Unicode/decimal show, and zero-length plus invalid OSC frames | **Held** |
+| Attack 3: Concurrent multi-client broadcasts and mid-burst disconnects | Node harness opening 20 simultaneous subscribed clients to `HEAD` `startFakeEos`, destroying odd clients while broadcasting `editShow`, `fireByHand`, and `emit`, and verifying packet ordering on all 10 survivors plus `open() === 0` cleanup | **Held** |
+| Attack 4: Real client contracts (`src/set-builder/eos.ts` `connectEos` and `src/server/eos.ts` `eosKind`) under `noDelay: true` | 10 back-to-back full `connectEos` protocol cycles (`showPath`, `cues`, `setLabel`, `goToCue`, `setColour`, `channel`, `recordOnly`, `save`) plus `eosKind` connect, full cue-list read, and `editShow` notify handling against `HEAD`, alongside all 9 Vitest suites (582 tests) | **Held** |
+| Attack 5: Failure paths and backpressure (`silence`/`speak`, `lag`/`catchUp`, `holdReads`/`holdFires`/`holdNotifies`, `test/proxy.ts`) | Node harness driving `HEAD` `startFakeEos` through `startProxy` across `silence`/`speak`, `lag`/`catchUp(1)`/`catchUp()`, `holdReads`/`releaseReads`, `holdFires`/`releaseFires`, `holdNotifies`/`releaseNotifies`, a 50-packet burst under `proxy.pause()`/`proxy.resume()`, and `proxy.drop()` | **Held** |
+| Attack 6: Wire-level byte-for-byte differential parity against `BASE` | Differential Node harness comparing `BASE` (`a9f13b30`) and `HEAD` (`825ee465`) `startFakeEos` across connect burst, subscribe, ping, cue count/index reads including past-end, fire, Go, Back, show path, and label set | **Held** |
+| Attack 7: Reverse-direction client Nagle and other test TCP servers | Code trace and `diagnostics_channel` (`net.client.socket`) check of `src/set-builder/eos.ts:117`, `src/server/eos.ts:812`, and `test/eos.test.ts:1465` (`startRawPeer`) against `#396` scope | **Cleared** |
+| Attack 8: Ticket promises, comment hygiene, and public-repository rules | Audit of `test/fake-eos.ts:812-815` against `#396`, `comments-must-be-load-bearing`, `.claude/rules/testing.md`, and `.claude/rules/public-repository.md` (noreply commit author/committer and `pnpm check:private --range origin/main..HEAD`) | **Held** |
+
+**Overall:** Commit `825ee465` (`test/fake-eos.ts:812-815`) held under every executed attack across socket option preservation, `refuse()`/`accept()` persistence, edge inputs, concurrency, failure paths, caller contracts, byte-for-byte wire parity with `BASE` (`a9f13b30`), and ticket/rule promises. Node's `net.Server` applies `setNoDelay(true)` on every accepted TCP handle before firing the connection listener (so before `connectBurst()` writes), preserves it across `close()`/`listen()` cycles, leaves all other server options unchanged, and passes all 582 tests across the 9 Eos and lights suites. No breaks were proved.
+
+## Confirmed Issues
+
+None.
+
+## Reviewed and Dismissed
+
+- held: Attack 1 (`createServer({ noDelay: true })` option preservation and lifecycle) - Node's `onconnection` calls `clientHandle.setNoDelay(true)` before emitting `'connection'` (so before `connectBurst()` writes its 46 packets); `diagnostics_channel` (`net.server.socket`) verified `kSetNoDelay === true` on initial accept, second accept, and after `refuse()` -> `accept()` on `HEAD` (vs `false` on `BASE`), with `allowHalfOpen`, `pauseOnConnect`, and `keepAlive` all unchanged (`false`), and `@types/node` confirms `ServerOpts.noDelay` since Node v16.5.0 (repo targets Node 24 in `.node-version` and `>=24` in `package.json`).
+- held: Attack 2 (edge inputs and `refusing: true` lifecycle) - `startFakeEos({ refusing: true })` rejected connects with `ECONNREFUSED` and preserved `kSetNoDelay === true` after `accept()`; 20 immediate client destroys and a half-close during `connectBurst()` left `open() === 0` with zero unhandled errors; a 200-cue show with Unicode labels and decimal cue numbers plus zero-length and malformed OSC frames answered cleanly (`answered.length === 202`) and returned to `open() === 0`.
+- held: Attack 3 (concurrent multi-client broadcasts and mid-burst disconnects) - 20 simultaneous subscribed clients connected (`open() === 20`), odd clients were destroyed mid-broadcast while firing `editShow`, `fireByHand`, and `emit`, all 10 surviving clients received `/eos/out/notify/cue/1/list/0/2`, `/eos/out/notify/cuelist/list/0/2`, `/eos/out/event/cue/1/1/fire`, and `/eos/out/custom` in exact order, and `open()` returned to 0.
+- held: Attack 4 (real client contracts under `noDelay: true`) - 10 back-to-back `connectEos` full protocol cycles and an `eosKind` connect, full cue-list read, and `editShow` `fileChanged` notify cycle all completed against `HEAD` with zero errors, and all 9 Vitest suites calling `startFakeEos` (582 tests) passed.
+- held: Attack 5 (failure paths and proxy backpressure) - `silence`/`speak`, `lag`/`catchUp(1)`/`catchUp()`, `holdReads`/`releaseReads`, `holdFires`/`releaseFires`, `holdNotifies`/`releaseNotifies`, a 50-packet burst under `startProxy` `pause()`/`resume()`, and `proxy.drop()` all behaved as specified with zero hung waits or leaked sockets (`open() === 0`).
+- held: Attack 6 (wire-level differential parity against `BASE`) - `HEAD` (`825ee465`) matched `BASE` (`a9f13b30`) byte-for-byte across all 98 wire packets, `answered`, `received`, `cues()`, `accepted()`, and `open()`.
+- cleared: Attack 7 (`src/set-builder/eos.ts:117`, `src/server/eos.ts:812`, `test/eos.test.ts:1465`) - client sockets (`connectEos` and `eosKind`, confirmed `kSetNoDelay === false`) are untouched production code outside this branch's diff, and `startRawPeer` is a minimal raw TCP helper for timeout/framing unit tests rather than a multi-packet fake Eos; this branch intentionally scopes to bullet 1 of `#396` (`test/fake-eos.ts`'s multi-packet answers) with zero production changes.
+- held: Attack 8 (ticket promises, comment hygiene, public-repository rules) - `test/fake-eos.ts:812-814` is load-bearing (explains the Linux Nagle + 40 ms delayed-ACK interaction and cites `setlist-controller#396`), `HEAD` commit `825ee465` uses the GitHub noreply author/committer address, and `pnpm check:private --range origin/main..HEAD`, `pnpm check:config`, `pnpm typecheck`, `pnpm lint`, and `pnpm build` all exited 0.
+
+## Verdict
+
+**Ready to merge: no proven break (0 CRITICAL, 0 HIGH, 0 MEDIUM, 0 LOW).**

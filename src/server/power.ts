@@ -1,7 +1,8 @@
 import { execFile } from 'node:child_process';
 import { UNKNOWN_POWER, type PowerState } from '../shared/power.ts';
+import { alwaysOnlineTarget, type AlwaysOnlineTarget } from './always-online.ts';
 import type { Clock } from './clock.ts';
-import type { DeviceCheck, Target, TargetReport } from './target.ts';
+import type { DeviceCheck } from './target.ts';
 
 // Where the server reads the playback Mac's power from. Production polls macOS's `pmset -g batt`
 // (pmsetPowerSource, handed in by main.ts through start-up.ts); tests set each state by hand through
@@ -96,35 +97,13 @@ function samePower(a: PowerState, b: PowerState): boolean {
   return a.source === b.source && a.percent === b.percent;
 }
 
-export type PowerTarget = Target & {
-  // The power changed, so the check runs again. Nothing before the target starts.
-  changed(): void;
-};
-
 // The playback Mac's own row on the producer page's Connections panel and the setup screen, whose
 // pre-service check fails while the Mac runs on battery, at any charge, so an unplugged cord is
 // caught before the set starts, and passes again once it is back on mains power. A source that is
-// not known passes with a note, since it says nothing is wrong. It follows no cue, as the Charts
-// target does: it is always online, acts on none, and offers no button. The server builds it
-// whenever it has a power source (server.ts) and calls changed() each time the power changes.
-export function powerTarget(source: PowerSource): PowerTarget {
-  let report: TargetReport | null = null;
-  return {
-    name: 'power',
-    label: 'Playback Mac',
-    pausesOnFade: false,
-    actsOn: () => false,
-    buttons: [],
-    start(given) {
-      report = given;
-      given.status('online');
-    },
-    stop: async () => {},
-    cue: () => {},
-    runButton: () => {},
-    check: () => powerCheck(source.current()),
-    changed: () => report?.fileChanged(),
-  };
+// not known passes with a note, since it says nothing is wrong. The server builds it whenever it has a
+// power source (server.ts) and calls changed() each time the power changes.
+export function powerTarget(source: PowerSource): AlwaysOnlineTarget {
+  return alwaysOnlineTarget({ name: 'power', label: 'Playback Mac', check: () => powerCheck(source.current()) });
 }
 
 function powerCheck({ source, percent }: PowerState): DeviceCheck {

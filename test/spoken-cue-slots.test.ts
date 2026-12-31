@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { cueSlots, speaksCue, CUES_TRACK } from '../src/shared/spoken-cues.ts';
+import { checkCueClips, cueClipName, cueSlots, speaksCue } from '../src/shared/spoken-cues.ts';
 
 // The shared layout rule: the set builder writes one cue clip per distinct spoken section name per
-// song into the CUES track's Session slots, and the controller fires the slot the same rule gives.
+// song into the CUES track's Session slots, each named `<song number> - <section>`, and the controller
+// finds the clip to fire by that name.
 
 const song = (number: number, ...names: string[]) => ({ number, sections: names.map((name) => ({ name })) });
 
@@ -15,10 +16,6 @@ describe('speaksCue', () => {
     expect(speaksCue('Pad')).toBe(false);
     expect(speaksCue('Pad Out')).toBe(false);
   });
-
-  it('names the track CUES', () => {
-    expect(CUES_TRACK).toBe('CUES');
-  });
 });
 
 describe('cueSlots', () => {
@@ -27,7 +24,7 @@ describe('cueSlots', () => {
       song(1, 'Count Off', 'Intro', 'Verse', 'Chorus', 'Verse', 'Chorus', 'Pad'),
       song(2, 'Count Off', 'Verse', 'Bridge', 'Chorus', 'Pad Out'),
     ]);
-    expect(slots.list).toEqual([
+    expect(slots).toEqual([
       { song: 1, name: 'Intro', slot: 0 },
       { song: 1, name: 'Verse', slot: 1 },
       { song: 1, name: 'Chorus', slot: 2 },
@@ -35,27 +32,39 @@ describe('cueSlots', () => {
       { song: 2, name: 'Bridge', slot: 4 },
       { song: 2, name: 'Chorus', slot: 5 },
     ]);
-    expect(slots.slotFor(1, 'Chorus')).toBe(2);
-    expect(slots.slotFor(2, 'Chorus')).toBe(5);
-    expect(slots.slotFor(2, 'Bridge')).toBe(4);
-  });
-
-  it('has no slot for a name the song does not speak or have, nor for a song not in the set', () => {
-    const slots = cueSlots([song(1, 'Count Off', 'Intro', 'Pad')]);
-    expect(slots.slotFor(1, 'Count Off')).toBeUndefined();
-    expect(slots.slotFor(1, 'Pad')).toBeUndefined();
-    expect(slots.slotFor(1, 'Bridge')).toBeUndefined();
-    expect(slots.slotFor(2, 'Intro')).toBeUndefined();
+    expect(cueSlots([])).toEqual([]);
   });
 
   it('numbers in song-number order whatever order the songs come in', () => {
-    const slots = cueSlots([song(3, 'Verse'), song(1, 'Intro', 'Chorus')]);
-    expect(slots.slotFor(1, 'Intro')).toBe(0);
-    expect(slots.slotFor(1, 'Chorus')).toBe(1);
-    expect(slots.slotFor(3, 'Verse')).toBe(2);
+    expect(cueSlots([song(3, 'Verse'), song(1, 'Intro', 'Chorus')])).toEqual([
+      { song: 1, name: 'Intro', slot: 0 },
+      { song: 1, name: 'Chorus', slot: 1 },
+      { song: 3, name: 'Verse', slot: 2 },
+    ]);
+  });
+});
+
+describe('cueClipName', () => {
+  it('names a cue clip by its song number and its section name, trimmed', () => {
+    expect(cueClipName(2, ' Chorus ')).toBe('2 - Chorus');
+  });
+});
+
+describe('checkCueClips', () => {
+  const SONGS = [song(1, 'Count Off', 'Intro', 'Verse', 'Chorus', 'Pad'), song(2, 'Count Off', 'Verse')];
+  const BUILT = ['1 - Intro', '1 - Verse', '1 - Chorus', '2 - Verse', null, null];
+
+  it('finds nothing wrong with the clips a build laid out for the same locators', () => {
+    expect(checkCueClips(SONGS, BUILT)).toEqual({ missing: [], unused: [] });
   });
 
-  it('gives no slots to an empty set', () => {
-    expect(cueSlots([]).list).toEqual([]);
+  it('names a section the locators speak that has no clip, and a cue clip no locator calls for', () => {
+    const renamed = [song(1, 'Count Off', 'Intro', 'Verse', 'Tag', 'Pad'), song(2, 'Count Off', 'Verse', 'Bridge')];
+    expect(checkCueClips(renamed, BUILT)).toEqual({ missing: ['1 - Tag', '2 - Bridge'], unused: ['1 - Chorus'] });
+    expect(checkCueClips(SONGS, [])).toEqual({ missing: ['1 - Intro', '1 - Verse', '1 - Chorus', '2 - Verse'], unused: [] });
+  });
+
+  it('takes a clip not named as a cue clip for no mismatch', () => {
+    expect(checkCueClips(SONGS, [...BUILT, 'Applause'])).toEqual({ missing: [], unused: [] });
   });
 });

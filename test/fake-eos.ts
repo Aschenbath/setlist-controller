@@ -4,68 +4,22 @@ import { createServer, type Server, type Socket } from 'node:net';
 import { join, resolve } from 'node:path';
 import { decode, encode, type OscMessage, type OscOutArgument } from '../src/shared/osc.ts';
 
-// A stand-in for Eos, for tests: a TCP server on 127.0.0.1, on a port the OS assigns, that speaks
-// OSC 1.0 packet-length framing and answers from the recordings in test/fixtures/eos/. It never
-// reaches a real Eos. On each connection it sends what Eos sends on connect, naming its current cue
-// as the active cue, as Eos names the cue it is on, or, with no current cue, what Eos sends with no
-// cue of the cue list active, naming the first cue as the pending cue. It records every message it
-// receives, in order, answers the cue list reads for its show, and answers a fire of a cue in its
-// show with the fire event, as Eos does; a fire of any other cue gets no answer. It keeps cue list
-// 1's current cue, which every fire moves, and answers Go with the fire event of the cue its link
-// names, or else of the cue after it, and Back with the fire event of the cue before, as the
-// recordings do (go.json, back.json) and ETC's Eos Family online help ("Link / Loop", "Stop /
-// Back") documents for a link: Go takes it whether or not the cue has a follow or a hang. A link to
-// a cue in another list, a string such as "99/1" (link-to-another-list.json), is given as that
-// string, and a Go from its cue answers with that cue's fire event in its list and fires no cue of
-// list 1, a stand-in until a recording shows what Eos does. Past
-// either end it does as Eos did with the cue list's defaults: a Go on the last cue fires nothing
-// (go-last-cue.json), and a Back on the first cue fades the list out with a fire event of cue 0
-// and leaves no cue active (back-first-cue.json); it has no Wrap. It runs no fades, so its Back
-// always goes back, never stops a fade, and its Go never resumes one: a test sends those answers
-// itself. It fires a cue by hand, as Nick does at the console, fires one alone as a follow time
-// does, and sends any message a test gives. The test can make it refuse connections, as a closed
-// Eos does, and accept them again on the same port, hold back its answers to reads, and hold back its
-// answers to a fire of a cue by number, a Go, a Back and a follow, so a test can tell the lights
-// handing a cue over from Eos firing it, and a closed connection eats them. It answers an OSC ping,
-// /eos/ping, with /eos/out/ping and the same arguments, as ETC's Eos Family online help ("Using OSC
-// with Eos") documents and Eos answered the lights' ping with no argument (ping.json). The test can
-// make it go silent, as an Eos behind a pulled cable: every connection stays open, and nothing
-// reaches the lights. It keeps, by connection, whether the lights subscribed (/eos/subscribe with 1,
-// and 0 to stop), and the test can edit its show while connected, as a cue recorded, moved or
-// deleted at the console: each subscribed connection then gets the notify pair Eos sends about 1 s
-// after an edit (cue-edit-at-keypad-subscribed.json), which the test can hold back. For the lights
-// step of the set build, it answers /eos/get/show/path with the path a test gives as the open show
-// file's (show-path.json), sets a cue's label on /eos/set/cue/1/<cue>/label and notifies a subscribed
-// connection of it (cue-label-set.json), and saves on Update with Shift held, with the show name and
-// the saved event Eos sends (show-save.json); a test can give the connect burst's command line, and
-// read the show's cues as they stand. Its show path is a string and it opens, reads and writes no
-// file, so a recorded path that names a real show folder is never touched. For the colours of the
-// lights step, it keeps levels by cue and channel, an intensity and a red, green and blue, as a model
-// built from the recordings of 2026-11-12 and not a recording of any show: a value a cue does not hold
-// itself tracks from the nearest earlier cue that holds one, per channel, the colour apart from the
-// intensity. On the OSC user's command line, /eos/newcmd, it goes to a cue in no time
-// (channel-params.json) and records the colours set by hand into a cue with Record Only, asking for
-// the confirmation Eos asks for unless a test turns Record Confirm off (record-only-confirm-on.json,
-// record-only-confirm-off.json), copies a cue onto a number no cue has with Copy To, with the command
-// line and the notify pair Eos sent and no confirmation (cue-copy-to.json, cue-copy-to-decimal.json),
-// and answers any other command as Eos answered one it rejected (command-rejected.json). The copy
-// sits in number order with its source's label, and reads as its source on every channel; what it
-// holds as its own, each value that differs from what tracks into its place, is a model, and so is
-// the answer to a Copy To from a cue the show does not hold or onto a number a cue has, the same
-// error: no recording holds either. It answers a channel's parameter read, /eos/get/params/<chan>,
-// with the live levels, and takes a colour set through the parameter address,
-// /eos/chan/<chan>/param/red/green/blue, with no answer (colour-set.json). For a song cue that runs
-// on by a follow or a hang, as recorded on 2026-11-13: a Go To Cue in no time and a Record Only onto
-// such a cue fire no other cue (chain-go-to-cue-follow.json, chain-go-to-cue-hang.json,
-// chain-record-only-follow.json), a copy takes its source's follow (chain-copy-to-follow.json), and
-// `Cue 1 / <cue> Follow#` and `Cue 1 / <cue> Hang#` take the follow and the hang off a cue, with the
-// command line Eos sent and, on a subscribed connection, the notify pair (chain-follow-cleared.json,
-// chain-hang-cleared.json). A model: the notify pair after a hang taken off, which is recorded for a
-// follow only, the answer to either command on a cue that has none, the same line with nothing
-// changed and no notify, and a copy's hang and link, which the fake takes from its source.
+// A stand-in for Eos, for tests: a TCP server on 127.0.0.1, on a port the OS assigns, that speaks OSC 1.0
+// packet-length framing and answers from the recordings in test/fixtures/eos/. It never reaches a real Eos, and it
+// opens, reads and writes no show file: its show path is a string, so a recorded path that names a real show folder
+// is never touched. The type below says what a test can make it do.
 //
-// Its framing is a few lines of its own, not src/server/osc-tcp.ts, so a framing bug in the adapter
-// is not mirrored here.
+// It runs no fades, so its Back always goes back and never stops a fade, and its Go never resumes one: a test sends
+// those answers itself. It has no Wrap.
+//
+// Models, not recordings (test/fixtures/eos/README.md): the levels by cue and channel and how they track, what a copy
+// holds as its own, its hang and its link, a Copy To from a cue the show does not hold or onto a number a cue has, the
+// notify pair after a hang taken off, and a follow or a hang taken off a cue that has none. A Go from a cue linked to a
+// cue in another list answers with that cue's fire event in its list and fires no cue of list 1, a stand-in until a
+// recording shows what Eos does.
+//
+// Its framing is a few lines of its own, not src/server/osc-tcp.ts, so a framing bug in the adapter is not mirrored
+// here.
 
 export type FakeEosCue = {
   // As typed at Eos, such as "3.5".
@@ -97,9 +51,6 @@ export type FakeEos = {
   // When each message came, in ms on the test's own performance.now(): one for each entry of `received`, in the same
   // order, stamped as the message reaches the fake.
   arrivals: number[];
-  // Every reply sent to a read, in order: the count's and each index's last packet. A test waits on
-  // it for a read to be answered. The answer to a fire is not one.
-  answered: string[];
   // How many connections it has accepted, across every listen.
   accepted(): number;
   // How many of them are open now: one leaves the count once either side closes it.
@@ -222,6 +173,12 @@ export type FakeEos = {
   silence(): void;
   // Sends again from now on. Nothing held back while silent is sent.
   speak(): void;
+  // Holds back everything it sends from now on, in order, as a link that loses packets and sends them
+  // again does: what it receives it still answers, late.
+  lag(): void;
+  // Sends the first `count` packets held back by lag(), on each connection still open, and holds the
+  // rest; left out, sends every one and each later one at once again.
+  catchUp(count?: number): void;
   // Closes the listener and drops every open connection, so a connect is refused.
   refuse(): Promise<void>;
   // Listens again on the same port.
@@ -314,14 +271,6 @@ const PAST_END = READ.find((packet) => packet.address === '/eos/out/get/cue/0/0'
 // The four packets each index replies with, by index, as recorded.
 const INDEX_REPLIES = RECORDED_SHOW.map(({ number }) => READ.filter((packet) => packet.address.startsWith(`/eos/out/get/cue/1/${number}/0/`)).map(bytes));
 
-// What Eos sends after a fire, up to its first once-a-second report of the fade: the fire event,
-// then the previous, active and pending cue and the command line. By the cue fired, as recorded.
-const FIRE_REPLIES = new Map(
-  [
-    ['3', 'fire'],
-    ['3.5', 'fire-decimal'],
-  ].map(([number, name]) => [number!, fromEos(name!).filter((packet) => packet.t_ms < 1000).map(bytes)]),
-);
 // A cue fired by hand: the command line as Nick types Go To Cue 6, up to its fire event.
 const BY_HAND = fromEos('fire-by-hand');
 const BY_HAND_6 = BY_HAND.slice(0, BY_HAND.findIndex((packet) => packet.address === '/eos/out/event/cue/1/6/fire') + 1).map(bytes);
@@ -385,7 +334,7 @@ const NOTIFY_CUE = '/eos/out/notify/cue/1/list/0/2';
 const NOTIFY_CUELIST = '/eos/out/notify/cuelist/list/0/2';
 
 // A time as Eos writes it in a show file's name: YYYY-MM-DD HH-MM-SS, in local time.
-function saveTime(time: Date): string {
+export function saveTime(time: Date): string {
   const two = (value: number) => String(value).padStart(2, '0');
   const day = [time.getFullYear(), two(time.getMonth() + 1), two(time.getDate())].join('-');
   return `${day} ${[time.getHours(), time.getMinutes(), time.getSeconds()].map(two).join('-')}`;
@@ -416,7 +365,6 @@ function swapped(packet: Buffer, index: number, { number, label, part = 0, link 
 export async function startFakeEos({ refusing = false }: { refusing?: boolean } = {}): Promise<FakeEos> {
   const received: OscMessage[] = [];
   const arrivals: number[] = [];
-  const answered: string[] = [];
   let show: FakeEosCue[] | null = null;
   // Cue list 1's current cue, by its number, or null when none has fired.
   let current: string | null = RECORDED_CURRENT;
@@ -427,6 +375,8 @@ export async function startFakeEos({ refusing = false }: { refusing?: boolean } 
   const sockets = new Set<Socket>();
   let accepted = 0;
   let silent = false;
+  // What it would have sent, with its connection, in order, while the link lags.
+  let lagging: { socket: Socket; packet: Buffer }[] | null = null;
   // The next notify sequence number of each subscribed connection.
   const subscribed = new Map<Socket, number>();
   // The notifies held back, by connection, in order, while notifies are held.
@@ -456,6 +406,10 @@ export async function startFakeEos({ refusing = false }: { refusing?: boolean } 
 
   const send = (socket: Socket, packet: Buffer) => {
     if (silent) return;
+    if (lagging) {
+      lagging.push({ socket, packet });
+      return;
+    }
     const length = Buffer.alloc(4);
     length.writeInt32BE(packet.length);
     socket.write(Buffer.concat([length, packet]));
@@ -753,7 +707,7 @@ export async function startFakeEos({ refusing = false }: { refusing?: boolean } 
     const fire = FIRE.exec(message.address);
     if (fire) {
       // A cue that does not exist gets no reply at all.
-      answerWith(socket, fired(fire[1]!, FIRE_REPLIES) ?? []);
+      answerWith(socket, fired(fire[1]!, new Map()) ?? []);
       return;
     }
     if (message.address === BACK && current !== null && baseCues()[0]?.number === current) {
@@ -782,7 +736,6 @@ export async function startFakeEos({ refusing = false }: { refusing?: boolean } 
       const list = Number(count[1]);
       if (list === 1 && !show) send(socket, bytes(COUNT_REPLY));
       else send(socket, encode(`/eos/out/get/cue/${list}/count`, [{ int: list === 1 ? show!.length : 0 }]));
-      answered.push(`count ${list}`);
       return;
     }
     if (message.address !== INDEX_READ) return;
@@ -794,10 +747,12 @@ export async function startFakeEos({ refusing = false }: { refusing?: boolean } 
     else if (!show) for (const packet of INDEX_REPLIES[index]!) send(socket, packet);
     // A show the test gave replies with recorded index 0's packets, swapped for each cue.
     else for (const packet of INDEX_REPLIES[0]!) send(socket, swapped(packet, index, cue));
-    answered.push(`index ${index}`);
   };
 
-  const server: Server = createServer((socket) => {
+  // An answer is often several small packets. With Nagle's algorithm on, Linux holds the second until the other side
+  // acknowledges the first, which it delays by about 40 ms, so a lights step took five times as long on CI as on a Mac
+  // (setlist-controller#396).
+  const server: Server = createServer({ noDelay: true }, (socket) => {
     sockets.add(socket);
     accepted += 1;
     socket.on('close', () => {
@@ -851,7 +806,6 @@ export async function startFakeEos({ refusing = false }: { refusing?: boolean } 
     port,
     received,
     arrivals,
-    answered,
     accepted: () => accepted,
     open: () => sockets.size,
     setShow(cues) {
@@ -961,6 +915,15 @@ export async function startFakeEos({ refusing = false }: { refusing?: boolean } 
     },
     speak() {
       silent = false;
+    },
+    lag() {
+      lagging ??= [];
+    },
+    catchUp(count) {
+      const held = lagging ?? [];
+      lagging = null;
+      for (const { socket, packet } of held.splice(0, count ?? held.length)) if (sockets.has(socket)) send(socket, packet);
+      if (count !== undefined) lagging = held;
     },
     refuse,
     async accept() {

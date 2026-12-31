@@ -123,9 +123,11 @@ main.leader-page {
   font-size: 1.125rem;
 }
 
+/* White on the blue, where the page's #eee reads at 4.15:1, under the 4.5:1 normal text needs. */
 .sections li.current,
 .chart-block.current {
   background: #2f6fd6;
+  color: #fff;
 }
 
 /* The stage status line: one line pinned to the top of the leader page in the page's top layer.
@@ -160,7 +162,6 @@ main.leader-page {
    says it in place of the banner. */
 .stage-status-server-lost {
   border-color: #f0b429;
-  border-bottom-color: #f0b429;
   background: #2a1f05;
 }
 
@@ -172,7 +173,6 @@ main.leader-page {
 /* Live out of reach, in the Live not connected panel's colours. */
 .stage-status-live-lost {
   border-color: #e5484d;
-  border-bottom-color: #e5484d;
   background: #2a1215;
 }
 
@@ -201,12 +201,6 @@ main.leader-page {
   border-color: #46a758;
   background: #173a20;
   color: #7be08d;
-}
-
-.stage-status-state-stopped {
-  border-color: #444;
-  background: #2a2a2a;
-  color: #ccc;
 }
 
 .stage-status-state-jumping,
@@ -273,7 +267,10 @@ main.leader-page {
 }
 
 .sections li.current.skipped,
-.chart-block.current.skipped,
+.chart-block.current.skipped {
+  color: #fff;
+}
+
 .jump-target.current.skipped {
   color: inherit;
 }
@@ -316,6 +313,11 @@ main.leader-page {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* The longest line, with both times a minimum. The line around it keeps its own height. */
+.now-time-left-long {
+  font-size: clamp(0.6875rem, 2.9vw, 1.125rem);
 }
 
 .between {
@@ -596,7 +598,7 @@ main.leader-page {
 }
 
 .chart-block.current .chart-block-bars {
-  color: #eee;
+  color: #fff;
 }
 
 .chart-lines {
@@ -626,6 +628,16 @@ main.leader-page {
   white-space: pre;
 }
 
+/* Lift the suffix without making its chord row taller than the one next to it. */
+.chart-chord sup {
+  position: relative;
+  top: -0.45em;
+  vertical-align: baseline;
+  font-size: 0.75em;
+  line-height: 0;
+  margin-left: -0.16em;
+}
+
 .chart-block.current .chart-chord {
   color: #fff;
 }
@@ -640,7 +652,7 @@ main.leader-page {
 }
 
 .chart-block.current .chart-note {
-  color: #eee;
+  color: #fff;
 }
 
 .chart-gap {
@@ -670,7 +682,11 @@ main.leader-page {
   cursor: pointer;
 }
 
-.section-control:active {
+.section-control:active,
+.jump-target:active,
+.refresh:active,
+.connection-button:active,
+.timeline-edit:active {
   background: #3a3a3a;
 }
 
@@ -688,7 +704,13 @@ main.leader-page {
 .play.unavailable,
 .play-from-start.unavailable,
 .count-in.unavailable,
-.end-choice.unavailable {
+.end-choice.unavailable,
+.refresh.unavailable,
+.connection-button.unavailable,
+.safe-mode-toggle.unavailable,
+.timeline-play.unavailable,
+.timeline-pause.unavailable,
+.timeline-edit.unavailable {
   opacity: 0.4;
   cursor: default;
 }
@@ -714,10 +736,6 @@ main.leader-page {
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
   cursor: pointer;
-}
-
-.jump-target:active {
-  background: #3a3a3a;
 }
 
 .jump-target.current {
@@ -845,14 +863,6 @@ main.leader-page {
   color: #ff6369;
 }
 
-.pedal-problems,
-.pedal-source-problems {
-  margin: 0 0 0.5rem;
-  padding-left: 1.25rem;
-  font-size: 1.125rem;
-  color: #f0b429;
-}
-
 .pedal-mappings,
 .midi-monitor {
   margin: 0 0 0.5rem;
@@ -862,9 +872,7 @@ main.leader-page {
 }
 
 .pedal-mappings li + li,
-.midi-monitor li + li,
-.pedal-problems li + li,
-.pedal-source-problems li + li {
+.midi-monitor li + li {
   margin-top: 0.25rem;
 }
 
@@ -943,15 +951,6 @@ main.leader-page {
   cursor: pointer;
 }
 
-.refresh:active {
-  background: #3a3a3a;
-}
-
-.refresh.unavailable {
-  opacity: 0.4;
-  cursor: default;
-}
-
 /* The leader's transport row, under the now-playing block: Stop, Fade out, Count in, Play from start,
    Play, Previous song, Next song and Click. On a phone the eight are wider than the screen, so the row
    wraps onto more than one line. */
@@ -986,7 +985,11 @@ main.leader-page {
   -webkit-tap-highlight-color: transparent;
 }
 
-.stop .stop-fill {
+/* The fill bar of every press-and-hold button: the leader's Stop, the Timeline view's Pause and a
+   connection row's hold button, such as the ATEM's Stop recording. */
+.stop .stop-fill,
+.timeline-pause .stop-fill,
+.connection-button.hold-required .stop-fill {
   position: absolute;
   inset: 0;
   background: #e5484d;
@@ -995,13 +998,19 @@ main.leader-page {
 }
 
 /* Matches STOP_HOLD_MS in web/src/hold.ts. */
-.stop.holding .stop-fill {
+.stop.holding .stop-fill,
+.timeline-pause.holding .stop-fill,
+.connection-button.hold-required.holding .stop-fill {
   transform: scaleX(1);
   transition: transform 1000ms linear;
 }
 
 .stop-label,
-.stop-hint {
+.stop-hint,
+.timeline-pause-label,
+.timeline-pause-hint,
+.connection-button-label,
+.connection-button-hint {
   position: relative;
 }
 
@@ -1140,8 +1149,7 @@ main.leader-page {
   font-size: 1.125rem;
 }
 
-/* The setup screen's Flags section: each feature flag's name, its kind, and On or Off, then each
-   problem with the features block in the pedal problems' style. */
+/* The setup screen's Flags section: each feature flag's name, its kind, and On or Off. */
 .setup-flags {
   margin: 0 0 0.5rem;
   padding: 0;
@@ -1149,8 +1157,7 @@ main.leader-page {
   font-size: 1.125rem;
 }
 
-.setup-flags li + li,
-.flag-problem + .flag-problem {
+.setup-flags li + li {
   margin-top: 0.25rem;
 }
 
@@ -1166,13 +1173,6 @@ main.leader-page {
 
 .flag.on .flag-value {
   color: #46a758;
-}
-
-.flag-problems {
-  margin: 0 0 0.5rem;
-  padding-left: 1.25rem;
-  font-size: 1.125rem;
-  color: #f0b429;
 }
 
 /* The setup screen's Connections section: what the server made of the connections config file, then
@@ -1343,13 +1343,27 @@ main.leader-page {
   cursor: pointer;
 }
 
-.connection-button:active {
-  background: #3a3a3a;
+/* A row button that runs only on a one-second hold, such as the ATEM's Stop recording: red like the
+   leader's Stop, with its fill over the hold (above). */
+.connection-button.hold-required {
+  position: relative;
+  overflow: hidden;
+  border-color: #e5484d;
+  background: #2a1215;
 }
 
-.connection-button.unavailable {
-  opacity: 0.4;
-  cursor: default;
+.connection-button-hint {
+  font-size: 0.75rem;
+  font-weight: 400;
+  color: #ccc;
+}
+
+/* What a target shows in its row's top bar, such as the ATEM's "Recording 12:34": red, like the
+   recording light on a camera, with digits that keep their width as the count changes. */
+.connection-indicator {
+  color: #ff6b6f;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
 
 /* The producer's message panel, above the Devices panel: the quick messages in a row that wraps, the
@@ -1436,10 +1450,34 @@ main.leader-page {
   font-size: 1.125rem;
 }
 
+/* The question a choice asks before it is sent, under the pick: the server's words on a line of their
+   own, then Cancel and Move the lights, each a tap target. The amber of a waiting jump, since the pick
+   waits for the answer. */
+.connection-question {
+  display: flex;
+  flex-basis: 100%;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.75rem;
+  padding: 0.75rem;
+  border: 2px solid #f0b429;
+  border-radius: 0.75rem;
+  background: #1b1b1b;
+}
+
+.connection-question-text {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 1.125rem;
+}
+
 /* A target that cannot be reached, or that the connections config file disabled, in the red of Live
    not connected. */
+/* An online row turns red too while its target reports a problem, such as the ATEM's recording
+   that would not start, with its status still reading Online. */
 .connection.offline,
-.connection.not-configured {
+.connection.not-configured,
+.connection.problem {
   border: 2px solid #e5484d;
   background: #2a1215;
 }
@@ -1451,9 +1489,11 @@ main.leader-page {
 }
 
 /* What is wrong with the connections config file, with one target's section of it, or with reaching
-   a configured target, as the target reported it, in the pedal problems' style. Under a row, on a
-   line of its own. */
-.connection-problems {
+   a configured target, as the target reported it, and with the flags or the pedal on the setup
+   screen. Under a row, on a line of its own. */
+.connection-problems,
+.pedal-problems,
+.pedal-source-problems {
   flex-basis: 100%;
   margin: 0 0 0.5rem;
   padding-left: 1.25rem;
@@ -1591,11 +1631,6 @@ main.leader-page {
   border-color: #f0b429;
   background: #2a1f05;
   color: #f0b429;
-}
-
-.safe-mode-toggle.unavailable {
-  opacity: 0.4;
-  cursor: default;
 }
 
 .safe-mode-dot {
@@ -1736,7 +1771,6 @@ main.leader-page {
   gap: 0.5rem;
   overflow-x: auto;
   padding-bottom: 0.25rem;
-  -webkit-overflow-scrolling: touch;
 }
 
 .timeline-song-tab {
@@ -1978,14 +2012,6 @@ main.leader-page {
   cursor: default;
 }
 
-/* Clean reserved background layer ready for precomputed audio waveforms later. */
-.timeline-waveform-layer {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  pointer-events: none;
-}
-
 .timeline-bar-grid {
   position: absolute;
   inset: 0;
@@ -2160,11 +2186,6 @@ main.leader-page {
   background: #1d4a2a;
 }
 
-.timeline-play.unavailable {
-  opacity: 0.4;
-  cursor: default;
-}
-
 .timeline-pause {
   position: relative;
   overflow: hidden;
@@ -2190,30 +2211,14 @@ main.leader-page {
   background: #471c20;
 }
 
-.timeline-pause.hold-required {
+/* Every press-and-hold button but the leader's Stop, which sets its own: no scroll, selection or
+   callout on a long press. */
+.timeline-pause.hold-required,
+.connection-button.hold-required {
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
-}
-
-.timeline-pause .stop-fill {
-  position: absolute;
-  inset: 0;
-  background: #e5484d;
-  transform: scaleX(0);
-  transform-origin: left;
-}
-
-/* Matches STOP_HOLD_MS in web/src/hold.ts. */
-.timeline-pause.holding .stop-fill {
-  transform: scaleX(1);
-  transition: transform 1000ms linear;
-}
-
-.timeline-pause-label,
-.timeline-pause-hint {
-  position: relative;
 }
 
 .timeline-pause-label {
@@ -2225,11 +2230,6 @@ main.leader-page {
   font-size: 0.875rem;
   font-weight: 400;
   color: #ccc;
-}
-
-.timeline-pause.unavailable {
-  opacity: 0.4;
-  cursor: default;
 }
 
 /* Edit, after Click: grey like Click while off, and the amber of a mode away from the default while on. */
@@ -2248,19 +2248,10 @@ main.leader-page {
   cursor: pointer;
 }
 
-.timeline-edit:active {
-  background: #3a3a3a;
-}
-
 .timeline-edit.on {
   border-color: #f0b429;
   background: #2a1f05;
   color: #f0b429;
-}
-
-.timeline-edit.unavailable {
-  opacity: 0.4;
-  cursor: default;
 }
 
 .timeline-transport .count-in,

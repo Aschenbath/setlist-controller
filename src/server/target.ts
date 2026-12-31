@@ -2,8 +2,7 @@ import type { ConnectionButton, ConnectionPick, SetList } from '../shared/snapsh
 import type { Cue } from './cues.ts';
 
 // A connection target, such as ProPresenter: something outside the band's pages that follows the
-// set, cue by cue, while the producer has it armed. The server takes a list of them at start, as it
-// takes the foot pedal's MIDI input. Production passes none yet; tests pass a fake (test/fake-target.ts).
+// set, cue by cue, while the producer has it armed. The server takes a list of them at start.
 
 export type TargetStatus = 'online' | 'offline';
 
@@ -12,8 +11,9 @@ export type TargetReport = {
   // Whether the target can be reached now. A target is offline until it first reports.
   status(status: TargetStatus): void;
   // The target was changed at the target itself, by an operator; the adapter decides what counts.
-  // The server pauses it until the producer arms it, so it never takes over behind the operator.
-  changedByHand(): void;
+  // The server pauses it until the producer arms it, so it never takes over behind the operator, and
+  // logs why, when the target gives it, once it does.
+  changedByHand(why?: string): void;
   // The producer's press moved the target onto that item, which is no song of the set, such as
   // ProPresenter's Next slide crossing into Facetime. The server pauses it, as a Fade out does, until
   // the producer arms it or the next song's Count Off cue, so no cue lands on that item.
@@ -25,6 +25,9 @@ export type TargetReport = {
   // out for none, and ignored when it is not an index of list. Ignored while the target is offline,
   // and cleared when it goes offline.
   state(lines: string[] | null, list?: string[] | null, current?: number | null): void;
+  // What to show in the row's top bar, such as the ATEM's "Recording 12:34", or null for nothing.
+  // Ignored while the target is offline, and cleared when it goes offline.
+  indicator(text: string | null): void;
   // The target acted on that cue now, such as an Eos fire event, ProPresenter's success answer to the
   // cue's trigger or an ATEM program change. Counts only from a target that acknowledges, and only for the cue the server
   // last handed it, the very object; any other, such as an older cue or a Fire again, is ignored.
@@ -66,14 +69,16 @@ export type Target = {
   // Whether the target acts on the cue, such as the ATEM on a Count Off alone. A cue it does not act
   // on is still handed to it through cue(), but never measured: it changes neither the row's lateness
   // nor the log, and it leaves the line of an earlier cue still waiting on its acted-on report alone.
-  // Every cue counts when left out.
-  actsOn?(cue: Cue): boolean;
+  // Every cue counts when left out. A target that follows no cue declares false.
+  actsOn?: false | ((cue: Cue, left?: number | null) => boolean);
   // Called once the server listens. The target reports its status through report from then on.
   start(report: TargetReport): void | Promise<void>;
   stop(): Promise<void>;
   // Called while the target is armed and online, and on the producer's Fire again while it is online,
-  // whatever its arm state.
-  cue(cue: Cue): void;
+  // whatever its arm state. Left is the number of the song a jump's landing left, null or left out when it
+  // left none and for any other cue (cues.ts, OnCue), for a target that tells a jump from another song from one
+  // inside the song, as the lights do. actsOn is asked with the same two.
+  cue(cue: Cue, left?: number | null): void;
   // Called on each Arm the producer presses, whatever the arm state before it and online or not, and
   // never on Disarm or when the music coming back arms a target a Fade out or a move out paused, which hands it a
   // cue at once. The producer hands the target back to the server, so the target forgets what the
@@ -93,15 +98,9 @@ export type Target = {
   // whatever its status too, with the set null while none is known. A target that offers no pick
   // leaves it out. Once it resolves, the server runs the target's check again.
   pick?(choice: string, set: SetList | null): void | Promise<void>;
-  // The pre-service check, as a FileCheck: the songs and sections of the set the target cannot match
-  // in its own file (unmatched), what keeps it from checking them or is otherwise wrong with its
-  // file (problems), such as no playlist picked, and what a matched song or section does that the
-  // producer may want to know but need not fix (notes), such as a section with no group of its name
-  // that shows slide 1, all as the target words them. Unmatched and problems are both empty when
-  // every one matches and nothing else is wrong with the file, notes or not, and the page then shows
-  // its pass text, the line the target words for a check that passes. A target matches each
-  // name by namesMatch (match-name.ts), never a rule of its own. A target that matches no names, such
-  // as the ATEM, checks its own device instead and answers a DeviceCheck. Called only while the
+  // The pre-service check: a FileCheck of the set against the target's own file, or, for a target that
+  // matches no names, such as the ATEM, a DeviceCheck. A target matches each name by namesMatch
+  // (match-name.ts), never a rule of its own. Called only while the
   // target is online, on Refresh, when the set read from Live changes, when a song's meter arrives or
   // changes while Live is stopped with no start on its way or once Live stops after one did, when the
   // target comes online, after the producer's pick, and when it reports its own file changed. Meters
@@ -132,7 +131,7 @@ export type Target = {
 
 // A target's manual button as the server holds it: the row's id and label, and whether it takes
 // down what the target shows, as ProPresenter's Clear slide does, so a change sent early shows again
-// on its beat (connections.ts). The row shows only the id and label.
+// on its beat (connections.ts). The row shows the id, the label, the hold flag and the disabled flag.
 export type TargetButton = ConnectionButton & { blanks?: boolean };
 
 // A slide a target shows inside a section: the beat it goes on, from the section's start, negative for

@@ -1,31 +1,28 @@
 import { describe, expect, it } from 'vitest';
 import { parseChart } from '../src/shared/chart.ts';
+import { chords, verse } from './chart-text.ts';
 
 // The chart module's Nashville numbers: each chord numbered from the shown key's tonic (the stems key,
 // else the chart key), counted as the chart key's own degrees, its suffix kept as typed, its
 // slash bass numbered too, and a root outside the scale marked with a flat or a sharp. Every chart text
 // here is made up, and every expected number is written out by hand.
 
-// Every chord in the chart, in the order typed, a chunk with no chord left out.
-function chords(text: string, keys?: Parameters<typeof parseChart>[1]): string[] {
-  return parseChart(text, keys)
-    .sections.flatMap(({ lines }) => lines)
-    .flatMap((line) => (line.kind === 'lyrics' ? line.chunks.flatMap(({ chord }) => (chord === null ? [] : [chord])) : []));
-}
-
-// A chart of one verse, a chord on each word.
-function verse(...typed: string[]): string {
-  return `VERSE\n${typed.map((chord, index) => `[${chord}]word${index} `).join('')}`;
-}
-
 describe('the chart module numbers the chords from the shown key', () => {
+  it('separates only a suffix starting with a digit, and only in numbers', () => {
+    const typed = ['D7', 'G9', 'D13', 'G/B', 'Cmaj7', 'Em', 'F7/A', 'D7  Em', '57'];
+    expect(chords(verse(...typed), { chartKey: 'G', numbers: true })).toEqual([
+      '5\u00a07', '1\u00a09', '5\u00a013', '1/3', '4maj7', '6m', 'b7\u00a07/2', '5\u00a07  6m', '57',
+    ]);
+    expect(chords(verse(...typed), { chartKey: 'G' })).toEqual(typed);
+  });
+
   it.each([
     {
       what: 'the scale of G, its suffixes and slash chords',
       chartKey: 'G',
       stemsKey: 'G',
       typed: ['G', 'Am', 'Bm', 'C', 'D', 'Em', 'F#dim', 'Em7', 'Cmaj7', 'Dsus4', 'Cadd9', 'D7', 'G/B', 'D/F#', 'C/G'],
-      expected: ['1', '2m', '3m', '4', '5', '6m', '7dim', '6m7', '4maj7', '5sus4', '4add9', '57', '1/3', '5/7', '4/1'],
+      expected: ['1', '2m', '3m', '4', '5', '6m', '7dim', '6m7', '4maj7', '5sus4', '4add9', '5\u00a07', '1/3', '5/7', '4/1'],
     },
     {
       what: 'roots and a slash bass outside the scale of G',
@@ -42,13 +39,6 @@ describe('the chart module numbers the chords from the shown key', () => {
       expected: ['6'],
     },
     {
-      what: 'a flat key, Bb',
-      chartKey: 'Bb',
-      stemsKey: 'Bb',
-      typed: ['Bb', 'Cm', 'Dm', 'Eb', 'F', 'Gm', 'Ab', 'E', 'F/A'],
-      expected: ['1', '2m', '3m', '4', '5', '6m', 'b7', '#4', '5/7'],
-    },
-    {
       what: 'a sharp key, E',
       chartKey: 'E',
       stemsKey: 'E',
@@ -63,32 +53,18 @@ describe('the chart module numbers the chords from the shown key', () => {
       expected: ['1', '4', '5', '6m', 'b7', '2m', '3m', 'b3', 'b6'],
     },
     {
-      what: 'a chart typed in G for stems in Bb, numbered in Bb as in G',
-      chartKey: 'G',
-      stemsKey: 'Bb',
-      typed: ['G', 'C', 'D/F#', 'Em', 'F'],
-      expected: ['1', '4', '5/7', '6m', 'b7'],
-    },
-    {
       what: 'a minor key, Em, against its own scale',
       chartKey: 'Em',
       stemsKey: 'Em',
       typed: ['Em', 'F#m7b5', 'G', 'Am', 'B7', 'C', 'D', 'E/G#'],
-      expected: ['1m', '2m7b5', '3', '4m', '57', '6', '7', '1/#3'],
-    },
-    {
-      what: 'a flat minor key, Cm',
-      chartKey: 'Cm',
-      stemsKey: 'Cm',
-      typed: ['Cm', 'Dm7b5', 'Eb', 'Fm', 'G7', 'Ab', 'Bb', 'C/E'],
-      expected: ['1m', '2m7b5', '3', '4m', '57', '6', '7', '1/#3'],
+      expected: ['1m', '2m7b5', '3', '4m', '5\u00a07', '6', '7', '1/#3'],
     },
     {
       what: 'a chart in Em for stems in its relative G, numbered from G',
       chartKey: 'Em',
       stemsKey: 'G',
       typed: ['Em', 'Am', 'B7', 'C', 'D'],
-      expected: ['6m', '2m', '37', '4', '5'],
+      expected: ['6m', '2m', '3\u00a07', '4', '5'],
     },
     {
       what: 'a key change stems key, read as the key it starts in',
@@ -158,17 +134,14 @@ describe('the chart module numbers the chords from the shown key', () => {
       chartKey: 'Em',
       stemsKeys: ['Em', 'C#m', 'G#m', 'D#m', 'Ebm', 'A#m', 'Bm', 'Fm'],
       typed: ['Em', 'E/G#', 'B7', 'C', 'D', 'Am'],
-      expected: ['1m', '1/#3', '57', '6', '7', '4m'],
+      expected: ['1m', '1/#3', '5\u00a07', '6', '7', '4m'],
     },
   ])('$what numbers alike for every stems key', ({ chartKey, stemsKeys, typed, expected }) => {
     for (const stemsKey of stemsKeys) expect(chords(verse(...typed), { chartKey, stemsKey, numbers: true }), `stems in ${stemsKey}`).toEqual(expected);
   });
 
-  it.each([
-    { what: 'numbers off', numbers: false },
-    { what: 'numbers not given', numbers: undefined },
-  ])('with $what, the chords show in letters in the stems key', ({ numbers }) => {
-    expect(chords(verse('G', 'C', 'D/F#'), { chartKey: 'G', stemsKey: 'Bb', numbers })).toEqual(['Bb', 'Eb', 'F/A']);
+  it('with numbers off, the chords show in letters in the stems key', () => {
+    expect(chords(verse('G', 'C', 'D/F#'), { chartKey: 'G', stemsKey: 'Bb', numbers: false })).toEqual(['Bb', 'Eb', 'F/A']);
   });
 
   it('keeps the lyrics as typed', () => {

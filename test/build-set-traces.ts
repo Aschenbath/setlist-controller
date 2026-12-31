@@ -13,7 +13,6 @@
 //   Set folders: <the set folders under the output root when it runs, or none>
 //   Exit: <its exit code>
 //   Last line: <its last line on stdout, in backticks, or none>
-//   CLI: not run, <why>     (in place of running the listings)
 //   Command: <the command shown or run, in backticks, or no command>
 //   Date line: <the date line, in backticks, or none>
 //   Question: <the question asked>
@@ -33,7 +32,6 @@ export type Trace = {
   source: string;
   nickSays: string[];
   listings: Listing[];
-  notRun: string | undefined;
   command: string;
   dateLine: string;
   question: string;
@@ -135,7 +133,6 @@ function parseTrace(section: string): Trace {
       case 'Said on':
       case 'Library':
       case 'Source':
-      case 'CLI':
       case 'Command':
       case 'Date line':
       case 'Question':
@@ -150,8 +147,6 @@ function parseTrace(section: string): Trace {
 
   const field = (label: string): string => fields.get(label) || fail(`it has no ${label}`);
   const saidOn = /^([A-Z][a-z]+day) (\d{4}-\d{2}-\d{2})$/.exec(field('Said on')) ?? fail(`Said on is no weekday and date: "${field('Said on')}"`);
-  const cli = fields.get('CLI');
-  if (cli !== undefined && !cli.startsWith('not run, ')) fail(`CLI reads "${cli}", not "not run, <why>"`);
   if (nickSays.length === 0) fail('it has no Nick says');
   if (listings.length === 0 && !noListing) fail('it has no Listing');
   if (pins === undefined || pins.length === 0) fail('it has no pin');
@@ -169,7 +164,6 @@ function parseTrace(section: string): Trace {
       if (each.command?.includes('--plan') === (each.plan === undefined)) fail(`${at} has a Plan line if and only if it is a --plan listing`);
       return { command: each.command ?? '', plan: each.plan, setFolders: each.setFolders ?? [], exit: each.exit ?? 0, lastLine: each.lastLine ?? undefined };
     }),
-    notRun: cli?.slice('not run, '.length),
     command: unquote(field('Command')),
     dateLine: unquote(field('Date line')),
     question: field('Question'),

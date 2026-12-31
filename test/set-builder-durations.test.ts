@@ -17,6 +17,7 @@ import {
   readStemMap,
   removeWorkspaces,
   setPath,
+  tempoAt,
   TRUST,
   type Workspace,
 } from './set-builder-harness.ts';
@@ -30,13 +31,6 @@ async function build(workspace: Workspace, songs: string[], transitions: Paramet
   const result = await buildSet({ library: workspace.library, template: workspace.template, stemMap: await readStemMap(), songs, transitions, date: DATE, outputRoot: workspace.outputRoot });
   if (!result.ok) throw new Error(result.problems.join('\n'));
   return result;
-}
-
-// The tempo at a set beat, from the built set's own envelope: Live ramps from each tempo event to the next.
-function tempoAt(map: [number, number][], beat: number): number {
-  const at = map.findLast(([time]) => time <= beat) ?? map[0]!;
-  const next = map.find(([time]) => time > beat);
-  return next ? at[1] + ((beat - at[0]) / (next[0] - at[0])) * (next[1] - at[1]) : at[1];
 }
 
 // The seconds from one set beat to another, summed in small steps of the tempo the set holds there: a measure of the
@@ -116,11 +110,11 @@ describe("a build's song durations", () => {
     expectClose(result.durations, await measuredDurations(workspace));
   });
 
-  it('times a whole set of three songs, gaps included, as the built set measures it', async () => {
+  it('times each gap of a set of three songs, and none after the last', async () => {
     const workspace = await createWorkspace();
     const result = await build(workspace, [GOODNESS, TRUST, GRACE]);
 
-    expect(result.durations).toHaveLength(3);
+    expect(result.durations.map(({ gap }) => gap?.beats)).toEqual([12, 16, undefined]);
     expectClose(result.durations, await measuredDurations(workspace));
   });
 

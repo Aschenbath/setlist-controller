@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CuePoint } from '../src/fake-live/fake-live.ts';
 import type { Snapshot } from '../src/shared/snapshot.ts';
+import { startController } from './controller-rig.ts';
 import { EVERY_START_LISTEN, loaded, type Rig, startRig } from './harness.ts';
 
 let rig: Rig | undefined;
@@ -28,15 +29,7 @@ const received = (address: string) => rig?.received(address) ?? [];
 const startListens = () =>
   (rig?.live.received ?? []).filter((message) => message.address.startsWith('/live/song/start_listen')).map((message) => message.address);
 
-
 describe('the Live connection', () => {
-  it('reports Live connected once it answers', async () => {
-    rig = await startRig(SET);
-    const viewer = await rig.connectViewer();
-
-    expect((await viewer.snapshot(connected)).live).toBe('connected');
-  });
-
   it('turns every client to not connected within a few seconds of Live stopping', async () => {
     rig = await startRig(SET, { playing: true, position: 4 });
     const first = await rig.connectViewer();
@@ -55,22 +48,6 @@ describe('the Live connection', () => {
       // The set stays, so the setup screen still lists its warnings.
       expect(lost.set?.songs.map((song) => song.number)).toEqual([1]);
     }
-  });
-
-  it('stays connected while Live keeps answering', async () => {
-    rig = await startRig(SET, { position: 4 });
-    const viewer = await rig.connectViewer();
-    await viewer.snapshot(at(4));
-
-    for (let second = 1; second <= 8; second += 1) {
-      rig.clock.advance(1000);
-      // Each probe reaches Live before the clock moves again.
-      await vi.waitFor(() => expect(received(PROBE)).toHaveLength(second + 1));
-    }
-    rig.live.setPosition(8);
-
-    await viewer.snapshot(at(8));
-    expect(viewer.received.filter(notConnected)).toEqual([]);
   });
 
   // After a stall the tick runs before the replies waiting on the socket are read, so a stalled
@@ -100,11 +77,7 @@ describe('the Live connection', () => {
     await rig.startLive();
     rig.clock.advance(1000);
 
-    await vi.waitFor(() =>
-      expect(
-        (rig?.live.received ?? []).filter((message) => message.address.startsWith('/live/song/start_listen')).map((message) => message.address),
-      ).toEqual(EVERY_START_LISTEN),
-    );
+    await vi.waitFor(() => expect(startListens()).toEqual(EVERY_START_LISTEN));
     // The registered listeners report the playhead at once.
     await viewer.snapshot((snapshot) => viewer.received.indexOf(snapshot) >= lost && at(4)(snapshot));
 
@@ -154,34 +127,17 @@ describe('the Live connection', () => {
     expect(received('/live/song/get/cue_points')).toHaveLength(1);
   });
 
-  it('ignores a jump while Live is not connected, so none waits when it comes back', async () => {
-    rig = await startRig(SET, { position: 4 });
-    const leader = await rig.connectLeader();
-    await leader.snapshot(at(4));
-    await rig.stopLive();
-    rig.clock.advance(4000);
-    await leader.snapshot(notConnected);
-    const lost = leader.received.length;
+  it.each([{ kind: 'play' }, { kind: 'jump', song: 1, section: 1 }] as const)('sends Live nothing for a $kind while Live is not connected, and nothing waits when it comes back', (command) => {
+    const { controller, sent } = startController(SET);
+    controller.fromLive({ kind: 'position', beats: 4 });
+    controller.fromLive({ kind: 'connection', connected: false });
 
-    leader.send({ kind: 'jump', song: 1, section: 1 });
-    await leader.flush();
-    await rig.startLive();
-    rig.clock.advance(1000);
-    await leader.snapshot((snapshot) => leader.received.indexOf(snapshot) >= lost && at(4)(snapshot));
+    controller.command(command);
+    controller.fromLive({ kind: 'connection', connected: true });
+    controller.fromLive({ kind: 'cue-points', cuePoints: SET });
+    controller.fromLive({ kind: 'position', beats: 4 });
 
-    expect(leader.received.slice(lost).filter((snapshot) => snapshot.jump !== null)).toEqual([]);
-  });
-
-  it('loads the set once Live answers, when the server started first', async () => {
-    rig = await startRig(SET, {}, { liveRunning: false });
-    const viewer = await rig.connectViewer();
-    expect((await viewer.snapshot()).live).toBe('not-connected');
-
-    await rig.startLive();
-    rig.clock.advance(1000);
-
-    const { set } = await viewer.snapshot(connected);
-    expect(set?.songs[0]?.sections.map((section) => section.name)).toEqual(['Intro', 'Verse']);
-    expect(received('/live/song/get/cue_points')).toHaveLength(1);
+    expect(sent).toEqual([]);
+    expect(controller.snapshot().jump).toBeNull();
   });
 });

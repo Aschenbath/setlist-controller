@@ -1,6 +1,7 @@
-import { sectionAt, songTitle, type SetList, type Snapshot } from '../../src/shared/snapshot.ts';
+import { formatSeconds } from '../../src/shared/format-seconds.ts';
+import { sectionAt, songTitle, type Snapshot } from '../../src/shared/snapshot.ts';
 import { morePasses } from './chart-strip.ts';
-import { formatSeconds, timeLeft, type TimeLeft } from './durations.ts';
+import { timeLeft, type TimeLeft } from './durations.ts';
 import { jumpTargetName, nextSectionName } from './section-names.ts';
 
 // Where the set is: the current song and section, the next section, the bar, and a progress bar
@@ -14,27 +15,10 @@ import { jumpTargetName, nextSectionName } from './section-names.ts';
 // Every page shows it, and while Live is not connected it says so in place of all of that. With Live
 // connected and no set yet, it shows nothing.
 
-export function NowPlaying({
-  live,
-  set,
-  now,
-  jump,
-  countIn,
-  loop,
-  timings,
-  position,
-  playing,
-}: {
-  live: Snapshot['live'];
-  set: SetList | null;
-  now: Snapshot['now'];
-  jump: Snapshot['jump'];
-  countIn: Snapshot['countIn'];
-  loop: Snapshot['loop'];
-  timings: Snapshot['songTimings'];
-  position: Snapshot['position'];
-  playing: Snapshot['playing'];
-}) {
+export function NowPlaying(
+  snapshot: Pick<Snapshot, 'live' | 'set' | 'now' | 'jump' | 'countIn' | 'countInNext' | 'loop' | 'songTimings' | 'position' | 'playing' | 'jumpsMade' | 'jumpMakes' | 'countInBeats' | 'passesLeft'>,
+) {
+  const { live, set, now, jump, countIn, countInNext, loop, songTimings } = snapshot;
   if (live === 'not-connected') return <LiveNotConnected />;
   if (!set) return null;
 
@@ -50,7 +34,10 @@ export function NowPlaying({
   const passes = loop?.left === undefined ? '' : `, ${morePasses(loop.left)}`;
   const loopLine = <p className="now-loop">{looped ? `Looping ${looped.name}${passes}.` : loop ? 'Loop on.' : '\u00a0'}</p>;
   // The same for the time left, which is not known for a set the build did not time until Live plays in it.
-  const timeLine = <p className="now-time-left">{timeLeftText(timeLeft(set, timings, { now, position, jump, countIn, loop, playing })) || '\u00a0'}</p>;
+  const left = timeLeft(set, songTimings, snapshot);
+  const leftText = timeLeftText(left) || '\u00a0';
+  // With "at least" before both times the line is at its longest, so it is smaller on a phone, in a line of the same height.
+  const timeLine = <p className="now-time-left">{left.songAtLeast ? <span className="now-time-left-long">{leftText}</span> : leftText}</p>;
 
   if (!now || !song || !section) {
     return (
@@ -63,7 +50,7 @@ export function NowPlaying({
     );
   }
 
-  const next = nextSectionName(set, song, now, jump, countIn);
+  const next = nextSectionName(set, song, now, jump, countInNext);
 
   return (
     <section className="now-playing" aria-label="Now playing">
@@ -91,12 +78,12 @@ export function NowPlaying({
   );
 }
 
-// "3:12 left in song · 38:40 left in set", each part only when it is known, "at least" before a set
+// "3:12 left in song · 38:40 left in set", each part only when it is known, "at least" before a
 // time that is a minimum, and "~" before each while a loop is on.
-function timeLeftText({ song, set, approximate }: TimeLeft): string {
+function timeLeftText({ song, songAtLeast, set, approximate }: TimeLeft): string {
   const about = approximate ? '~' : '';
   const parts = [
-    song !== null && `${about}${formatSeconds(song, 'up')} left in song`,
+    song !== null && `${songAtLeast ? 'at least ' : ''}${about}${formatSeconds(song, 'up')} left in song`,
     set !== null && `${set.atLeast ? 'at least ' : ''}${about}${formatSeconds(set.seconds, 'up')} left in set`,
   ];
   return parts.filter(Boolean).join(' \u00b7 ');

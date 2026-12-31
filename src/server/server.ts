@@ -44,6 +44,7 @@ export type ServerOptions = {
   // heartbeat does, so tests that step Live without advancing `clock` still receive trailing flushes;
   // tests of the hub's pacing pass a manual clock here.
   hubClock?: Clock;
+  heartbeatMs?: number;
   // Where the foot pedal's messages come from. With none, the pedal does nothing. Production passes
   // the CoreMIDI adapter, which start-up.ts opens through the loader main.ts hands it from
   // native-loaders.ts, so the server itself never loads it.
@@ -102,7 +103,7 @@ export const DEFAULTS = {
   webRoot: resolve(import.meta.dirname, '../../dist/web'),
   clock: realClock,
   hubClock: realClock,
-} satisfies Required<Omit<ServerOptions, 'midiInput' | 'pedalConfigPath' | 'targets' | 'connectionsConfigPath' | 'targetKinds' | 'flags' | 'setManifestPath' | 'leaderSecret' | 'producerSecret' | 'latenessLog' | 'powerSource'>>;
+} satisfies Required<Omit<ServerOptions, 'heartbeatMs' | 'midiInput' | 'pedalConfigPath' | 'targets' | 'connectionsConfigPath' | 'targetKinds' | 'flags' | 'setManifestPath' | 'leaderSecret' | 'producerSecret' | 'latenessLog' | 'powerSource'>>;
 
 // AbletonOSC has no cue point listener, so the set is read again on this beat. The controller sends
 // the read only while Live is stopped, as it does for the leader's Refresh.
@@ -118,7 +119,7 @@ const CANCELS_SCHEDULE = new Set<Command['kind']>(['stop', 'jump', 'next', 'prev
 
 export async function startServer(options: ServerOptions): Promise<Server> {
   const { httpHost, httpPort, oscSendPort, oscReceivePort, webRoot, clock, hubClock } = { ...DEFAULTS, ...options };
-  const { midiInput, pedalConfigPath, targets = [], connectionsConfigPath, targetKinds = {}, flags: registry = FLAGS, setManifestPath, leaderSecret, producerSecret, latenessLog, powerSource } = options;
+  const { heartbeatMs, midiInput, pedalConfigPath, targets = [], connectionsConfigPath, targetKinds = {}, flags: registry = FLAGS, setManifestPath, leaderSecret, producerSecret, latenessLog, powerSource } = options;
   const log = latenessLog ? openLatenessLog(latenessLog) : null;
   const secrets: HubSecrets = { leader: leaderSecret, producer: producerSecret };
   // Read once at start, so the setup screen's first read of the pedal already says what is wrong with it.
@@ -134,6 +135,7 @@ export async function startServer(options: ServerOptions): Promise<Server> {
   // the Charts check again too, which reaches the target by late reference as publish does.
   const manifest = await startSetManifest({
     path: setManifestPath ?? null,
+    clock,
     onChange: () => {
       publish();
       charts?.changed();
@@ -184,14 +186,11 @@ export async function startServer(options: ServerOptions): Promise<Server> {
     });
   };
   const controller = startPlaybackController({
-    // A cue goes to the armed targets before the pages hear of the change, and then the targets
-    // with a lead see the state, for a loop change or a moved prediction.
-    // A set read from Live that differs from the last runs every target's check against it, and so
-    // does a song's meter arriving or changing, once for both on one event. The controller replaces
-    // its set only when a read finds it changed, the first read included, and its meters only when
-    // one arrives or changes. A meter waits while Live plays, is not connected, or has a report of
-    // whether it plays on its way, since a check re-reads what the next cues send, and runs the check
-    // once Live stops. A Live lost mid-song plays on, so its stop is not heard until it answers again.
+    // A cue goes to the armed targets before the pages hear of the change, and then the targets with a
+    // lead see the state. The controller replaces its set and its meters only when one changes, so a set
+    // and a meter that change on one event run one check. A meter waits while Live plays, since a check
+    // re-reads what the next cues send. A Live lost mid-song plays on, so its stop is not heard until it
+    // answers again.
     onChange: (state) => {
       cues.observe(state);
       connections.observed();
@@ -231,9 +230,16 @@ export async function startServer(options: ServerOptions): Promise<Server> {
     renameCuePoint: (cue, name) => live.renameCuePoint(cue, name),
     // A spoken cue on the CUES track. Live starts it on the next bar line.
     fireCue: (track, slot) => live.fireClipSlot(track, slot),
+    // Takes back a spoken cue Live has not started, whose jump or loop no longer happens.
+    stopCue: (track) => live.stopTrackClips(track),
+    // The names of the CUES track's clips, which the controller reads after the track names.
+    requestClipNames: (track) => live.requestClipNames(track),
     // The GUIDE track goes quiet while a spoken cue takes its place. The fade sets volumes only, and
-    // keeps GUIDE's level, so mute and fade never fight.
-    muteGuide: (track, muted) => live.setTrackMute(track, muted),
+    // keeps GUIDE's level, so mute and fade never fight. The read after it tells whether Live got it.
+    muteGuide: (track, muted) => {
+      live.setTrackMute(track, muted);
+      live.requestTrackMute(track);
+    },
     // Every Fade out the controller accepts pauses the targets that follow the track timing, whatever
     // the fade then does with it, since the band is leaving the track timing either way.
     fadeOut: () => {
@@ -259,7 +265,8 @@ export async function startServer(options: ServerOptions): Promise<Server> {
     onPhase: () => publish(),
   });
   // The pedal sits on the laptop, so its actions reach the controller directly, not through the
-  // hub's role check. An action is only ever loop, next or previous, never stop. Its status reaches
+  // hub's role check. An action is only ever loop, next or previous, never stop. Next and
+  // Previous cross into the song beside it by the Timeline view's rule (setlist-controller#95). Its status reaches
   // the setup screen on the laptop-only SETUP_PEDAL_API, so a message in publishes nothing.
   const pedal = startPedal({
     input: midiInput ?? noMidiInput,
@@ -267,12 +274,9 @@ export async function startServer(options: ServerOptions): Promise<Server> {
     // The connections config names the one MIDI source the pedal hears; with none, it hears nothing.
     source: connectionsConfig.midi.pedal,
     sourceProblems: connectionsConfig.midi.problems,
-    onAction: (action) => command({ kind: action }),
+    onAction: (action) => command(action === 'loop' ? { kind: action } : { kind: action, across: true, pedal: true }),
   });
-  // Each target's status and arm state, which only the producer's snapshot carries. The targets
-  // start once HTTP listens: the ones given directly, then the ones the connections config file
-  // names, its disabled ones included as rows, then the Charts target when there is a manifest path,
-  // then the Playback Mac target when there is a power source.
+  // Each target's status and arm state, which only the producer's snapshot carries.
   const connections = startConnections({
     targets: [...targets.map((target) => ({ kind: 'ready' as const, target })), ...connectionsConfig.targets, ...(charts ? [{ kind: 'ready' as const, target: charts }] : []), ...(power ? [{ kind: 'ready' as const, target: power }] : [])],
     clock,
@@ -306,18 +310,14 @@ export async function startServer(options: ServerOptions): Promise<Server> {
   };
   // Each move of the playhead inside a section reaches the targets that move their slides inside it.
   const cues = startCues(
-    (cue) => connections.deliver(cue, dueOf(cue)),
+    (cue, left) => connections.deliver(cue, dueOf(cue), left),
     (cue, from, to) => connections.moved(cue, from, to),
   );
   // Every command for the controller, from the hub, the setup Refresh route, the poll and the pedal.
-  // A command Safe Mode refuses goes no further, so the cues never hear of it and the targets keep
-  // every slide change they have scheduled. Every other command reaches the cues first, accepted or
-  // not, since only the command tells Play from start's jump from a jump to the song's first section.
-  // Stop and every other jump request drop every slide change the targets have scheduled ahead of its
-  // beat, accepted or not, before the controller sees them. A
-  // Loop press the controller took changes the loop it asked for, which the targets with a lead see
-  // at once, before Live reports the loop, so no slide past the section's end goes for a vamp that
-  // stays in it.
+  // One Safe Mode refuses goes no further, so the targets keep every slide change they have scheduled.
+  // Every other command reaches the cues first, accepted or not, since only the command tells Play from
+  // start's jump from a jump to the song's first section. A Loop press the controller took reaches the
+  // targets with a lead at once, before Live reports the loop.
   // A seek's beat snaps to the nearest bar line of the set's bar grid, in each song's meter as the
   // pages draw it, before the cues and the controller see it. The server snaps whatever the page sent,
   // and drops a seek with no bar line to snap to, as before the set is read.
@@ -368,6 +368,8 @@ export async function startServer(options: ServerOptions): Promise<Server> {
       songTimings: timeSongs(state.set, manifest.charts().songs, { now: state.now, playing: state.playing, tempo: controller.reportedTempo() }),
       power: powerSource?.current() ?? UNKNOWN_POWER,
       cuesTrack: cuesTrackOf(controller.cuesTrack()),
+      guideMissing: controller.guideMissing(),
+      cueClips: controller.cueClips(),
     };
   };
   const publish = () => hub.publish(snapshot(), connectionsPart());
@@ -385,6 +387,7 @@ export async function startServer(options: ServerOptions): Promise<Server> {
     (given) => (given.kind === 'refresh' ? refresh() : command(given)),
     (command) => connections.command(command),
     hubClock,
+    heartbeatMs,
   );
   const live = await startLiveBridge({
     sendPort: oscSendPort,
@@ -435,6 +438,7 @@ export async function startServer(options: ServerOptions): Promise<Server> {
       stopPoll();
       reportWait?.();
       manifest.close();
+      controller.close();
       fade.close();
       await midiInput?.close();
       await powerSource?.close();
@@ -485,7 +489,7 @@ async function serveWeb(webRoot: string, secrets: HubSecrets, setup: SetupAction
     else if (path === SETUP_FLAGS_API) serveLaptopJson(request, response, setup.flags);
     else if (path === SETUP_DEVICES_API) serveLaptopJson(request, response, setup.devices);
     else if (path === CHARTS_API) serveJson(request, response, setup.charts);
-    else await serveFile(webRoot, request, response);
+    else await serveFile(webRoot, path, request, response);
   } catch (error) {
     console.error(`Setlist server: could not answer ${request.method} ${request.url}`, error);
     if (response.headersSent) response.destroy();
@@ -497,19 +501,10 @@ async function serveWeb(webRoot: string, secrets: HubSecrets, setup: SetupAction
 // secrets in them, should not be one tap away on a band phone. A request from the laptop itself, by
 // localhost or by its own LAN address, comes from the address it arrives on.
 function serveSetup(secrets: HubSecrets, request: IncomingMessage, response: ServerResponse) {
-  if (request.method !== 'GET' && request.method !== 'HEAD') {
-    response.writeHead(405).end();
-    return;
-  }
-  const { localPort } = request.socket;
-  if (!fromLaptop(request) || !localPort) {
-    refuse(response);
-    return;
-  }
   // The port the request came in on is the port every device joins on.
-  const body = JSON.stringify(setupInfo(localPort, secrets));
-  response.writeHead(200, { 'content-type': CONTENT_TYPES['.json'], 'cache-control': 'no-store' });
-  response.end(request.method === 'HEAD' ? undefined : body);
+  const { localPort } = request.socket;
+  if (localPort) serveLaptopJson(request, response, () => setupInfo(localPort, secrets));
+  else refuse(response);
 }
 
 function serveSetupRefresh(request: IncomingMessage, response: ServerResponse, refresh: () => void) {
@@ -540,13 +535,11 @@ function serveLaptopJson(request: IncomingMessage, response: ServerResponse, rea
     refuse(response);
     return;
   }
-  const body = JSON.stringify(read());
-  response.writeHead(200, { 'content-type': CONTENT_TYPES['.json'], 'cache-control': 'no-store' });
-  response.end(request.method === 'HEAD' ? undefined : body);
+  serveJson(request, response, read);
 }
 
-// The set's charts, for every device: the band's phones draw them. Never cached, since a changed
-// manifest serves new charts at the same path.
+// Never cached, since a changed manifest serves new charts at the same path. The charts are for every
+// device: the band's phones draw them.
 function serveJson(request: IncomingMessage, response: ServerResponse, read: () => unknown) {
   if (request.method !== 'GET' && request.method !== 'HEAD') {
     response.writeHead(405).end();
@@ -567,13 +560,12 @@ function refuse(response: ServerResponse) {
 }
 
 // Serves the static web build. Any path that is not a file gets the app, which routes on the client.
-async function serveFile(webRoot: string, request: IncomingMessage, response: ServerResponse) {
+async function serveFile(webRoot: string, path: string | null, request: IncomingMessage, response: ServerResponse) {
   if (request.method !== 'GET' && request.method !== 'HEAD') {
     response.writeHead(405).end();
     return;
   }
 
-  const path = decodePath(request.url ?? '/');
   if (path === null) {
     response.writeHead(400).end();
     return;

@@ -1,23 +1,13 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { expect, type Page } from '@playwright/test';
 import type { CuePoint } from '../src/fake-live/fake-live.ts';
-import { SET_MANIFEST_FILE, type SetManifest } from '../src/shared/set-manifest.ts';
-import { startE2eRig, type E2eRig } from './rig.ts';
+import type { SetManifest } from '../src/shared/set-manifest.ts';
+import { writeManifestFile } from '../test/harness.ts';
+import { startE2eRig, test, type E2eRig } from './rig.ts';
 
 // The chart view's chords in the stems' key: a chart typed in G, for stems in another key, shows each
 // chord moved to that key, with its sharps or flats.
-
-let e2e: E2eRig | undefined;
-// The folder a test's set manifest goes in, inside the worktree's dist, never the home folder.
-let folder: string | undefined;
-
-test.afterEach(async () => {
-  await e2e?.close();
-  e2e = undefined;
-  if (folder) await rm(folder, { recursive: true, force: true });
-  folder = undefined;
-});
 
 // Made Up Song, with its title on its first locator so its chart matches it, then a short song 2.
 const SET: CuePoint[] = [
@@ -34,19 +24,13 @@ const VERSE = 2;
 // The fixture's Made Up Song, its chart typed in G, as is the stems key the fixture gives it.
 const FIXTURE = resolve(import.meta.dirname, '../test/fixtures/set-manifest/set-manifest.json');
 
-// A rig whose server reads the fixture, with Made Up Song's stems in `stemsKey`, from a folder of the
-// test's own.
+// A rig whose server reads the fixture, with Made Up Song's stems in `stemsKey`.
 async function rigWithStemsIn(stemsKey: string): Promise<E2eRig> {
   const manifest = JSON.parse(await readFile(FIXTURE, 'utf8')) as SetManifest;
   const song = manifest.songs[0]!;
   expect(song.chartKey).toBe('G');
   song.stemsKey = stemsKey;
-  await mkdir(resolve(import.meta.dirname, '../dist'), { recursive: true });
-  folder = await mkdtemp(resolve(import.meta.dirname, '../dist/chart-key-e2e-'));
-  const path = join(folder, SET_MANIFEST_FILE);
-  await writeFile(path, JSON.stringify(manifest));
-  e2e = await startE2eRig({ position: 10 }, SET, { setManifest: path });
-  return e2e;
+  return startE2eRig({ position: 10 }, SET, { setManifest: await writeManifestFile(manifest.songs) });
 }
 
 async function verseWithKeys(page: Page, rig: E2eRig) {

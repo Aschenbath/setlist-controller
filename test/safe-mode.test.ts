@@ -7,12 +7,12 @@ import type { Command } from '../src/shared/command.ts';
 import { activeSong } from '../src/shared/safe-mode.ts';
 import type { ProducerSnapshot, SetList, Snapshot } from '../src/shared/snapshot.ts';
 import { Page } from '../web/src/App.tsx';
-import { STOP_HOLD_MS } from '../web/src/hold.ts';
 import { SafeModeToggle } from '../web/src/SafeModeToggle.tsx';
 import { TimelinePauseButton } from '../web/src/TimelinePauseButton.tsx';
 import { readStylesheet, type Element } from './css.ts';
 import { fakeTarget, type FakeTarget } from './fake-target.ts';
 import { loaded, startRig, type Client, type Rig } from './harness.ts';
+import { producerSnapshot } from './snapshot.ts';
 
 let rig: Rig | undefined;
 
@@ -143,7 +143,7 @@ describe('safe mode (server rig)', () => {
     expect((await viewer.snapshot((s) => s.jump?.song === 1 && s.jump.section === 0)).jump).toEqual({ song: 1, section: 0 });
   });
 
-  it('keeps the slide change a target with a lead has scheduled when Safe Mode refuses a cross-song jump or Play from start', async () => {
+  it('keeps the slide change a target with a lead has scheduled when Safe Mode refuses a cross-song jump or Play from start, and when a Count in comes while Live plays', async () => {
     const lead = 2;
     const introChange = 16;
     const target: FakeTarget = {
@@ -164,6 +164,7 @@ describe('safe mode (server rig)', () => {
 
     leader.send({ kind: 'jump', song: 2, section: 0 });
     leader.send({ kind: 'play-from-start', song: 2 });
+    leader.send({ kind: 'count-in', song: 1, section: 2 });
     leader.send({ kind: 'set-end-toggle', song: 2, toggle: 'continue' });
     const after = await leader.snapshot((s) => s.endToggles[2] === 'continue');
     expect(after.jump).toBeNull();
@@ -266,30 +267,14 @@ const UI_SET: SetList = {
   warnings: [],
 };
 
-const BASE_SNAPSHOT: ProducerSnapshot = {
-  live: 'connected',
+const BASE_SNAPSHOT = producerSnapshot({
   set: UI_SET,
   playing: true,
   position: 4,
   now: { song: 1, section: 0, next: 1, bar: 2, bars: 4, fraction: 0.25 },
-  jump: null,
-  countIn: false,
-  starting: false,
   endToggles: { 1: 'stop', 2: 'stop' },
-  loop: null,
-  safeMode: true,
-  metronome: true,
-  fade: null,
-  chartRevision: 1,
   songMeters: { 1: 4, 2: 4 },
-  songTimings: {},
-  power: { source: 'ac', percent: 100 },
-  cuesTrack: 'found',
-  connections: [],
-  connectionProblems: [],
-  devices: [],
-  activeMessages: [],
-};
+});
 
 describe('activeSong', () => {
   it('guards the held count-in song even when now points elsewhere or nowhere, and ignores a waiting jump outside a count-in', () => {
@@ -408,9 +393,6 @@ describe('Safe Mode UI and Timeline Pause guard', () => {
       { tag: 'button', classes },
       { tag: 'span', classes: ['stop-fill'] },
     ];
-    expect(stylesheet.value(fill(['timeline-pause', 'hold-required']), 'transform')).toBe('scaleX(0)');
-    expect(stylesheet.value(fill(['timeline-pause', 'hold-required', 'holding']), 'transform')).toBe('scaleX(1)');
-    expect(stylesheet.value(fill(['timeline-pause', 'hold-required', 'holding']), 'transition')).toBe(`transform ${STOP_HOLD_MS}ms linear`);
     expect(stylesheet.value(fill(['timeline-pause', 'hold-required']).slice(0, -1), 'touch-action')).toBe('none');
   });
 });

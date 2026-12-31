@@ -6,6 +6,7 @@ import { timeSignature } from './meter.ts';
 import type { PlanSong } from './plan-reader.ts';
 import { NO_SKIPS, type Skipped } from './plan-transitions.ts';
 import { hasStartingValues, mainEvents, readSong } from './song.ts';
+import { listed } from './song-cues.ts';
 
 // The warnings a plan build and a listing of the plan give where the plan and a song disagree: the plan's arrangement
 // BPM against the folder's, and the plan's meter against the song's starting meter; and the warnings a listing of the
@@ -69,31 +70,20 @@ export function headingWarnings(songs: PlanSong[], locators: (string[] | undefin
     if (skipped.has(index + 1) || chartText === undefined || names === undefined) return [];
     const sections = names.map((name) => ({ name: readFlags(name).name.trim() })).filter(({ name }) => name !== '');
     const { unmatched } = matchChart(sections, parseChart(chartText));
-    const last = unmatched.at(-1);
-    if (last === undefined) return [];
-    const listed = unmatched.length === 1 ? last : `${unmatched.slice(0, -1).join(', ')} and ${last}`;
-    return [`Warning: song ${index + 1}, "${title}", has no heading in its Planning Center chart for ${listed}, so the chart view shows ${unmatched.length === 1 ? 'it' : 'them'} with no chords.`];
+    if (unmatched.length === 0) return [];
+    return [`Warning: song ${index + 1}, "${title}", has no heading in its Planning Center chart for ${listed(unmatched, 'and')}, so the chart view shows ${unmatched.length === 1 ? 'it' : 'them'} with no chords.`];
   });
 }
 
-// The locator names of the song in `folder`, in time order; or undefined when the song cannot be read, which the build
+// The locator names of the song in `folder`, in time order, and the time signature it starts in, as the summary writes it,
+// `6/8`, or undefined for a song with no starting tempo and meter. Undefined when the song cannot be read, which the build
 // itself reports. Never throws.
-export async function locatorNames(library: string, folder: string): Promise<string[] | undefined> {
+export async function songFacts(library: string, folder: string): Promise<{ locators: string[]; meter?: string } | undefined> {
   try {
     const { song } = await readSong(library, folder);
-    return song?.locators.map((locator) => valueOf(locator, 'Name'));
-  } catch {
-    return undefined;
-  }
-}
-
-// The time signature the song in `folder` starts in, as the summary writes it, `6/8`; or undefined when the song cannot
-// be read, or has no starting tempo and meter, which the build itself reports. Never throws.
-export async function startingMeter(library: string, folder: string): Promise<string | undefined> {
-  try {
-    const { song } = await readSong(library, folder);
-    if (song === undefined || !hasStartingValues(song)) return undefined;
-    return timeSignature(Number(valueOf(mainEvents(song, 'TimeSignature').start)));
+    if (song === undefined) return undefined;
+    const locators = song.locators.map((locator) => valueOf(locator, 'Name'));
+    return { locators, meter: hasStartingValues(song) ? timeSignature(Number(valueOf(mainEvents(song, 'TimeSignature').start))) : undefined };
   } catch {
     return undefined;
   }

@@ -3,45 +3,31 @@ import type { BuiltSong } from './built-set.ts';
 import type { EosCue } from './eos.ts';
 import { SONG_NUMBER } from './lights-config.ts';
 
-// Which cues of the cue list are each song's, for the lights mode (lights.ts). It talks to nothing: from the cue list
-// as read, the set's songs and the song cue label, it gives each song its cue and its chain, or the copy to make for
-// it, and the cues that get the template's colour back, or the one reason it cannot.
+// Which cues of the cue list are each song's, for the lights mode (lights.ts). It talks to nothing.
 //
-// Song n's cue is the first cue of the list, in list order, that no earlier song took, whose label is the song cue
-// label for n, "Song 1" for "Song {n}", under the shared name rule; with none, the first cue no earlier song took whose
-// label is the title the song at the same position had when the cues were last labelled (`previousTitles`); with none,
-// the first cue no earlier song took whose label is the song's title under that rule, as a run before this one left it.
-// A cue is one song's, so a set that holds one title twice gives its two songs two cues on a second run. With
-// `previousTitles` longer than the set, each cue still labelled with a title past the new end goes back to its `Song N`
-// label (`reset`).
+// Song n's cue is found in three steps, under the shared name rule: by the song cue label for n ("Song 1" for
+// "Song {n}"); else by the title the song at that position had when the cues were last labelled (`previousTitles`);
+// else by the song's own title, as an earlier run left it. A cue is one song's, so a set that holds one title twice
+// gives its two songs two cues on a second run.
 //
 // A song owns its chain (setlist-controller#508). A cue runs on when it has a follow or a hang: Eos then fires, by
 // itself, the cue its link names, or with no link the next cue of the list (test/fixtures/eos/README.md, "Follows and
-// links, 2026-10-24"). A link with no follow and no hang runs on into nothing. A song's chain is every cue its song cue
-// runs on into, cue after cue, in the order Eos fires them, up to a cue that does not run on, the end of the list, or
-// a cue the song already owns, a link back. A song's cue and its chain are that song's, its owned cues, and a cue is
-// one song's: a chain that runs on into another song's cue of the set, or into a cue of another song's chain, is a
-// problem. So is a cue of a chain that runs on by a link to a cue the list does not hold, a cue of another list among
-// them, since what Eos fires from it is not this list's.
+// links, 2026-10-24"). A link with no follow and no hang runs on into nothing. A chain that runs on into another song's
+// cue or chain is a problem. So is one that runs on into the cue of a song past the set's last, since a set with fewer
+// songs leaves that cue as it is (setlist-controller#315), and the cues of its chain too (setlist-controller#344). So
+// is a link to a cue the list does not hold, since what Eos fires from it is not this list's.
 //
 // Colour tracks forward in list order, so a song's colour would show in the cue after each cue it owns. The restore
-// cues are the cues no song owns that stand straight after an owned cue in the list: each gets the colour the template
-// gave it recorded back into it. With no chain and the song cues next to each other, that is the one cue after the
-// last song cue.
+// cues are the cues no song owns that stand straight after an owned one: each gets its colour recorded back into it.
 //
-// A song with no cue, when an earlier song has one and no later song has one, is an extra song: the set has more songs
-// than the list has song cues. Each extra song gets a copy of one cue, the cue of the last song that has one, and has
-// no chain: the chain of the song it copies stays that song's. The first copy's number sorts after that song's owned
-// cue that stands last in the list, so past its chain, and before the cue that follows it there, and each later copy's
-// after the copy before it and before that same following cue, so the copies stand in set order: the next whole number
-// when it is free, otherwise a decimal between the two. Any other song with no cue, song 1 or a song before one that
-// has a cue, is a problem: there is no last song cue to copy that keeps the songs in order. So is an extra song with
-// no cue number free for its copy.
+// With more songs than song cues, each song after the last that has a cue gets a copy of that song's cue, numbered past
+// its chain, and no chain. Any other song with no cue is a problem: no copy there would keep the songs in order.
 
 // A song's cue: the song, the cue's number as Eos writes it, and its chain, the numbers of the cues the song cue runs
 // on into, in the order Eos fires them, none for a cue that does not run on. For an extra song the cue is not in the
-// show yet: `copyOf` is the song cue to copy onto that number, and the chain is empty.
-export type SongCue = { song: BuiltSong; cue: string; chain: string[]; copyOf?: SongCue };
+// show yet: `copyOf` is the song cue to copy onto that number, and the chain is empty. `unlabelled` says the cue still
+// has its song cue label, so no run has labelled it since the template, or since a run reset it.
+export type SongCue = { song: BuiltSong; cue: string; chain: string[]; unlabelled: boolean; copyOf?: SongCue };
 
 // Each song's cue, in set order, the restore cues, in list order, and any trailing cues from an
 // earlier run to re-label back to their template song cue label after a song was dropped; or why
@@ -53,7 +39,8 @@ export function findSongCues(
   songs: BuiltSong[],
   { songCueLabel, cueList, previousTitles }: { songCueLabel: string; cueList: number; previousTitles?: string[] },
 ): SongCues {
-  const labelOf = (song: BuiltSong) => songCueLabel.replaceAll(SONG_NUMBER, String(song.position));
+  const labelAt = (position: number) => songCueLabel.replaceAll(SONG_NUMBER, String(position));
+  const labelOf = (song: BuiltSong) => labelAt(song.position);
   // The place in the list of each song's cue, in set order, undefined for a song with none.
   const taken = new Set<number>();
   const free = (name: string) => cues.findIndex((cue, at) => !taken.has(at) && nameKey(cue.label) === nameKey(name));
@@ -68,6 +55,8 @@ export function findSongCues(
   // Trailing cues previously labelled for songs past the new set length (e.g. after --drop) are
   // reset back to their template label ("Song N") so no stale song title remains in the cue list.
   const reset: { cue: string; label: string }[] = [];
+  // The number of the song past the set's last that each cue of the list no song took is for, by the cue's place.
+  const unused = new Map<number, number>();
   if (previousTitles !== undefined) {
     for (let index = songs.length; index < previousTitles.length; index++) {
       const previous = previousTitles[index];
@@ -75,9 +64,14 @@ export function findSongCues(
       const at = free(previous);
       if (at >= 0) {
         taken.add(at);
-        reset.push({ cue: cues[at]!.number, label: songCueLabel.replaceAll(SONG_NUMBER, String(index + 1)) });
+        reset.push({ cue: cues[at]!.number, label: labelAt(index + 1) });
+        unused.set(at, index + 1);
       }
     }
+  }
+  for (const [at, { label }] of cues.entries()) {
+    const number = taken.has(at) ? undefined : (label.match(/\d+/g) ?? []).map(Number).find((held) => held > songs.length && nameKey(labelAt(held)) === nameKey(label));
+    if (number !== undefined) unused.set(at, number);
   }
   // The extra songs are the ones after the last song that has a cue. A song with no cue before that one, and every
   // song when none has a cue, is missing its cue.
@@ -85,17 +79,23 @@ export function findSongCues(
   const missing = lastWithCue < 0 ? songs : songs.filter((_, at) => places[at] === undefined && at < lastWithCue);
   if (missing.length > 0) return { problem: `cue list ${cueList} has no cue labelled ${listed(missing.map((song) => `"${labelOf(song)}" (song ${song.position}, ${song.title})`), 'or')}.` };
 
-  const songCues: SongCue[] = songs.slice(0, lastWithCue + 1).map((song, at) => ({ song, cue: cues[places[at]!]!.number, chain: [] }));
+  const songCues: SongCue[] = songs.slice(0, lastWithCue + 1).map((song, at) => ({
+    song,
+    cue: cues[places[at]!]!.number,
+    chain: [],
+    unlabelled: nameKey(cues[places[at]!]!.label) === nameKey(labelOf(song)),
+  }));
   // The chains. Which song owns each place of the list: every song cue first, so a chain that reaches a song cue is seen
   // whichever of the two songs comes first, then each song's chain, walked from its song cue.
   const owner = new Map<number, SongCue>(songCues.map((songCue, at) => [places[at]!, songCue]));
-  const named = ({ song, cue }: SongCue) => `cue ${cueList}/${cue} (song ${song.position}, ${song.title})`;
+  const named = ({ song, cue }: Pick<SongCue, 'song' | 'cue'>) => `cue ${cueList}/${cue} (song ${song.position}, ${song.title})`;
+  const inChainOf = (held: SongCue) => `which is in the chain of ${named(held)}. A cue can be in the chain of one song only.`;
   for (const [at, songCue] of songCues.entries()) {
     let place = places[at]!;
     for (;;) {
-      const { number, link, follow, hang } = cues[place]!;
-      if (!follow && !hang) break;
-      const next = link === null ? place + 1 : 'cue' in link ? cues.findIndex((cue) => thousandths(cue.number) === thousandths(link.cue)) : -1;
+      const { number, link } = cues[place]!;
+      const next = runsOnInto(cues, place);
+      if (next === undefined) break;
       if (next < 0) {
         const from = place === places[at] ? named(songCue) : `cue ${cueList}/${number}, in the chain of ${named(songCue)},`;
         return { problem: `${from} runs on by a link to ${link !== null && 'cue' in link ? `cue ${link.cue}` : `"${link?.outside}"`}, which is no cue of cue list ${cueList}.` };
@@ -107,12 +107,34 @@ export function findSongCues(
         const whose =
           cues[next]!.number === held.cue
             ? `the cue of song ${held.song.position}, ${held.song.title}. A song's chain has to end before another song's cue.`
-            : `which is in the chain of ${named(held)}. A cue can be in the chain of one song only.`;
+            : inChainOf(held);
         return { problem: `the chain of ${named(songCue)} runs on into cue ${cueList}/${cues[next]!.number}, ${whose}` };
+      }
+      const unusedSong = unused.get(next);
+      if (unusedSong !== undefined) {
+        return { problem: `the chain of ${named(songCue)} runs on into cue ${cueList}/${cues[next]!.number}, the cue for song ${unusedSong}, which this set does not have. A song's chain has to end before another song's cue.` };
       }
       owner.set(next, songCue);
       songCue.chain.push(cues[next]!.number);
       place = next;
+    }
+  }
+  // The chains of the unused songs' cues, walked last, as a full set walks them: one that runs on into a cue of a song's
+  // chain is a problem, and any other is left as it is, wherever it leads. The set holds no title for the song, so the
+  // problem names it by its cue's label.
+  for (const [start, position] of unused) {
+    const { number, label } = cues[start]!;
+    const walked = new Set([start]);
+    let next = runsOnInto(cues, start);
+    while (next !== undefined && next >= 0 && next < cues.length && !walked.has(next) && !unused.has(next)) {
+      const held = owner.get(next);
+      const reached = cues[next]!.number;
+      if (held?.cue === reached) break;
+      if (held !== undefined) {
+        return { problem: `the chain of ${named({ song: { position, title: label }, cue: number })} runs on into cue ${cueList}/${reached}, ${inChainOf(held)}` };
+      }
+      walked.add(next);
+      next = runsOnInto(cues, next);
     }
   }
   // The copies: each numbered after the source's owned cue that stands last in the list, or the copy before it, and
@@ -128,7 +150,7 @@ export function findSongCues(
       const where = following === undefined ? `after cue ${cueList}/${written(above)}` : `between cue ${cueList}/${written(above)} and cue ${cueList}/${following.number}`;
       return { problem: `cue list ${cueList} has no cue number free ${where} for the copy song ${song.position}, ${song.title}, needs.` };
     }
-    songCues.push({ song, cue: written(number), chain: [], copyOf: source });
+    songCues.push({ song, cue: written(number), chain: [], unlabelled: false, copyOf: source });
     above = number;
   }
   // The restore cues, in the list as it will stand once the copies are in it: each cue no song owns that stands
@@ -136,6 +158,16 @@ export function findSongCues(
   // is one the show already holds, and the cue after the last copy is the cue that followed the owned cue.
   const restore = cues.flatMap(({ number }, place) => (owner.has(place - 1) && !owner.has(place) ? [number] : []));
   return { songCues, restore, reset };
+}
+
+// The place in the list of the cue the one at `place` runs on into: the cue its link names, or -1 when the list holds no
+// such cue, or with no link the next place, which is past the end after the last cue. Undefined for a cue that does not
+// run on.
+function runsOnInto(cues: EosCue[], place: number): number | undefined {
+  const { link, follow, hang } = cues[place]!;
+  if (!follow && !hang) return undefined;
+  if (link === null) return place + 1;
+  return 'cue' in link ? cues.findIndex((cue) => thousandths(cue.number) === thousandths(link.cue)) : -1;
 }
 
 // One past the last cue number Eos takes: cues are numbered from 0.001 to 9999.999 (ETC's Eos Family v3.3.10 online

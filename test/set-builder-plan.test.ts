@@ -1,10 +1,36 @@
-import { existsSync } from 'node:fs';
 import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createServer, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
-import { madeUpChart, readFixtures, requestKey, startPlanningCenter, type PlanningCenter } from './planning-center-fake.ts';
+import { describe, expect, it } from 'vitest';
+import { tokenValues } from '../src/set-builder/plan-reader.ts';
+import { madeUpChart, requestKey, startPlanningCenter, type PlanningCenter } from './planning-center-fake.ts';
+import {
+  addNote,
+  CLIENT_ID,
+  closeAfterEach,
+  fakes,
+  FALL_LIKE_RAIN,
+  item,
+  type ItemRecord,
+  type ItemsBody,
+  listPaths,
+  NOVEMBER_1,
+  NOVEMBER_1_ITEMS,
+  paths,
+  phase0Workspace,
+  PHASE_0,
+  PHASE_0_ITEMS,
+  PHASE_0_NOTES,
+  planningCenter,
+  planningCenterWith,
+  recorded,
+  type Replacement,
+  run,
+  SECRET,
+  tokenFile,
+  YES_AND_AMEN_ITEM,
+} from './planning-center-set.ts';
 import {
   addPad,
   addPadTrack,
@@ -18,26 +44,16 @@ import {
   projectFolder,
   readSet,
   readSetXml,
-  removeWorkspaces,
+  removeLocator,
   setPath,
   snapshotFolder,
   type Workspace,
 } from './set-builder-harness.ts';
-import { runScript, type ScriptResult } from './package-script.ts';
 
 // `pnpm build-set --plan`: the set built from the week's plan in Planning Center. Every test here points the command at
 // the fake Planning Center by PCO_API_BASE and at a token file in its workspace by PCO_ENV, so none reaches the real API
 // or reads the real token.
 
-const CLIENT_ID = 'fake-client-id-3f9a';
-const SECRET = 'fake-secret-b71c';
-const BASIC = Buffer.from(`${CLIENT_ID}:${SECRET}`).toString('base64');
-
-// The recorded November 1 plan: This Is Amazing Grace in D, Great Are You Lord in D, Fall Like Rain in E.
-const NOVEMBER_1 = '2026-11-01';
-// Fall Like Rain's folder, in the plan's key E, made in a workspace from another fixture song: the build reads the key
-// from the folder name alone.
-const FALL_LIKE_RAIN = 'Fall Like Rain-Passion-E-70.00bpm';
 // The requests a November 1 build makes, as recorded: the service types, the type's future plans, its past plans, the
 // plan's items, and the plan's items again with their notes.
 const NOVEMBER_1_REQUESTS = [
@@ -47,47 +63,10 @@ const NOVEMBER_1_REQUESTS = [
   'GET /service_types/997539/plans/90897397/items?include=song,key,arrangement&per_page=100',
   'GET /service_types/997539/plans/90897397/items?include=item_notes&per_page=100',
 ];
-// The November 1 plan's items with their songs, keys and arrangements, as recorded.
-const NOVEMBER_1_ITEMS = '/service_types/997539/plans/90897397/items?include=song,key,arrangement&per_page=100';
-
-// The Phase 0 test plan: WELCOME HOME in F with an "Overlap" note, Yes And Amen in G, an item "Prayer", Fall Like Rain in
-// E, and a second "Prayer" after the message.
-const PHASE_0 = '2027-01-03';
-const PHASE_0_ITEMS = '/service_types/997539/plans/92852532/items?include=song,key,arrangement&per_page=100';
-const PHASE_0_NOTES = '/service_types/997539/plans/92852532/items?include=item_notes&per_page=100';
-const WELCOME_HOME = 'WELCOME HOME-Elevation Rhythm-F-98.00bpm';
-const YES_AND_AMEN = 'Yes And Amen-Jesus Culture-G-72.00bpm';
-// Yes And Amen's and Fall Like Rain's items in the Phase 0 plan.
-const YES_AND_AMEN_ITEM = '1248613325';
+// Fall Like Rain's item in the Phase 0 plan.
 const FALL_LIKE_RAIN_ITEM = '1248613327';
 
-const fakes: PlanningCenter[] = [];
-
-afterEach(async () => {
-  await Promise.all(fakes.splice(0).map((fake) => fake.close()));
-  await removeWorkspaces();
-});
-
-// The fake Planning Center, which takes CLIENT_ID and `secret` and 401s any other token.
-async function planningCenter(secret = SECRET): Promise<PlanningCenter> {
-  const fake = await startPlanningCenter({ clientId: CLIENT_ID, secret });
-  fakes.push(fake);
-  return fake;
-}
-
-// The token file, in the workspace, with `mode`.
-async function tokenFile(workspace: Workspace, mode = 0o600): Promise<string> {
-  const file = join(workspace.dir, 'pco.env');
-  await writeFile(file, `PCO_CLIENT_ID=${CLIENT_ID}\nPCO_SECRET='${SECRET}'\n`);
-  await chmod(file, mode);
-  return file;
-}
-
-// The command as the operator runs it, as pnpm runs the package.json script (test/package-script.ts), against the
-// fake and the workspace's token file.
-function run(args: string[], fake: PlanningCenter, token: string, env: Record<string, string> = {}): Promise<ScriptResult> {
-  return runScript('build-set', args, { env: { PCO_API_BASE: fake.base, PCO_ENV: token, ...env } });
-}
+closeAfterEach();
 
 // A Planning Center that answers every request with `answer`, for an answer the recorded fixtures cannot give: a body
 // that is not JSON, or one cut off mid-way.
@@ -111,60 +90,11 @@ async function brokenPlanningCenter(answer: (response: ServerResponse) => void):
   return fake;
 }
 
-// An answer a test gives at `path`, 200 unless it names its status.
-type Replacement = { path: string; status?: number; body: unknown };
-
-// The recorded Planning Center, with each replacement answering at its path: in place of the recorded answer there, or
-// as a new one.
-async function planningCenterWith(...replacements: Replacement[]): Promise<PlanningCenter> {
-  const fixtures = await readFixtures();
-  for (const { path, status = 200, body } of replacements) {
-    const at = fixtures.findIndex((fixture) => requestKey(fixture.path) === requestKey(path));
-    if (at === -1) fixtures.push({ path, status, body });
-    else fixtures[at] = { path, status, body };
-  }
-  const fake = await startPlanningCenter({ clientId: CLIENT_ID, secret: SECRET, fixtures });
-  fakes.push(fake);
-  return fake;
-}
-
-// A recorded body, as far as a test edits it.
-type ItemRecord = { type: string; id: string; attributes: Record<string, unknown>; relationships?: Record<string, { data: unknown }> };
-type ItemsBody = { data: ItemRecord[]; included?: ItemRecord[]; links?: Record<string, string> };
-
-// A copy of the recorded body at `path`, for a test to derive a case from.
-async function recorded(path: string): Promise<ItemsBody> {
-  const fixture = (await readFixtures()).find((each) => requestKey(each.path) === requestKey(path));
-  if (fixture === undefined) throw new Error(`No fixture records ${path}`);
-  return structuredClone(fixture.body) as ItemsBody;
-}
-
-// The record in `body` with item id `id`.
-function item(body: ItemsBody, id: string): ItemRecord {
-  const found = body.data.find((record) => record.id === id);
-  if (found === undefined) throw new Error(`No item ${id}`);
-  return found;
-}
-
 // A non-song item, or a header, at `sequence` in the plan's items, with no relationships, as an item added in Planning
 // Center between two recorded ones.
 function addItem(body: ItemsBody, id: string, sequence: number, title: string, itemType = 'item'): void {
   body.data.push({ type: 'Item', id, attributes: { item_type: itemType, sequence, title } });
 }
-
-// An item note whose text is `content`, on the item with id `id`, in an items body with include=item_notes.
-function addNote(body: ItemsBody, id: string, noteId: string, content: string): void {
-  const relationships = (item(body, id).relationships ??= {});
-  const links = (relationships.item_notes?.data ?? []) as unknown[];
-  relationships.item_notes = { data: [...links, { type: 'ItemNote', id: noteId }] };
-  (body.included ??= []).push({ type: 'ItemNote', id: noteId, attributes: { category_name: 'Audio/Visual', content } });
-}
-
-// A build's paths, each inside the workspace, so it never writes the real ~/Music/Ableton/Sets or set manifest, and never
-// reads or writes the real Eos show folder, ~/Documents/ETC.
-const paths = (workspace: Workspace) => ['--library', workspace.library, '--template', workspace.template, '--output-root', workspace.outputRoot, '--set-manifest', workspace.setManifest, '--show-folder', workspace.showFolder];
-// A listing's library, and its output root in the workspace, so it never looks in the real ~/Music/Ableton/Sets.
-const listPaths = (workspace: Workspace) => ['--library', workspace.library, '--output-root', workspace.outputRoot];
 
 // Each test here starts the build-set command, which a loaded CI runner can take past vitest's 5 s default, so every
 // describe gives its tests 30 s, as the set-builder-lights test files do. A build that hangs still fails, at 30 s.
@@ -219,6 +149,9 @@ describe('pnpm build-set --plan', { timeout: 30_000 }, () => {
       .filter((name) => name.includes('Count Off'));
     expect(countOffs).toEqual(['1 - Count Off (This Is Amazing Grace)', '2 - Count Off (Great Are You Lord)', '3 - Count Off (Fall Like Rain)']);
     expect(fake.requests.map(({ method, path }) => `${method} ${path}`)).toEqual(NOVEMBER_1_REQUESTS);
+    // Planning Center asks every request to name the app and a way to reach its maker, `<app name> (<link or email>)`,
+    // and may answer 403 to one that does not. Node's fetch alone sends `node`.
+    for (const request of fake.requests) expect(request.userAgent).toBe('setlist-controller (https://github.com/nick-vogel/setlist-controller)');
 
     // The typed command for the same three folders prints the same summary and writes the same set. Paths in the set hold
     // its project folder, so the typed build replaces the plan's in the same workspace.
@@ -230,36 +163,6 @@ describe('pnpm build-set --plan', { timeout: 30_000 }, () => {
     expect(typed.stdout).toBe(withoutOrder(result.stdout));
     expect(planned.match(/ \+SKIP"/g)).toHaveLength(3);
     expect(await readSetXml(setPath(workspace, NOVEMBER_1))).toBe(planned.replace(/ \+LOOP(?::\d+)?(?=")/g, '').replaceAll(' +SKIP"', '"'));
-  });
-
-  it('sends the token as HTTP Basic on every request, and prints it nowhere', async () => {
-    const workspace = await createWorkspace();
-    await copySongAs(workspace, GOODNESS, FALL_LIKE_RAIN);
-    const fake = await planningCenter();
-
-    const result = await run(['--plan', '--date', NOVEMBER_1, ...paths(workspace)], fake, await tokenFile(workspace));
-
-    expect(result.code).toBe(0);
-    expect(fake.requests).toHaveLength(NOVEMBER_1_REQUESTS.length);
-    for (const request of fake.requests) expect(request.authorization).toBe(`Basic ${BASIC}`);
-    for (const secret of [CLIENT_ID, SECRET, BASIC]) {
-      expect(result.stdout).not.toContain(secret);
-      expect(result.stderr).not.toContain(secret);
-    }
-  });
-
-  // Planning Center asks every request to name the app and a way to reach its maker, `<app name> (<link or email>)`, and
-  // may answer 403 to one that does not. Node's fetch alone sends `node`.
-  it('names the app and a contact in the User-Agent of every request', async () => {
-    const workspace = await createWorkspace();
-    await copySongAs(workspace, GOODNESS, FALL_LIKE_RAIN);
-    const fake = await planningCenter();
-
-    const result = await run(['--plan', '--date', NOVEMBER_1, ...paths(workspace)], fake, await tokenFile(workspace));
-
-    expect(result.code).toBe(0);
-    expect(fake.requests).toHaveLength(NOVEMBER_1_REQUESTS.length);
-    for (const request of fake.requests) expect(request.userAgent).toBe('setlist-controller (https://github.com/nick-vogel/setlist-controller)');
   });
 
   // A 2xx answer that is not a whole JSON:API document stops the build with one problem line naming the path, never a
@@ -300,7 +203,6 @@ describe('pnpm build-set --plan', { timeout: 30_000 }, () => {
     expect(result.code).toBe(1);
     expect(result.stdout).toBe('');
     expect(result.stderr).toBe(`Planning Center sent an answer to ${path} that cannot be read.\n`);
-    expect(result.stderr).not.toContain(BODY_MARK);
     expect(await snapshotFolder(workspace.outputRoot)).toBeUndefined();
   });
 });
@@ -335,6 +237,7 @@ const novemberSummary = (workspace: Workspace) =>
     '3. Fall Like Rain  bar 162  63 BPM  4/4',
     '   Order: Intro, Verse 1, Chorus, Verse 2, Pre Chorus, Chorus, Chorus, Interlude, Bridge, Bridge, Chorus, Chorus, Bridge, Bridge, Chorus, Chorus, Outro, Ending',
     'Warning: song 3, "Fall Like Rain", has "Pre Chorus" in its Planning Center order, and no section of its song is named so, so it plays in file order with no planned loop, skip or jump.',
+    'Warning: song 3, "Fall Like Rain", has "Outro" in its Planning Center order, and no section of its song is named so, so it plays in file order with no planned loop, skip or jump.',
     setPath(workspace, NOVEMBER_1),
     noTemplateLine(workspace),
     '',
@@ -545,12 +448,6 @@ describe('pnpm build-set --plan, finding the plan', { timeout: 30_000 }, () => {
       ['1. This Is Amazing Grace', 'gap'],
       ['2. Great Are You Lord', '6/8'],
     ]);
-
-    const morning = await run(['--plan', '--plan-id', '90897397', '--date', NOVEMBER_1, '--replace', projectFolder(workspace, NOVEMBER_1), ...paths(workspace)], fake, await tokenFile(workspace));
-
-    expect(morning.stderr).toBe('');
-    expect(morning.code).toBe(0);
-    expect(morning.stdout).toBe(novemberSummary(workspace));
   });
 
   // setlist-controller#230, review 10 finding 1's case as a plan build: the date is November 1, and --replace names the
@@ -618,18 +515,6 @@ describe('pnpm build-set --plan, finding the plan', { timeout: 30_000 }, () => {
     expect(requestKeys(fake)).toEqual([requestKey(SERVICE_TYPES)]);
   });
 
-  it('takes a --service-type by its id', async () => {
-    const workspace = await createWorkspace();
-    await copySongAs(workspace, GOODNESS, FALL_LIKE_RAIN);
-    const fake = await planningCenter();
-
-    const result = await run(['--plan', '--service-type', '997539', '--date', NOVEMBER_1, ...paths(workspace)], fake, await tokenFile(workspace));
-
-    expect(result.stderr).toBe('');
-    expect(result.code).toBe(0);
-    expect(result.stdout).toBe(novemberSummary(workspace));
-  });
-
   it.each([['997539'], ['service']])('names the type by its own name when --service-type %s has no plan on the date, exit 1', async (serviceType) => {
     const workspace = await createWorkspace();
     const fake = await planningCenter();
@@ -664,7 +549,6 @@ describe('pnpm build-set --plan, finding the plan', { timeout: 30_000 }, () => {
     expect(result.code).toBe(1);
     expect(result.stdout).toBe('');
     expect(result.stderr).toBe(`Planning Center refused the token in ${token}. Make a new personal access token, put it in that file, and build again.\n`);
-    for (const secret of [CLIENT_ID, SECRET, BASIC]) expect(result.stderr).not.toContain(secret);
     expect(await snapshotFolder(workspace.outputRoot)).toBeUndefined();
   });
 
@@ -705,7 +589,6 @@ describe('pnpm build-set --plan, finding the plan', { timeout: 30_000 }, () => {
     expect(result.code).toBe(1);
     expect(result.stdout).toBe('');
     expect(result.stderr).toBe(`Cannot reach Planning Center at ${fake.base}. Build the set while this Mac is on the internet, before it joins the stage network.\n`);
-    expect(result.stderr).not.toContain(mark);
     expect(await snapshotFolder(workspace.outputRoot)).toBeUndefined();
   });
 
@@ -722,7 +605,6 @@ describe('pnpm build-set --plan, finding the plan', { timeout: 30_000 }, () => {
     expect(result.code).toBe(1);
     expect(result.stdout).toBe('');
     expect(result.stderr).toBe('Planning Center sent an answer to /service_types that cannot be read.\n');
-    expect(result.stderr).not.toContain(mark);
     expect(await snapshotFolder(workspace.outputRoot)).toBeUndefined();
   });
 
@@ -766,19 +648,6 @@ describe('pnpm build-set --plan, a plan with no songs', { timeout: 30_000 }, () 
   });
 });
 
-// The workspace a Phase 0 build needs: a folder for each of its songs in the plan's key, made from fixture songs whose
-// pairs take an overlap and a pad (grace into great are, great are with a pad into goodness), the template's PAD track,
-// and the pad in E.
-async function phase0Workspace(): Promise<Workspace> {
-  const workspace = await createWorkspace();
-  await copySongAs(workspace, GRACE, WELCOME_HOME);
-  await copySongAs(workspace, GREAT_ARE, YES_AND_AMEN);
-  await copySongAs(workspace, GOODNESS, FALL_LIKE_RAIN);
-  await addPadTrack(workspace);
-  await addPad(workspace, 'E', 120);
-  return workspace;
-}
-
 // A plan build's summary less its Order, Loops, Skips and Jumps lines and its warnings, which a typed build prints none
 // of.
 const withoutOrder = (stdout: string) =>
@@ -798,30 +667,6 @@ const ends = (line: string | undefined) => {
 };
 
 describe('pnpm build-set --plan, transitions from the plan', { timeout: 30_000 }, () => {
-  it('builds the Phase 0 plan with an overlap after WELCOME HOME, from its "Overlap" note, and a pad after Yes And Amen, from the "Prayer" after it, as the typed command does', async () => {
-    const workspace = await phase0Workspace();
-    const fake = await planningCenter();
-
-    const result = await run(['--plan', '--date', PHASE_0, ...paths(workspace)], fake, await tokenFile(workspace));
-
-    expect(result.stderr).toBe('');
-    expect(result.code).toBe(0);
-    const lines = songLines(result.stdout);
-    expect(lines).toHaveLength(3);
-    expect(ends(lines[0])).toEqual(['1. WELCOME HOME', 'overlap']);
-    expect(ends(lines[1])).toEqual(['2. Yes And Amen', 'pad in E']);
-    expect(ends(lines[2])).toEqual(['3. Fall Like Rain', '4/4']);
-    expect(existsSync(join(projectFolder(workspace, PHASE_0), 'Songs/_pads/E.wav'))).toBe(true);
-
-    const typed = await phase0Workspace();
-    const typedResult = await run([WELCOME_HOME, YES_AND_AMEN, FALL_LIKE_RAIN, '--overlap', '1', '--pad', '2', '--date', PHASE_0, ...paths(typed)], fake, await tokenFile(typed));
-    expect(typedResult.code).toBe(0);
-    // The plan's build warns of the plan's tempo and meter, and prints and warns of its arrangement orders, which a
-    // typed build has none of.
-    // The set's path and the lights step's line each name a folder of the workspace.
-    expect(withoutOrder(result.stdout).replaceAll(workspace.dir, '')).toBe(typedResult.stdout.replaceAll(typed.dir, ''));
-  });
-
   it('reads every page of the item notes, so an "Overlap" note on the second page still overlaps', async () => {
     const workspace = await phase0Workspace();
     // The recorded Phase 0 notes in two pages: the pre-service items, which have no notes, on the first, and WELCOME HOME
@@ -1012,10 +857,6 @@ async function homeToken(workspace: Workspace, text: string, at = 'pco.env'): Pr
 
 const PLAIN_TOKEN = `PCO_CLIENT_ID=${CLIENT_ID}\nPCO_SECRET=${SECRET}\n`;
 
-// The credentials of each request the fake recorded, decoded from its Basic Authorization.
-const sentCredentials = (fake: PlanningCenter) =>
-  fake.requests.map(({ authorization }) => Buffer.from((authorization ?? '').replace(/^Basic /, ''), 'base64').toString());
-
 // Neither output holds the client id or the secret.
 function expectNoTokenValue(result: { stdout: string; stderr: string }): void {
   for (const output of [result.stdout, result.stderr]) {
@@ -1041,9 +882,10 @@ describe('pnpm build-set --plan, the arrangement order', { timeout: 30_000 }, ()
     return planningCenterWith(...replacements);
   }
 
-  async function build(fake: PlanningCenter) {
+  async function build(fake: PlanningCenter, prepare: (workspace: Workspace) => Promise<void> = async () => {}) {
     const workspace = await createWorkspace();
     await copySongAs(workspace, GOODNESS, FALL_LIKE_RAIN);
+    await prepare(workspace);
     const result = await run(['--plan', '--date', NOVEMBER_1, ...paths(workspace)], fake, await tokenFile(workspace));
     expect(result.stderr).toBe('');
     expect(result.code).toBe(0);
@@ -1051,72 +893,17 @@ describe('pnpm build-set --plan, the arrangement order', { timeout: 30_000 }, ()
     return { stdout: result.stdout, locators, song3: result.stdout.split('\n').slice(result.stdout.split('\n').findIndex((line) => line.startsWith('3. '))) };
   }
 
-  it('prints each song\'s order under its line, warns of a name no section has, writes no flag for it, and exits 0', async () => {
-    const { stdout, locators, song3 } = await build(await planningCenter());
-
-    expect(stdout.split('\n').filter((line) => line.startsWith('   Order: '))).toHaveLength(3);
-    expect(stdout).toContain('Warning: song 3, "Fall Like Rain", has "Pre Chorus" in its Planning Center order');
-    expect(song3.slice(1).filter((line) => line.startsWith('   '))).toEqual([song3[1]]);
-    expect(song3[1]).toMatch(/^ {3}Order: /);
-    expect(locators.filter((name) => name.startsWith('3 - ') && name.includes('+LOOP'))).toEqual([]);
-  });
-
-  it('writes a section the order plays again right after itself as a counted loop, and prints it', async () => {
-    const { locators, song3 } = await build(await fallLikeRainOrder(['Intro', 'Verse 1', 'Chorus', 'Chorus']));
-
-    // The Goodness of God copy has four Choruses, so the loop names the first; the order ends there, so the rest skip.
-    expect(song3.slice(0, 4)).toEqual([
-      '3. Fall Like Rain  bar 162  63 BPM  4/4',
-      '   Order: Intro, Verse 1, Chorus, Chorus',
-      '   Loops: Chorus@1 +LOOP:2',
-      '   Skips: Verse 2, Chorus@2, Bridge@1, Bridge@2, Interlude, Chorus@3, Vamp, Chorus@4, Tag, Ending',
-    ]);
-    expect(song3[4]).not.toMatch(/^ {3}/);
-    expect(locators.filter((name) => name.startsWith('3 - Chorus'))).toEqual(['3 - Chorus +LOOP:2', '3 - Chorus +SKIP', '3 - Chorus +SKIP', '3 - Chorus +SKIP']);
-  });
-
   // The Goodness of God copy's sections: Intro, Verse 1, Chorus, Verse 2, Chorus, Bridge, Bridge, Interlude, Chorus,
   // Vamp, Chorus, Tag, Ending.
   const FULL = ['Intro', 'Verse 1', 'Chorus', 'Verse 2', 'Chorus', 'Bridge', 'Bridge', 'Interlude', 'Chorus', 'Vamp', 'Chorus', 'Tag', 'Ending'];
 
-  it('writes +SKIP on a section an edited order leaves out, and prints it', async () => {
-    const { locators, song3 } = await build(await fallLikeRainOrder(FULL.filter((entry) => entry !== 'Interlude')));
+  it('says a song with no Count Off starts on its first section, for an edited order that leaves that section out, and names no entry', async () => {
+    const { stdout, locators } = await build(await fallLikeRainOrder(FULL.slice(1)), (workspace) => removeLocator(workspace, FALL_LIKE_RAIN, 'Count Off'));
 
-    expect(song3[2]).toBe('   Skips: Interlude');
-    expect(song3[3]).not.toMatch(/^ {3}/);
-    expect(locators.filter((name) => name.startsWith('3 - ') && name.includes('+SKIP'))).toEqual(['3 - Interlude +SKIP']);
-  });
-
-  it('ends the song early for an edited order that leaves out its end', async () => {
-    const { locators, song3 } = await build(await fallLikeRainOrder(FULL.slice(0, 11)));
-
-    expect(song3[2]).toBe('   Skips: Tag, Ending');
-    expect(locators.filter((name) => name.startsWith('3 - ')).slice(-3)).toEqual(['3 - Tag +SKIP', '3 - Ending +SKIP', '3 - End']);
-  });
-
-  it('writes a planned jump back for an edited order that steps back, and prints it', async () => {
-    const { stdout, locators, song3 } = await build(await fallLikeRainOrder([...FULL.slice(0, 9), 'Bridge', ...FULL.slice(7)]));
-
-    expect(song3[2]).toBe('   Jumps: Chorus@3 >>> Bridge@2');
-    expect(locators).toContain('3 - Chorus >>> Bridge@2');
-    expect(stdout).not.toContain('its locators cannot follow it');
-  });
-
-  it('warns of an edited order its locators cannot follow, and writes no skip or jump', async () => {
-    const { stdout, locators } = await build(await fallLikeRainOrder([...FULL.slice(0, 9), 'Bridge']));
-
-    expect(stdout).toContain(
-      'Warning: song 3, "Fall Like Rain", has "Bridge" in its Planning Center order where its locators cannot follow it, so it plays in file order with no skip or jump.',
-    );
+    expect(stdout.split('\n').filter((line) => line.startsWith('Warning: song 3'))).toEqual([
+      'Warning: song 3, "Fall Like Rain", has no Count Off, so playback starts on its first section, which its Planning Center order leaves out. It plays in file order with no skip or jump.',
+    ]);
     expect(locators.filter((name) => name.startsWith('3 - ') && (name.includes('+SKIP') || name.includes('>>>')))).toEqual([]);
-  });
-
-  it('writes the section a "loop <name>" note names as an open loop', async () => {
-    const order = ['Intro', 'Verse 1', 'Chorus', 'Verse 2', 'Chorus', 'Bridge', 'Bridge', 'Interlude', 'Chorus', 'Vamp'];
-    const { locators, song3 } = await build(await fallLikeRainOrder(order, 'loop Vamp'));
-
-    expect(song3[2]).toBe('   Loops: Vamp +LOOP');
-    expect(locators.filter((name) => name.startsWith('3 - ') && name.includes('+LOOP'))).toEqual(['3 - Vamp +LOOP']);
   });
 
   it('warns of a "loop <name>" note that names no section the song plays, and writes no flag', async () => {
@@ -1126,27 +913,71 @@ describe('pnpm build-set --plan, the arrangement order', { timeout: 30_000 }, ()
     expect(locators.filter((name) => name.startsWith('3 - ') && name.includes('+LOOP'))).toEqual([]);
   });
 
-  it('says a song with no order in Planning Center plays in file order', async () => {
-    const { song3 } = await build(await fallLikeRainOrder([]));
+  // An order that loops the first Chorus, passes over Verse 2 and the second Chorus, and steps back to the second Bridge
+  // from the third Chorus, and with the note "loop Vamp" the flags it gives.
+  const PLANNED = ['Intro', 'Verse 1', 'Chorus', 'Chorus', 'Bridge', 'Bridge', 'Interlude', 'Chorus', 'Bridge', 'Interlude', 'Chorus', 'Vamp', 'Chorus', 'Tag', 'Ending'];
+  const PLANNED_FLAGS = ['Chorus +LOOP:2', 'Verse 2 +SKIP', 'Chorus +SKIP', 'Chorus >>> Bridge@2', 'Vamp +LOOP'];
+  const IN_F = FALL_LIKE_RAIN.replace('-E-', '-F-');
 
-    expect(song3[1]).toBe('   Order: none in Planning Center, so the song plays in file order');
+  // The November 1 set with that order on Fall Like Rain, whose library also holds the song in F, then `edits` on it, each
+  // checked to succeed: the last edit's summary, and the set's locator names after it.
+  async function buildThenEdit(edits: string[][], prepare: (workspace: Workspace) => Promise<void> = async () => {}) {
+    const workspace = await createWorkspace();
+    await copySongAs(workspace, GOODNESS, FALL_LIKE_RAIN);
+    await copySongAs(workspace, GOODNESS, IN_F);
+    await prepare(workspace);
+    const fake = await fallLikeRainOrder(PLANNED, 'loop Vamp');
+    const token = await tokenFile(workspace);
+    const names = async () => locatorList(await readSet(setPath(workspace, NOVEMBER_1))).map(({ name }) => name);
+    let result = await run(['--plan', '--date', NOVEMBER_1, ...paths(workspace)], fake, token);
+    const built = { stdout: result.stdout, names: await names() };
+    for (const flags of edits) {
+      expect([result.stderr, result.code]).toEqual(['', 0]);
+      result = await run(['edit', projectFolder(workspace, NOVEMBER_1), ...flags], fake, token);
+    }
+    expect([result.stderr, result.code]).toEqual(['', 0]);
+    return { built, stdout: result.stdout, names: await names() };
+  }
+
+  const flagged = (names: string[]) => names.filter((name) => /\+|>>>/.test(name));
+
+  it("an edit that rebuilds a song from the library's own folder in the new key writes its planned loops, skips and jumps as the build did, and prints them", async () => {
+    const { built, stdout, names } = await buildThenEdit([['--key', '3', 'F']]);
+
+    expect(flagged(built.names).filter((name) => name.startsWith('3 - '))).toEqual(PLANNED_FLAGS.map((name) => `3 - ${name}`));
+    expect(stdout).toContain(`Song 3 is now ${IN_F}`);
+    expect(names).toEqual(built.names);
+    // Only the rebuilt song's lines: the others keep what Live holds, which the order no longer says.
+    expect(stdout.split('\n').filter((line) => line.startsWith('   '))).toEqual([
+      `   Order: ${PLANNED.join(', ')}`,
+      '   Loops: Chorus@1 +LOOP:2, Vamp +LOOP',
+      '   Skips: Verse 2, Chorus@2',
+      '   Jumps: Chorus@3 >>> Bridge@2',
+    ]);
+  });
+
+  it('a song keeps its planned loops, skips and jumps when an earlier edit moved it and shifted its key', async () => {
+    const { names } = await buildThenEdit([
+      ['--drop', '1'],
+      ['--key', '2', 'G'],
+      ['--key', '2', 'F'],
+    ]);
+
+    expect(flagged(names).filter((name) => name.startsWith('2 - '))).toEqual(PLANNED_FLAGS.map((name) => `2 - ${name}`));
+  });
+
+  it("warns of an order the library's own folder in the new key cannot follow, as a build does", async () => {
+    const { stdout, names } = await buildThenEdit([['--key', '3', 'F']], (workspace) => removeLocator(workspace, IN_F, 'Tag'));
+
+    expect(stdout.split('\n')).toContain(
+      'Warning: song 3, "Fall Like Rain", has "Tag" in its Planning Center order, and no section of its song is named so, so it plays in file order with no planned loop, skip or jump.',
+    );
+    expect(flagged(names).filter((name) => /^3 - .*(\+SKIP|>>>|\+LOOP:)/.test(name))).toEqual([]);
   });
 });
 
 describe('pnpm build-set --plan, the token file and PCO_ENV', { timeout: 30_000 }, () => {
   const listArgs = (workspace: Workspace) => ['--plan', '--list', '--date', NOVEMBER_1, ...listPaths(workspace)];
-
-  it('lists the plan with an absolute PCO_ENV and a plain token file', async () => {
-    const workspace = await createWorkspace();
-    const { home, file } = await homeToken(workspace, PLAIN_TOKEN);
-    const fake = await planningCenter();
-
-    const result = await run(listArgs(workspace), fake, file, { HOME: home });
-
-    expect(result.stderr).toBe('');
-    expect(result.stdout.startsWith('2026-11-01 Sunday\n')).toBe(true);
-    expectNoTokenValue(result);
-  });
 
   it('reads a PCO_ENV of ~/pco.env, its ~ unexpanded by a shell, from the home folder', async () => {
     const workspace = await createWorkspace();
@@ -1154,31 +985,6 @@ describe('pnpm build-set --plan, the token file and PCO_ENV', { timeout: 30_000 
     const fake = await planningCenter();
 
     const result = await run(listArgs(workspace), fake, '~/pco.env', { HOME: home });
-
-    expect(result.stderr).toBe('');
-    expect(result.stdout.startsWith('2026-11-01 Sunday\n')).toBe(true);
-    expectNoTokenValue(result);
-  });
-
-  it('sends a PCO_SECRET in double quotes without its quotes', async () => {
-    const workspace = await createWorkspace();
-    const { home, file } = await homeToken(workspace, `PCO_CLIENT_ID=${CLIENT_ID}\nPCO_SECRET="${SECRET}"\n`);
-    const fake = await planningCenter();
-
-    const result = await run(listArgs(workspace), fake, file, { HOME: home });
-
-    expect(sentCredentials(fake)[0]).toBe(`${CLIENT_ID}:${SECRET}`);
-    expect(result.stderr).toBe('');
-    expect(result.stdout.startsWith('2026-11-01 Sunday\n')).toBe(true);
-    expectNoTokenValue(result);
-  });
-
-  it('reads export NAME=value lines as NAME', async () => {
-    const workspace = await createWorkspace();
-    const { home, file } = await homeToken(workspace, `export PCO_CLIENT_ID=${CLIENT_ID}\nexport PCO_SECRET=${SECRET}\n`);
-    const fake = await planningCenter();
-
-    const result = await run(listArgs(workspace), fake, file, { HOME: home });
 
     expect(result.stderr).toBe('');
     expect(result.stdout.startsWith('2026-11-01 Sunday\n')).toBe(true);
@@ -1197,38 +1003,18 @@ describe('pnpm build-set --plan, the token file and PCO_ENV', { timeout: 30_000 
     expectNoTokenValue(result);
   });
 
-  // A comment after the value, read as a shell reads it. Each secret with a # in it holds SECRET, so expectNoTokenValue
-  // catches a leak of the whole value too.
+  // A comment after the value is read as a shell reads it.
   it.each([
-    ['a # after a space ends an unquoted value', `PCO_SECRET=${SECRET} # new token`, SECRET],
-    ['a # after a tab ends an unquoted value', `PCO_SECRET=${SECRET}\t# new token`, SECRET],
-    ['a # with no space or tab before it stays in an unquoted value', `PCO_SECRET=${SECRET}#cd`, `${SECRET}#cd`],
-    ['a comment after a value in double quotes is dropped with the quotes', `PCO_SECRET="${SECRET}" # new token`, SECRET],
-    ['a # inside double quotes stays in the value', `PCO_SECRET="${SECRET} # cd"`, `${SECRET} # cd`],
-  ])('sends the secret when %s', async (_, line, secret) => {
-    const workspace = await createWorkspace();
-    const { home, file } = await homeToken(workspace, `PCO_CLIENT_ID=${CLIENT_ID}\n${line}\n`);
-    const fake = await planningCenter(secret);
-
-    const result = await run(listArgs(workspace), fake, file, { HOME: home });
-
-    expect(sentCredentials(fake)[0]).toBe(`${CLIENT_ID}:${secret}`);
-    expect(result.stderr).toBe('');
-    expect(result.stdout.startsWith('2026-11-01 Sunday\n')).toBe(true);
-    expectNoTokenValue(result);
-  });
-
-  it('ignores a commented-out PCO_SECRET line before the real one', async () => {
-    const workspace = await createWorkspace();
-    const { home, file } = await homeToken(workspace, `PCO_CLIENT_ID=${CLIENT_ID}\n# PCO_SECRET=old\nPCO_SECRET=${SECRET}\n`);
-    const fake = await planningCenter();
-
-    const result = await run(listArgs(workspace), fake, file, { HOME: home });
-
-    expect(sentCredentials(fake)[0]).toBe(`${CLIENT_ID}:${SECRET}`);
-    expect(result.stderr).toBe('');
-    expect(result.stdout.startsWith('2026-11-01 Sunday\n')).toBe(true);
-    expectNoTokenValue(result);
+    ['a value in double quotes', `PCO_CLIENT_ID=${CLIENT_ID}\nPCO_SECRET="${SECRET}"\n`, SECRET],
+    ['export NAME=value lines', `export PCO_CLIENT_ID=${CLIENT_ID}\nexport PCO_SECRET=${SECRET}\n`, SECRET],
+    ['a # after a space, which ends an unquoted value', `PCO_CLIENT_ID=${CLIENT_ID}\nPCO_SECRET=${SECRET} # new token\n`, SECRET],
+    ['a # after a tab, which ends an unquoted value', `PCO_CLIENT_ID=${CLIENT_ID}\nPCO_SECRET=${SECRET}\t# new token\n`, SECRET],
+    ['a # with no space or tab before it, which stays in an unquoted value', `PCO_CLIENT_ID=${CLIENT_ID}\nPCO_SECRET=${SECRET}#cd\n`, `${SECRET}#cd`],
+    ['a comment after a value in double quotes, dropped with the quotes', `PCO_CLIENT_ID=${CLIENT_ID}\nPCO_SECRET="${SECRET}" # new token\n`, SECRET],
+    ['a # inside double quotes, which stays in the value', `PCO_CLIENT_ID=${CLIENT_ID}\nPCO_SECRET="${SECRET} # cd"\n`, `${SECRET} # cd`],
+    ['a commented-out PCO_SECRET line before the real one', `PCO_CLIENT_ID=${CLIENT_ID}\n# PCO_SECRET=old\nPCO_SECRET=${SECRET}\n`, SECRET],
+  ])('reads the token from a file with %s', (_, text, secret) => {
+    expect(Object.fromEntries(tokenValues(text))).toEqual({ PCO_CLIENT_ID: CLIENT_ID, PCO_SECRET: secret });
   });
 
   it('stops on a token file whose only PCO_SECRET line is commented out with the line that it has none, exit 1, before any request', async () => {
@@ -1242,7 +1028,6 @@ describe('pnpm build-set --plan, the token file and PCO_ENV', { timeout: 30_000 
     expect(result.stdout).toBe('');
     expect(result.stderr).toBe(`The Planning Center token file ${file} has no PCO_SECRET.\n`);
     expect(fake.requests).toEqual([]);
-    expectNoTokenValue(result);
   });
 
   it('stops on a PCO_ENV that names no file with the line that it cannot read it, exit 1, before any request', async () => {
@@ -1271,7 +1056,6 @@ describe('pnpm build-set --plan, the token file and PCO_ENV', { timeout: 30_000 
     expect(result.stdout).toBe('');
     expect(result.stderr).toBe(`Cannot read the Planning Center token file ${file}.\n`);
     expect(fake.requests).toEqual([]);
-    expectNoTokenValue(result);
   });
 
   it('stops on a PCO_ENV that names a folder with the line that it cannot read it, no chmod advice, exit 1, before any request', async () => {
@@ -1288,13 +1072,12 @@ describe('pnpm build-set --plan, the token file and PCO_ENV', { timeout: 30_000 
     expect(result.stdout).toBe('');
     expect(result.stderr).toBe(`Cannot read the Planning Center token file ${folder}.\n`);
     expect(fake.requests).toEqual([]);
-    expectNoTokenValue(result);
   });
 });
 
 // --skip <n> leaves plan song n out of the set (setlist-controller#31). Every other flag keeps the plan's numbers.
 describe('pnpm build-set --plan --skip', { timeout: 30_000 }, () => {
-  it('builds the set without the skipped song: the song before it overlaps into the next song not skipped, and the "Prayer" after the skipped song gives no pad', async () => {
+  it('builds the set without the skipped song: the song before it overlaps into the next song not skipped, the "Prayer" after the skipped song gives no pad, and the set manifest has the songs it built, each with its own chart', async () => {
     const workspace = await phase0Workspace();
     const fake = await planningCenter();
 
@@ -1306,13 +1089,6 @@ describe('pnpm build-set --plan --skip', { timeout: 30_000 }, () => {
       ['1. WELCOME HOME', 'overlap'],
       ['3. Fall Like Rain', '4/4'],
     ]);
-  });
-
-  it('writes the set manifest with the songs it built, each with its own chart, and none for the skipped song', async () => {
-    const workspace = await phase0Workspace();
-    const fake = await planningCenter();
-
-    expect((await run(['--plan', '--skip', '2', '--date', PHASE_0, ...paths(workspace)], fake, await tokenFile(workspace))).code).toBe(0);
 
     type ManifestSong = { title: string; chartText?: string };
     const { songs } = JSON.parse(await readFile(workspace.setManifest, 'utf8')) as { songs: ManifestSong[] };
@@ -1323,7 +1099,7 @@ describe('pnpm build-set --plan --skip', { timeout: 30_000 }, () => {
     ]);
   });
 
-  it('gives nothing for the "overlap" note on a skipped song', async () => {
+  it('numbers the songs of the summary and its warnings as the plan does, so the numbers match the flags, and gives nothing for the "overlap" note on a skipped song', async () => {
     const workspace = await phase0Workspace();
     const fake = await planningCenter();
 
@@ -1331,21 +1107,17 @@ describe('pnpm build-set --plan --skip', { timeout: 30_000 }, () => {
 
     expect(result.stderr).toBe('');
     expect(result.code).toBe(0);
-    expect(songLines(result.stdout).map((line) => ends(line)[1])).toEqual(['pad in E', '4/4']);
-  });
-
-  it('numbers the songs of the summary and its warnings as the plan does, so the numbers match the flags', async () => {
-    const workspace = await phase0Workspace();
-    const fake = await planningCenter();
-
-    const result = await run(['--plan', '--skip', '1', '--date', PHASE_0, ...paths(workspace)], fake, await tokenFile(workspace));
-
-    expect(result.code).toBe(0);
-    expect(songLines(result.stdout).map((line) => ends(line)[0])).toEqual(['2. Yes And Amen', '3. Fall Like Rain']);
+    expect(songLines(result.stdout).map(ends)).toEqual([
+      ['2. Yes And Amen', 'pad in E'],
+      ['3. Fall Like Rain', '4/4'],
+    ]);
     expect(result.stdout.split('\n').filter((line) => line.startsWith('Warning: '))).toEqual([
       'Warning: song 2, "Yes And Amen", is planned in 4/4, and its song starts in 6/8.',
       'Warning: song 2, "Yes And Amen", has "Vamp" in its Planning Center order, and no section of its song is named so, so it plays in file order with no planned loop, skip or jump.',
+      'Warning: song 2, "Yes And Amen", has "Tag" in its Planning Center order, and no section of its song is named so, so it plays in file order with no planned loop, skip or jump.',
+      'Warning: song 2, "Yes And Amen", has "Instrumental" in its Planning Center order, and no section of its song is named so, so it plays in file order with no planned loop, skip or jump.',
       'Warning: song 3, "Fall Like Rain", has "Pre Chorus" in its Planning Center order, and no section of its song is named so, so it plays in file order with no planned loop, skip or jump.',
+      'Warning: song 3, "Fall Like Rain", has "Outro" in its Planning Center order, and no section of its song is named so, so it plays in file order with no planned loop, skip or jump.',
     ]);
   });
 

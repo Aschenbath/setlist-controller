@@ -1,13 +1,14 @@
-import { existsSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parseArgs, type ParseArgsOptionsConfig } from 'node:util';
-import { APP_SUPPORT } from '../server/app-support.ts';
+import { LIGHTS_PICKS_FILE } from '../server/lights-picks.ts';
 import { SET_MANIFEST_FILE } from '../shared/set-manifest.ts';
 import { DEV_CONNECTIONS_FILE, PRODUCTION_CONNECTIONS_FILE } from '../shared/setup.ts';
 import { valueOf } from './als.ts';
-import { buildSet, setFolder, setName, setProblems, type SongOrder, type SongSummary, type StemMap, type SummaryTransition, type Transition } from './build-set.ts';
+import { buildSet, checkSet, overlapName, readMatch, setFolder, setName, type OrderSummary, type SongOrders, type SongSummary, type SummaryTransition, type Transition } from './build-set.ts';
 import { editSet, EDIT_USAGE, LIGHTS_UNRECORDED, type EditAction, type ShiftDirection } from './edit-set.ts';
 import { matchSongs, TEMPLATE_FOLDER } from './library.ts';
 import { EOS_LIMITS, type EosLimits } from './eos.ts';
@@ -18,32 +19,28 @@ import { isKey, KEY_GRAMMAR } from './pads.ts';
 import { pickFolders, planFolders, type FolderPick } from './plan-folders.ts';
 import { existingSetLine, listingHasProblems, planListing } from './plan-list.ts';
 import { connect, readPlan, type Plan, type PlanSong } from './plan-reader.ts';
-import type { OrderWarning } from './plan-order.ts';
-import { chartWarnings, headingWarnings, locatorNames, planWarnings, startingMeter } from './plan-warnings.ts';
+import { orderLines, orderWarnings } from './order-lines.ts';
+import { chartWarnings, headingWarnings, planWarnings, songFacts } from './plan-warnings.ts';
 import { keptPositions, lastKept, NO_SKIPS, transitionsWithFlags, type FlagTransition, type Skipped, type TransitionSource } from './plan-transitions.ts';
-import { DEFAULT_STEM_MAP_PATH, readRecipe, readStemMapFile, updateRecipe } from './recipe.ts';
+import { DEFAULT_STEM_MAP_PATH, oneLine, readRecipe, readStemMapFile, updateRecipe } from './recipe.ts';
 import { defaultSetDate, isDate } from './set-date.ts';
-import { buildManifest, writeSetManifest } from './set-manifest.ts';
+import { buildManifest, writeJsonAtomic } from './set-manifest.ts';
 import { leftOutNote, skeletonLines, songSkeleton } from './skeleton.ts';
-import { readSong } from './song.ts';
 import { listSongs, songLine } from './song-list.ts';
 import { makeWeeklyShow, noTemplateLine, weeklyShowLines } from './weekly-show.ts';
 
-// `pnpm build-set`: builds the Sunday set from the song library, the songs end to end in the order named. A
-// thin wrapper over buildSet, which holds every rule; the command works out the default date and prints the
-// summary or the problems. After a set is built, it makes that Sunday's weekly show file for the lights, by the rules
-// of weekly-show.ts. Its lights mode, --lights, builds nothing: it runs the lights step of lights.ts for a set already
-// built, and prints its lines or its one problem.
+// `pnpm build-set`: every mode of the command, a build, --list, --plan --list, --skeleton, --lights and `edit`. It
+// reads the flags, works out the default date and paths, and prints what the modules it calls give, with the exit code.
 
 const USAGE = `Usage:
-  pnpm build-set <song> [<song> ...] [--overlap <n> ...] [--gap <n> ...] [--pad <n>[=<key>] ...] [--pads <folder>] [--date YYYY-MM-DD] [--replace <set folder>] [--library <folder>] [--template <set.als>] [--output-root <folder>] [--set-manifest <path>] [--show-folder <folder>]
-  pnpm build-set --plan [--service-type <name or id>] [--plan-id <id>] [--skip <n> ...] [--overlap <n> ...] [--gap <n> ...] [--pad <n>[=<key>] ...] [--pads <folder>] [--date YYYY-MM-DD] [--replace <set folder>] [--library <folder>] [--template <set.als>] [--output-root <folder>] [--set-manifest <path>] [--show-folder <folder>]
+  pnpm build-set <song> [<song> ...] [--overlap <n>[=<section>] ...] [--gap <n> ...] [--pad <n>[=<key>] ...] [--pads <folder>] [--date YYYY-MM-DD] [--replace <set folder>] [--library <folder>] [--template <set.als>] [--output-root <folder>] [--set-manifest <path>] [--show-folder <folder>]
+  pnpm build-set --plan [--service-type <name or id>] [--plan-id <id>] [--skip <n> ...] [--overlap <n>[=<section>] ...] [--gap <n> ...] [--pad <n>[=<key>] ...] [--pads <folder>] [--date YYYY-MM-DD] [--replace <set folder>] [--library <folder>] [--template <set.als>] [--output-root <folder>] [--set-manifest <path>] [--show-folder <folder>]
   pnpm build-set --list [--library <folder>] [--pads <folder>] [--date YYYY-MM-DD] [--replace <set folder>] [--output-root <folder>]
-  pnpm build-set --plan --list [--service-type <name or id>] [--plan-id <id>] [--skip <n> ...] [--overlap <n> ...] [--gap <n> ...] [--pad <n>[=<key>] ...] [--pads <folder>] [--date YYYY-MM-DD] [--replace <set folder>] [--library <folder>] [--template <set.als>] [--output-root <folder>]
+  pnpm build-set --plan --list [--service-type <name or id>] [--plan-id <id>] [--skip <n> ...] [--overlap <n>[=<section>] ...] [--gap <n> ...] [--pad <n>[=<key>] ...] [--pads <folder>] [--date YYYY-MM-DD] [--replace <set folder>] [--library <folder>] [--template <set.als>] [--output-root <folder>]
   pnpm build-set --skeleton <song> [<song> ...] [--library <folder>] [--pads <folder>]
   pnpm build-set --plan --skeleton [--service-type <name or id>] [--plan-id <id>] [--skip <n> ...] [--date YYYY-MM-DD] [--library <folder>] [--pads <folder>]
   pnpm build-set --lights [--date YYYY-MM-DD] [--output-root <folder>] [--show-folder <folder>] [--connections-config <path> | --dev] [--playlist <name>]
-  pnpm build-set edit [<set folder>] [--date YYYY-MM-DD] [--output-root <folder>] (--swap <song> <replacement> | --add <song> [--at <pos>] | --drop <song> | --key <song> <new key> [--up | --down])
+  pnpm build-set edit [<set folder>] [--date YYYY-MM-DD] [--output-root <folder>] (--swap <song> <replacement> | --add <song> [--at <pos>] | --drop <song> | --key <song> <new key> [--up | --down] | --cues)
 
 Name the songs in service order. A song is any part of its folder name in the library, in any letter case, that
 names that one folder: "grace" for "This Is Amazing Grace-The Ascension-D-98.00bpm". A song's whole folder name, in
@@ -72,8 +69,9 @@ with @n for the nth section of a name, as in Chorus >>> Bridge@2. The library's 
 song the summary prints Order: and Loops: lines, the order as Planning Center holds it and the loops the build wrote,
 and Skips: and Jumps: lines for the skips and jumps it wrote, and after the songs it warns of an order entry no section
 of the song is named, when the song plays in file order with no planned loop, skip or jump, of an order its locators
-cannot follow, when the song keeps its loops and plays in file order with no skip or jump, and of a loop note that
-names no section the song plays. A song with no order in Planning Center plays in file order.
+cannot follow, when the song keeps its loops and plays in file order with no skip or jump, of a loop note that
+names no section the song plays, and of an order that leaves out the first section of a song with no Count Off, when it
+plays in file order with no skip or jump. A song with no order in Planning Center plays in file order.
 --service-type names the plan's service type by its name or its id, and defaults to Service. --plan-id names the plan
 by its id when the service type has more than one plan on the date. --skip n leaves plan song n out of the set, as a
 song the band plays with no track: it gets no folder, no warning, no chart and no transition, and the song before it
@@ -98,6 +96,10 @@ its folder name writes, or the plan's meter from the meter the song starts in. A
 click and guide stop. Its other stems ring on and fade out over the first 2 bars of the next song's Intro, the first
 section after its Count Off, and a stem that ends before then keeps its own end. n counts the songs from 1. Give it
 once for each song to overlap.
+--overlap n=<section> starts the overlap on that section of song n in place of its Ending: --overlap 1=Vamp. A section is
+named as its locator is, in any letter case, and with @ and a number when the song has more than one of that name:
+--overlap 1=Vamp@2 starts on the second Vamp. The set drops that section's locator and every later one of song n, and the
+song's audio from there on rings on under the next song's Count Off as it does from an Ending.
 --pad n puts a pad after song n: the pad file in the next song's key plays on the template's PAD track from song n's
 Ending, under its last bars, through a 60-second Pad section after its audio ends, with the click at the next song's
 tempo, in whole bars, and the next song's Count Off starts at its end. The pad comes in with the file's own swell,
@@ -174,19 +176,22 @@ is not near black, when the most saturated of those areas is under 5% saturation
 a slide with no background are, when ProPresenter refuses it, or when it cannot be read. ProPresenter gives the
 placeholder for a picture it has not drawn yet, so the mode asks for a picture it did not get again, once a second, up
 to 5 times, and takes the first it gets. A song that still has no picture, and a song with no presentation or playlist
-item of its name in the playlist, keeps the template's colour: on each colour channel the colour its song cue had,
-recorded into the cue so the colour of the song before it does not track into it. Each song cue's label becomes its
-song's title, as the set holds it, and its colour channels take the song's colour, recorded into the cue with Record
-Only, and into each cue of its chain, which keeps its label. For a song that keeps the template's colour, each cue of
-its chain keeps the colour it had. Each cue no chain holds that stands straight after one of a song's cues gets the
-colour it had recorded back into it, since a colour tracks into the cues after it, so a cue no chain reaches keeps the
-template's colour. Then the show is saved, as Shift and Update save it at the keypad. It prints one line per song, its
-number, its title, its cue, and its colour as hue and as red, green and blue with the background file the colour came
-from, or template colour and why; then one line for each cue of a chain, with the song it belongs to; then one line for
-each cue it copied, with the cue it is a copy of, and one more when a follow or a hang was taken off the copy; then one
-warning line for each colour channel at intensity 0 in a song cue, where the colour will not show; then, with a Mac
-with a name, Eos on <name> at <host>:<port> saved the show:, naming the Mac whose
-ETCnomad saved it; and last the path of the show file the save made. A warning never stops the run. It sets no intensity and no channel but the colour channels.
+item of its name in the playlist, keeps the template's colour: on each colour channel the colour its song cue had in the
+template, recorded into the cue so the colour of the song before it does not track into it. The first run on a weekly
+show file keeps that colour in the set's recipe, so a later run gives it back to a cue that has since held another
+song's colour. When the recipe has none, the cue keeps the colour it holds, and the song's line says that the template's
+is not known. Each song cue's label becomes its song's title, as the set holds it, and its colour channels take the
+song's colour, recorded into the cue with Record Only, and into each cue of its chain, which keeps its label. For a song
+that keeps the template's colour, each cue of its chain keeps its own by the same rule. Each cue no chain holds that
+stands straight after one of a song's cues gets the colour it had recorded back into it, since a colour tracks into the
+cues after it, so a cue no chain reaches keeps the template's colour. Then the show is saved, as Shift and Update save
+it at the keypad. It prints one line per song, its number, its title, its cue, and its colour as hue and as red, green
+and blue with the background file the colour came from, or template colour, or colour kept, the template's is not known,
+and why; then one line for each cue of a chain, with the song it belongs to; then one line for each cue it copied, with
+the cue it is a copy of, and one more when a follow or a hang was taken off the copy; then one warning line for each
+colour channel at intensity 0 in a song cue, where the colour will not show; then, with a Mac with a name, Eos on <name>
+at <host>:<port> saved the show:, naming the Mac whose ETCnomad saved it; and last the path of the show file the save
+made. A warning never stops the run. It sets no intensity and no channel but the colour channels.
 When the lights step is not done, one line on stderr says why, exit 1. Nothing is written to Eos with no set built for
 the date, a connections config that names no Eos or no ProPresenter, Eos or ProPresenter not answering, another show
 open in Eos, a command line that does not read LIVE, no cue for song 1 or for a song before one that has a cue, a chain
@@ -213,7 +218,9 @@ and --output-root.
 line with its key in the plan, or "no key", its folder or the problem that leaves it none, and the transition after
 it with where it comes from (the default, the plan, or the flag that gives it) or its problem, or, for a song --skip
 leaves out, "skipped, from --skip <n>" in place of its folder and transition, then each item that is
-no song, from the first song on, with what it does to the set, then the warnings. When the set folder for the date
+no song, from the first song on, with what it does to the set, then the warnings. When no song, song change or check
+of the build has a problem, the Order:, Loops:, Skips: and Jumps: lines a build prints under each song print here too,
+and the order warnings with the others. When the set folder for the date
 already exists under the output root, a last line says so: "<folder> already exists. The build stops on it unless
 --replace "<folder>" replaces it.", or with --replace, "<folder> already exists, and --replace replaces it." That line
 never sets exit 1. It exits 1 when a song or a song change has a problem. When none has, it runs the build's own
@@ -230,17 +237,8 @@ exit 1. A song that has no folder, cannot be read or has no locators prints its 
 exit 1. A plan song --skip leaves out has no skeleton and no problem. --skeleton takes no flag but --library and
 --pads, and --plan --skeleton adds --date, --service-type, --plan-id and --skip.`;
 
-function usage(problem: string): never {
-  console.error(`${problem}\n\n${USAGE}`);
-  process.exit(2);
-}
-
-// The command's flags. --list takes only those of LIST_OPTIONS beside it, and --plan --list only those of
-// PLAN_LIST_OPTIONS; every other one is a build's alone. Both take --date, --output-root and --replace, so they look for
-// the set folder the build would write and say whether --replace, which names that set folder, replaces it.
-// --show-folder is a build's and the lights mode's, and comes after every flag before it, as --lights,
-// --connections-config, --playlist and --dev come last, so each mode's "takes only" line still names the same flag for every
-// command it stopped before (the first in this order). --lights takes only those of LIGHTS_OPTIONS beside it.
+// The order matters: a mode's "takes only" line names the first flag here that the mode does not take. A new flag goes
+// last, so a command that was stopped before is still stopped on the same flag.
 const OPTIONS = {
   overlap: { type: 'string', multiple: true },
   pad: { type: 'string', multiple: true },
@@ -264,50 +262,87 @@ const OPTIONS = {
   playlist: { type: 'string' },
   dev: { type: 'boolean' },
 } satisfies ParseArgsOptionsConfig;
+// A listing and a skeleton write nothing, so none of them takes --set-manifest or --show-folder.
 const LIST_OPTIONS: string[] = ['list', 'library', 'pads', 'date', 'replace', 'output-root'];
-// The flags --plan --list takes: --list's, the plan's own, the transition flags, whose plan it lists, --template,
-// which it checks the songs against as the build does, and --output-root and --replace, so it looks for the set folder
-// the build would write and says whether --replace replaces it.
 const PLAN_LIST_OPTIONS: string[] = ['list', 'plan', 'library', 'pads', 'template', 'date', 'service-type', 'plan-id', 'skip', 'overlap', 'pad', 'gap', 'replace', 'output-root'];
-// The flags --skeleton takes, and --plan --skeleton: it reads the songs' locators only and writes nothing, so it takes
-// the flags that find the songs, and none of a build's.
 const SKELETON_OPTIONS: string[] = ['skeleton', 'library', 'pads'];
 const PLAN_SKELETON_OPTIONS: string[] = ['skeleton', 'plan', 'library', 'pads', 'date', 'service-type', 'plan-id', 'skip'];
-// The flags --lights takes: it reads the set built for the date under the output root and builds none, so it takes the
-// two that find that set, the show folder, the connections config that names Eos and ProPresenter or --dev for the Dev
-// one, and the playlist to take the songs' colours from when the date does not name one.
 const LIGHTS_OPTIONS: string[] = ['lights', 'date', 'output-root', 'show-folder', 'connections-config', 'dev', 'playlist'];
 
-function editUsage(problem: string): never {
-  console.error(`${problem}\n\n${EDIT_USAGE}`);
-  process.exit(2);
-}
+class UsageExit extends Error {}
 
-const isEdit = process.argv[2] === 'edit';
-let parsed;
-try {
-  parsed = parseArgs({ args: isEdit ? [] : process.argv.slice(2), allowPositionals: true, options: OPTIONS });
-} catch (error) {
-  usage(error instanceof Error ? error.message : String(error));
-}
-const { values, positionals } = parsed;
-const from = (process.env.npm_lifecycle_event === 'build-set' && process.env.INIT_CWD) || process.cwd();
-const library = resolve(from, values.library ?? join(homedir(), 'Music/MultiTracks'));
-const padsPath = values.pads === undefined ? undefined : resolve(from, values.pads);
+export type BuildSetCliOptions = {
+  cwd?: string;
+  env?: NodeJS.ProcessEnv;
+  lightsConfigPath?: string;
+  stemMapPath?: string;
+  onStdout?: (line: string) => void;
+  onStderr?: (line: string) => void;
+};
 
-if (isEdit) {
-  await edit(process.argv.slice(3));
-} else if (values.skeleton === true) {
-  await skeleton();
-} else if (values.list === true && values.plan === true) {
-  await planList();
-} else if (values.list === true) {
-  await list();
-} else if (values.lights === true) {
-  await lights();
-} else {
-  await build();
-}
+export type BuildSetCliResult = { code: number; stdout: string; stderr: string };
+
+export async function runBuildSetCli(argv: string[], options: BuildSetCliOptions = {}): Promise<BuildSetCliResult> {
+  let code = 0;
+  let stdout = '';
+  let stderr = '';
+  const out = (line: string) => {
+    if (options.onStdout) options.onStdout(line);
+    else stdout += `${line}\n`;
+  };
+  const err = (line: string) => {
+    if (options.onStderr) options.onStderr(line);
+    else stderr += `${line}\n`;
+  };
+  const env = options.env ?? process.env;
+  const home = env.HOME || homedir();
+  const appSupport = join(home, 'Library', 'Application Support', 'setlist-controller');
+  const lightsConfigPath = options.lightsConfigPath;
+  const stemMapPath = options.stemMapPath ?? DEFAULT_STEM_MAP_PATH;
+
+  function usage(problem: string): never {
+    err(`${problem}\n\n${USAGE}`);
+    throw new UsageExit();
+  }
+
+  function editUsage(problem: string): never {
+    err(`${problem}\n\n${EDIT_USAGE}`);
+    throw new UsageExit();
+  }
+
+  const isEdit = argv[0] === 'edit';
+  let parsed;
+  try {
+    parsed = parseArgs({ args: isEdit ? [] : argv, allowPositionals: true, options: OPTIONS });
+  } catch (error) {
+    err(`${error instanceof Error ? error.message : String(error)}\n\n${USAGE}`);
+    return { code: 2, stdout, stderr };
+  }
+  const { values, positionals } = parsed;
+  const from = options.cwd ?? ((env.npm_lifecycle_event === 'build-set' && env.INIT_CWD) || process.cwd());
+  const library = resolve(from, values.library ?? join(home, 'Music/MultiTracks'));
+  const padsPath = values.pads === undefined ? undefined : resolve(from, values.pads);
+
+  try {
+    if (isEdit) {
+      await edit(argv.slice(1));
+    } else if (values.skeleton === true) {
+      await skeleton();
+    } else if (values.list === true && values.plan === true) {
+      await planList();
+    } else if (values.list === true) {
+      await list();
+    } else if (values.lights === true) {
+      await lights();
+    } else {
+      await build();
+    }
+  } catch (error) {
+    if (error instanceof UsageExit) return { code: 2, stdout, stderr };
+    throw error;
+  }
+  return { code, stdout, stderr };
+
 
 async function edit(args: string[]): Promise<void> {
   const { folder, action } = await parseEditArgs(args);
@@ -319,26 +354,17 @@ async function edit(args: string[]): Promise<void> {
       limits: eosLimits(),
       proPresenterTimeoutMs: proPresenterTimeout(),
       proPresenterAgainMs: proPresenterAgain(),
+      lightsPicks: join(appSupport, LIGHTS_PICKS_FILE),
+      lightsConfigPath,
     });
   } catch (error) {
-    console.error(error instanceof Error ? error.message : String(error));
-    process.exitCode = 1;
-    return;
+    return fail([error instanceof Error ? error.message : String(error)]);
   }
-  if (!result.ok) {
-    fail(result.problems);
-    return;
-  }
-  console.log(summary(result.date, result.songs, result.warnings, result.setPath));
-  for (const line of result.lightsLines) console.log(line);
-  if (result.manifestProblem !== undefined) {
-    console.error(result.manifestProblem);
-    process.exitCode = 1;
-  }
-  if (result.lightsProblem !== undefined) {
-    console.error(result.lightsProblem);
-    process.exitCode = 1;
-  }
+  if (!result.ok) return fail(result.problems);
+  out(summary(result.date, result.songs, result.warnings, result.setPath));
+  for (const line of result.lightsLines) out(line);
+  if (result.manifestProblem !== undefined) fail([result.manifestProblem]);
+  if (result.lightsProblem !== undefined) fail([result.lightsProblem]);
 }
 
 async function parseEditArgs(args: string[]): Promise<{ folder: string; action: EditAction }> {
@@ -351,7 +377,7 @@ async function parseEditArgs(args: string[]): Promise<{ folder: string; action: 
   let directions = 0;
 
   const setAction = (next: EditAction) => {
-    if (action !== undefined) editUsage('Give one edit action per command: --swap, --add, --drop, or --key.');
+    if (action !== undefined) editUsage('Give one edit action per command: --swap, --add, --drop, --key, or --cues.');
     action = next;
   };
 
@@ -380,6 +406,8 @@ async function parseEditArgs(args: string[]): Promise<{ folder: string; action: 
       if (!isKey(key)) editUsage(`--key ${song} ${key}: "${key}" is not a key. ${KEY_GRAMMAR}`);
       setAction({ kind: 'key', song, key });
       i += 2;
+    } else if (token === '--cues') {
+      setAction({ kind: 'cues' });
     } else if (token === '--up' || token === '--down') {
       direction = token === '--up' ? 'up' : 'down';
       directions += 1;
@@ -407,7 +435,7 @@ async function parseEditArgs(args: string[]): Promise<{ folder: string; action: 
     }
   }
 
-  if (action === undefined) editUsage('Give one edit action: --swap <song> <replacement>, --add <song> [--at <pos>], --drop <song>, or --key <song> <new key>.');
+  if (action === undefined) editUsage('Give one edit action: --swap <song> <replacement>, --add <song> [--at <pos>], --drop <song>, --key <song> <new key>, or --cues.');
   if (directions > 1) editUsage('Give --up or --down, not both.');
   if (direction !== undefined) {
     if (action.kind !== 'key') editUsage('--up and --down can only be used with --key.');
@@ -429,7 +457,7 @@ async function parseEditArgs(args: string[]): Promise<{ folder: string; action: 
     const info = await stat(resolved).catch(() => undefined);
     folder = info?.isFile() && resolved.endsWith('.als') ? dirname(resolved) : resolved;
   } else {
-    const root = resolve(from, editOutputRoot ?? join(homedir(), 'Music/Ableton/Sets'));
+    const root = resolve(from, editOutputRoot ?? join(home, 'Music/Ableton/Sets'));
     folder = setFolder(root, date ?? defaultSetDate(new Date()));
   }
 
@@ -463,8 +491,11 @@ async function lights(): Promise<void> {
     proPresenterAgainMs: proPresenterAgain(),
     playlist: values.playlist,
     previousTitles: recorded.ok ? recorded.recipe.lights?.labelled : undefined,
+    templateColours: recorded.ok ? recorded.recipe.lights?.templateColours : undefined,
+    lightsPicks: join(appSupport, LIGHTS_PICKS_FILE),
+    lightsConfigPath,
   });
-  for (const line of run.lines) console.log(line);
+  for (const line of run.lines) out(line);
   if (run.problem !== undefined) {
     fail([run.problem]);
   } else {
@@ -475,18 +506,13 @@ async function lights(): Promise<void> {
         connectionsConfig: connConfig,
         ...(values.playlist === undefined ? {} : { playlist: values.playlist }),
         labelled: run.labelled,
+        templateColours: run.templateColours,
       },
-    })).catch((error: unknown) => {
-      console.error(`${LIGHTS_UNRECORDED} ${oneLine(error)}`);
-      process.exitCode = 1;
-    });
+    })).catch((error: unknown) => fail([`${LIGHTS_UNRECORDED} ${oneLine(error)}`]));
   }
 }
 
-// Each song folder's line, or the library's problem alone with exit 1. After the song lines, when the set folder for the
-// date already exists under the build's output root (outputRoot), a last line says so and whether --replace replaces
-// it; that line never sets exit 1. A song name, or a flag only a build takes (the first in parseArgs option order), then
-// a date that is not one, then a --replace that names another set folder (replaces), is a usage problem.
+// The line on a set folder that already exists is no problem, so it never sets exit 1.
 async function list(): Promise<void> {
   const [name] = positionals;
   if (name !== undefined) usage(`--list lists the library's songs and takes no song name, not "${name}".`);
@@ -497,25 +523,17 @@ async function list(): Promise<void> {
   const replace = replaces(date);
   const listing = await listSongs({ library, pads: padsPath });
   if (listing.ok) {
-    for (const song of listing.songs) console.log(songLine(song));
+    for (const song of listing.songs) out(songLine(song));
     const found = existingSet(date, replace);
-    if (found !== undefined) console.log(existingSetLine(found));
+    if (found !== undefined) out(existingSetLine(found));
   } else {
-    console.error(listing.problem);
-    process.exitCode = 1;
+    fail([listing.problem]);
   }
 }
 
-// What the plan resolves to, listed (planListing) with its warnings, the BPM and meter ones then the chart ones, and
-// nothing written, exit 1 when a song has a folder problem or a song
-// change a transition problem. With neither, the build's own checks (setProblems) run on the songs' folders with the
-// template, stem map, transitions and pads folder the build would use, and each problem they find, or the one line a
-// stem map or template that cannot be read gives, is printed on stderr after the listing, exit 1. The listing looks for
-// the set folder for the date under the build's output root (outputRoot), and when it exists, its last line says so and
-// whether --replace replaces it. That line never sets exit 1, and it prints with a listing that has problems too. A song
-// name, a flag --plan --list does not take (the first in parseArgs option order), an empty --plan-id, then a date that is
-// not one, then a --replace that names another set folder (replaces), is a usage problem before any request. A token, plan or library problem, which leaves nothing to list, is
-// printed alone, exit 1, with no line about the set folder.
+// Writes nothing. A token, plan or library problem leaves nothing to list, so it is printed alone. The build's own
+// checks run only when no song and no song change has a problem of its own, and their problems print on stderr after
+// the listing. The line on a set folder that already exists never sets exit 1.
 async function planList(): Promise<void> {
   const [named] = positionals;
   if (named !== undefined) usage(`--plan takes the songs from the plan, not "${named}".`);
@@ -532,32 +550,37 @@ async function planList(): Promise<void> {
   if (!picked.ok) return fail([picked.problem]);
   const { picks } = picked;
   const folders = picks.map((pick) => (pick?.ok === true ? pick.folder : undefined));
-  const meters = await Promise.all(folders.map((folder) => (folder === undefined ? undefined : startingMeter(library, folder))));
-  const locators = await Promise.all(folders.map((folder) => (folder === undefined ? undefined : locatorNames(library, folder))));
-  const warnings = [...planWarnings(plan.songs, folders, meters), ...chartWarnings(plan.songs, skipped), ...headingWarnings(plan.songs, locators, skipped)];
-  for (const line of planListing({ date, plan, picks, skipped, transitions, problems, sources, warnings, existingSet: existingSet(date, replace) })) console.log(line);
-  if (listingHasProblems({ picks, problems })) {
-    process.exitCode = 1;
-    return;
-  }
+  const read = await Promise.all(folders.map((folder) => (folder === undefined ? undefined : songFacts(library, folder))));
+  // The songs the set would hold, and their plan numbers. The checks run before the listing prints, since the lines of
+  // each song's order come from them, and their problems print after it.
+  const numbers = keptPositions(plan.songs.length, skipped);
+  const kept = numbers.map((number) => plan.songs[number - 1]).filter((song) => song !== undefined);
+  const listed = !listingHasProblems({ picks, problems });
+  const checked = listed ? await planChecks(folders.filter((folder) => folder !== undefined), setTransitions(transitions, numbers), numbers, songOrders(kept)) : { problems: [], orders: [] };
+  const warnings = [
+    ...planWarnings(plan.songs, folders, read.map((song) => song?.meter)),
+    ...orderWarnings(kept, checked.orders, numbers),
+    ...chartWarnings(plan.songs, skipped),
+    ...headingWarnings(plan.songs, read.map((song) => song?.locators), skipped),
+  ];
+  const orders = new Map(checked.orders.map((order, index) => [numbers[index] ?? index + 1, order]));
+  for (const line of planListing({ date, plan, picks, skipped, transitions, problems, sources, orders, warnings, existingSet: existingSet(date, replace) })) out(line);
+  if (!listed) code = 1;
+  if (checked.problems.length > 0) fail(checked.problems);
+}
+
+// The build's own checks (checkSet) on the listing's songs, or the one line a stem map or template that cannot be read
+// gives, as a problem.
+async function planChecks(songs: string[], transitions: Partial<Record<number, Transition>>, numbers: number[], orders: SongOrders): Promise<{ problems: string[]; orders: OrderSummary[] }> {
   try {
-    const stemMap = await stemMapFile();
-    const songs = folders.filter((folder) => folder !== undefined);
-    const numbers = keptPositions(plan.songs.length, skipped);
-    const found = await setProblems({ library, template: templatePath(), stemMap, songs, transitions: setTransitions(transitions, numbers), pads: padsPath, numbers });
-    if (found.length > 0) fail(found);
+    return await checkSet({ library, template: templatePath(), stemMap: await readStemMapFile(stemMapPath), songs, transitions, pads: padsPath, numbers, orders });
   } catch (error) {
-    fail([error instanceof Error ? error.message : String(error)]);
+    return { problems: [error instanceof Error ? error.message : String(error)], orders: [] };
   }
 }
 
-// The chart skeleton of each song named, or of each plan song with --plan, in that order, on stdout, and nothing written.
-// A song with a problem (a name that matches no folder or two, a plan song with no folder, a song not saved by Live 12 or
-// one that cannot be read, a song with no locators) keeps its number and prints no skeleton; after every skeleton, each
-// song's note on the locators its skeleton leaves out goes on stderr, then each problem, exit 1. A note never sets exit
-// 1. A token, plan or library problem, which leaves no song to read, is printed alone, exit 1. --list, a song name beside
-// --plan, no song named without it, a flag the mode does not take (the first in parseArgs option order), an empty
-// --plan-id and a date that is not one are usage problems, before any request.
+// Writes nothing. A song with a problem keeps its number and prints no skeleton. A note on the locators a skeleton
+// leaves out never sets exit 1.
 async function skeleton(): Promise<void> {
   if (values.list === true) usage('--skeleton prints the chart skeleton and takes no --list.');
   const [named] = positionals;
@@ -582,19 +605,11 @@ async function skeleton(): Promise<void> {
   for (const [index, pick] of picks.entries()) {
     // A song --skip leaves out has no skeleton and no problem, and the songs after it keep their plan numbers.
     if (pick === undefined) continue;
-    if (!pick.ok) {
-      problems.push(pick.problem);
-      continue;
-    }
-    const reading = await readSong(library, pick.folder).catch((error: unknown) => ({
-      song: undefined,
-      problems: [`${pick.folder}: the song could not be read: ${error instanceof Error ? error.message : String(error)}`],
-    }));
     // The skeleton reads the locators alone, so the content problems a build stops on (frozen stems, devices, a missing
     // WAV) do not stop it; a song that gives no song gives its one problem.
-    const { song } = reading;
+    const { song, problems: unread } = await readMatch(library, pick);
     if (song === undefined) {
-      problems.push(...reading.problems);
+      problems.push(...unread);
       continue;
     }
     if (song.locators.length === 0) {
@@ -606,8 +621,8 @@ async function skeleton(): Promise<void> {
     const songNote = leftOutNote(song.title, leftOut);
     if (songNote !== undefined) notes.push(songNote);
   }
-  for (const line of skeletonLines(songs)) console.log(line);
-  for (const line of notes) console.error(line);
+  for (const line of skeletonLines(songs)) out(line);
+  for (const line of notes) err(line);
   if (problems.length > 0) fail(problems);
 }
 
@@ -627,10 +642,6 @@ async function planSkeletonFolders(date: string): Promise<(FolderPick | undefine
   return picked.ok ? picked.picks : fail([picked.problem]);
 }
 
-// The set built from the songs named, the set manifest written for it (setManifestPath), its summary, and after the
-// summary the lights step (weeklyShow); or the problems with exit 1, no manifest written and no weekly show file made.
-// A --replace that names another set folder than the one the build writes (replaces) is a usage problem before the
-// token is read or anything is written.
 async function build(): Promise<void> {
   const [named] = positionals;
   for (const flag of ['service-type', 'plan-id', 'skip'] as const) {
@@ -652,11 +663,11 @@ async function build(): Promise<void> {
   const { songs, transitions, plan } = set;
   const planSongs = plan?.numbers.map((number) => plan.songs[number - 1]).filter((song) => song !== undefined);
   // Each song's arrangement order and item notes, by its position in the set, which give the planned loops the build writes.
-  const orders: Partial<Record<number, SongOrder>> | undefined = planSongs && Object.fromEntries(planSongs.map(({ order, notes }, index) => [index + 1, { order, notes }]));
+  const orders = planSongs && songOrders(planSongs);
   try {
-    const stemMap = await stemMapFile();
+    const stemMap = await readStemMapFile(stemMapPath);
     // Read before anything is written, so a lights config that is missing or broken is the build's one problem line.
-    const lights = await readLightsConfig();
+    const lights = await readLightsConfig(lightsConfigPath);
     const manifest = setManifestPath();
     const result = await buildSet({
       library,
@@ -670,19 +681,11 @@ async function build(): Promise<void> {
       pads: padsPath,
       ...(plan === undefined ? {} : { numbers: plan.numbers }),
       recipe: {
-        stemMapPath: DEFAULT_STEM_MAP_PATH,
+        stemMapPath,
         setManifest: manifest,
         showFolder: showFolder(),
-        ...(values.plan === true
-          ? { plan: { serviceType: values['service-type'] ?? 'Service', ...(values['plan-id'] === undefined ? {} : { planId: values['plan-id'] }) } }
-          : {}),
-        ...(planSongs === undefined
-          ? {}
-          : {
-              charts: planSongs.map((song) =>
-                song.chartText === undefined ? undefined : { ...(song.chartKey === undefined ? {} : { chartKey: song.chartKey }), chartText: song.chartText },
-              ),
-            }),
+        plan: values.plan === true ? { serviceType: values['service-type'] ?? 'Service', planId: values['plan-id'] } : undefined,
+        charts: planSongs,
       },
       orders,
     });
@@ -698,20 +701,15 @@ async function build(): Promise<void> {
             ];
       // The set is built either way, so its summary prints; a manifest left unwritten would keep last week's charts on
       // this week's set, so it is one line on stderr and exit 1.
-      const written = await writeSetManifest(manifest, buildManifest(result.songs, planSongs, result.durations)).then(() => undefined, oneLine);
-      console.log(summary(date, result.songs, warnings, result.setPath, plan?.numbers));
+      const written = await writeJsonAtomic(manifest, buildManifest(result.songs, planSongs, result.durations)).then(() => undefined, oneLine);
+      out(summary(date, result.songs, warnings, result.setPath, plan?.numbers));
       await weeklyShow(date, lights);
-      if (written !== undefined) {
-        console.error(`The set is built, but the set manifest ${manifest} cannot be written: ${written}. The chart view still shows the last manifest's charts.`);
-        process.exitCode = 1;
-      }
+      if (written !== undefined) fail([`The set is built, but the set manifest ${manifest} cannot be written: ${written}. The chart view still shows the last manifest's charts.`]);
     } else {
-      for (const problem of result.problems) console.error(problem);
-      process.exitCode = 1;
+      fail(result.problems);
     }
   } catch (error) {
-    console.error(error instanceof Error ? error.message : String(error));
-    process.exitCode = 1;
+    fail([error instanceof Error ? error.message : String(error)]);
   }
 }
 
@@ -724,16 +722,10 @@ async function weeklyShow(date: string, config: LightsConfig): Promise<void> {
   const folder = showFolder();
   try {
     const path = await makeWeeklyShow({ showFolder: folder, config, date });
-    for (const line of path === undefined ? [noTemplateLine(folder, config.templateShowName)] : weeklyShowLines(path)) console.log(line);
+    for (const line of path === undefined ? [noTemplateLine(folder, config.templateShowName)] : weeklyShowLines(path)) out(line);
   } catch (error) {
-    console.error(`The set is built, but the weekly show file cannot be made in ${folder}: ${oneLine(error)}. The lights step is not done.`);
-    process.exitCode = 1;
+    fail([`The set is built, but the weekly show file cannot be made in ${folder}: ${oneLine(error)}. The lights step is not done.`]);
   }
-}
-
-// An error's message on one line, for a problem line that keeps its cause.
-function oneLine(error: unknown): string {
-  return (error instanceof Error ? error.message : String(error)).replace(/\s*\n\s*/g, ' ');
 }
 
 // A --plan-id that names no plan, `--plan-id=` or spaces alone, is a usage problem, before the token is read or any
@@ -754,10 +746,16 @@ function flagTransitions(songs: number, skipped: Skipped): Map<number, FlagTrans
   };
   const last = lastKept(songs, skipped);
   const overlaps = (values.overlap ?? []).map((value) => {
-    const position = kept('overlap', value, songPosition('overlap', value, value, songs));
+    const overlap = overlapValue(value, songs);
+    const position = kept('overlap', value, overlap.position);
     if (position === last) usage(`--overlap ${position} names the last song, which has no song after it to overlap into.`);
-    return { value, position };
+    return { ...overlap, value, position };
   });
+  // The transitions keep one overlap for each song, so two from different sections would drop one without a word.
+  for (const { value, position, from } of overlaps) {
+    const other = overlaps.find((each) => each.position === position && each.from !== from);
+    if (other !== undefined) usage(`Song ${position} has --overlap twice, "${value}" and "${other.value}". Give each song change one transition.`);
+  }
   const pads = (values.pad ?? []).map((value) => {
     const pad = padValue(value, songs);
     return { value, ...pad, position: kept('pad', value, pad.position) };
@@ -780,7 +778,10 @@ function flagTransitions(songs: number, skipped: Skipped): Map<number, FlagTrans
   both('gap', 'overlap', positionsOf(gaps), positionsOf(overlaps));
   both('gap', 'pad', positionsOf(gaps), positionsOf(pads));
   return new Map<number, FlagTransition>([
-    ...overlaps.map(({ value, position }): [number, FlagTransition] => [position, { transition: { type: 'overlap' }, flag: `--overlap ${value}` }]),
+    ...overlaps.map(({ value, position, from }): [number, FlagTransition] => [
+      position,
+      { transition: from === undefined ? { type: 'overlap' } : { type: 'overlap', from }, flag: `--overlap ${value}` },
+    ]),
     ...pads.map(({ value, position, key }): [number, FlagTransition] => [
       position,
       { transition: key === undefined ? { type: 'pad' } : { type: 'pad', key }, flag: `--pad ${value}` },
@@ -789,13 +790,14 @@ function flagTransitions(songs: number, skipped: Skipped): Map<number, FlagTrans
   ]);
 }
 
-// The set the plan for `date` gives: its songs, as the library's folder names, so the build matches each by its whole
-// name as a typed command would, and the transitions its items and notes give, each transition flag replacing the plan's
-// for its position, problem and all, by the set's song positions; with the plan's songs and the plan number of each song
-// of the set, for the summary, its warnings, the build's problems and the set manifest's charts. Or undefined, with the
-// problems printed and exit 1. The token is read before any request. The plan's own problems stop the build first, then
-// a transition flag that names no song of the plan, as a usage problem; then every song's folder problem and every
-// transition problem left, all at once.
+// Each plan song's arrangement order and item notes, by its position in the set, for the build and the listing alike.
+function songOrders(planSongs: PlanSong[]): SongOrders {
+  return Object.fromEntries(planSongs.map(({ order, notes }, index) => [index + 1, { order, notes }]));
+}
+
+// The set the plan for `date` gives, by the set's song positions. The songs are whole folder names, so the build
+// matches each by its whole name. The plan's own problems stop the build first, then a transition flag that names no
+// song of the plan, as a usage problem; then every folder and transition problem left is printed at once.
 async function planSet(
   date: string,
 ): Promise<{ songs: string[]; transitions: Partial<Record<number, Transition>>; plan: { songs: PlanSong[]; numbers: number[] } } | undefined> {
@@ -849,7 +851,7 @@ function skips(songs: number): Skipped {
 // The plan for `date`, of --service-type and --plan-id, read with the token from its file before any request; or
 // undefined, with the token's or the plan's problems printed and exit 1.
 async function readWeekPlan(date: string): Promise<Plan | undefined> {
-  const connected = await connect(process.env, from);
+  const connected = await connect(env, from);
   if (!connected.ok) return fail([connected.problem]);
   const reading = await readPlan({
     ...connected.connection,
@@ -862,8 +864,8 @@ async function readWeekPlan(date: string): Promise<Plan | undefined> {
 
 // Prints each problem on stderr and sets exit 1.
 function fail(problems: string[]): undefined {
-  for (const problem of problems) console.error(problem);
-  process.exitCode = 1;
+  for (const problem of problems) err(problem);
+  code = 1;
   return undefined;
 }
 
@@ -871,9 +873,9 @@ function fail(problems: string[]): undefined {
 // EOS_SETTLE_MS for the wait after a Go To Cue and EOS_KEY_GAP_MS for the gap between the key messages of a save when
 // each is a number of 0 or more, all for the tests and not a user setting, like PCO_TIMEOUT_MS; else Eos's own limits.
 function eosLimits(): EosLimits {
-  const value = Number(process.env.EOS_TIMEOUT_MS);
-  const settleMs = nonNegative(process.env.EOS_SETTLE_MS) ?? EOS_LIMITS.settleMs;
-  const keyGapMs = nonNegative(process.env.EOS_KEY_GAP_MS) ?? EOS_LIMITS.keyGapMs;
+  const value = Number(env.EOS_TIMEOUT_MS);
+  const settleMs = nonNegative(env.EOS_SETTLE_MS) ?? EOS_LIMITS.settleMs;
+  const keyGapMs = nonNegative(env.EOS_KEY_GAP_MS) ?? EOS_LIMITS.keyGapMs;
   return Number.isFinite(value) && value > 0 ? { answerMs: value, savedMs: value, settleMs, keyGapMs } : { ...EOS_LIMITS, settleMs, keyGapMs };
 }
 
@@ -886,14 +888,15 @@ function nonNegative(text: string | undefined): number | undefined {
 // How long a request of the lights mode to ProPresenter waits for its answer: PROPRESENTER_TIMEOUT_MS when it is a
 // positive number, for the tests and not a user setting, like EOS_TIMEOUT_MS; else ProPresenter's own limit.
 function proPresenterTimeout(): number {
-  const value = Number(process.env.PROPRESENTER_TIMEOUT_MS);
+  const value = Number(env.PROPRESENTER_TIMEOUT_MS);
   return Number.isFinite(value) && value > 0 ? value : PROPRESENTER_TIMEOUT_MS;
 }
 
-// How long the lights mode waits before it asks ProPresenter for a picture again: PROPRESENTER_AGAIN_MS when it is a
-// number of 0 or more, for the tests and not a user setting, like EOS_SETTLE_MS; else ProPresenter's own second.
+// How long the lights mode waits before it asks ProPresenter for a presentation or a picture again: PROPRESENTER_AGAIN_MS
+// when it is a number of 0 or more, for the tests and not a user setting, like EOS_SETTLE_MS; else ProPresenter's own
+// second.
 function proPresenterAgain(): number {
-  return nonNegative(process.env.PROPRESENTER_AGAIN_MS) ?? PROPRESENTER_AGAIN_MS;
+  return nonNegative(env.PROPRESENTER_AGAIN_MS) ?? PROPRESENTER_AGAIN_MS;
 }
 
 // The transitions of a typed command: each flag's, a --gap giving none.
@@ -909,36 +912,28 @@ function templatePath(): string {
 // The folder a build writes the set folder in, and the one --list and --plan --list look in for the set folder for the
 // date: --output-root, or ~/Music/Ableton/Sets.
 function outputRoot(): string {
-  return resolve(from, values['output-root'] ?? join(homedir(), 'Music/Ableton/Sets'));
+  return resolve(from, values['output-root'] ?? join(home, 'Music/Ableton/Sets'));
 }
 
-// The show folder a build looks in for the template show file and makes the weekly show file in, and the lights mode
-// looks in for the weekly show file: --show-folder,
-// resolved against the folder the command runs from as --output-root is, or Eos's own show folder, ~/Documents/ETC.
+// Eos's own show folder by default.
 function showFolder(): string {
-  return resolve(from, values['show-folder'] ?? join(homedir(), 'Documents/ETC'));
+  return resolve(from, values['show-folder'] ?? join(home, 'Documents/ETC'));
 }
 
-// The connections config the lights mode reads Eos's address and cue list from: --connections-config, resolved against
-// the folder the command runs from as --output-root is, or in the app's support folder the Production one, which names
-// the stage's Eos and ProPresenter, or the Dev one under --dev.
+// The Production file, the stage's own, unless a flag names another.
 function connectionsConfigPath(): string {
-  return resolve(from, values['connections-config'] ?? join(APP_SUPPORT, values.dev === true ? DEV_CONNECTIONS_FILE : PRODUCTION_CONNECTIONS_FILE));
+  return resolve(from, values['connections-config'] ?? join(appSupport, values.dev === true ? DEV_CONNECTIONS_FILE : PRODUCTION_CONNECTIONS_FILE));
 }
 
-// The set manifest a build writes: --set-manifest, resolved against the folder the command runs from as --output-root
-// is, or the server's own default, set-manifest.json in the app's support folder.
+// The default is the path the server reads the set manifest from.
 function setManifestPath(): string {
-  return resolve(from, values['set-manifest'] ?? join(APP_SUPPORT, SET_MANIFEST_FILE));
+  return resolve(from, values['set-manifest'] ?? join(appSupport, SET_MANIFEST_FILE));
 }
 
-// Whether the command replaces the set folder for the date: true when --replace names it, false with no --replace. A
-// --replace names the set folder it replaces, <output root>/<date> <weekday>, as the last line of --list and --plan
-// --list prints it, and resolves against the folder the command runs from, as --output-root does. A value that is not
-// the set folder for the date under the output root, or a second --replace, is a usage problem, before the token is read,
-// any request goes out or anything is written, so no command replaces a set folder it does not name
-// (setlist-controller#230). Its fix is the listing without --replace, and the problem names no set folder to copy onto
-// --replace: a copied one would replace that folder before anyone was asked about it (#230 review 1 finding 1).
+// Whether --replace names the set folder for the date. One that names another folder, or a second --replace, is a usage
+// problem before the token is read, any request goes out or anything is written, so no command replaces a set folder it
+// does not name (setlist-controller#230). The problem names no set folder to copy onto --replace: a copied one would
+// replace that folder before anyone was asked about it (#230 review 1 finding 1).
 function replaces(date: string): boolean {
   const named = values.replace ?? [];
   const [value] = named;
@@ -958,55 +953,40 @@ function existingSet(date: string, replace: boolean): { folder: string; replace:
   return existsSync(folder) ? { folder, replace } : undefined;
 }
 
-// The stem map at config/stem-map.json in this repository. A file it cannot read, or one that is not valid JSON, throws
-// one line that names the file and keeps the cause's own message, such as the line and column of a stray comma. A map
-// of the wrong shape throws one line that names the file too, before the build walks the map (stemMapShape).
-function stemMapFile(): Promise<StemMap> {
-  return readStemMapFile(DEFAULT_STEM_MAP_PATH);
-}
-
 // The set's name, each song with the bar it starts on, the tempo and meter it starts in and the transition after it,
 // and under a plan song its arrangement order and the planned loops, skips and jumps the build wrote, then a plan
 // build's warnings, and last the set's path, to check before opening the set in Live. A song's number is its plan
 // number on a plan build (numbers), and its position in the set otherwise.
 function summary(date: string, songs: SongSummary[], warnings: string[], setPath: string, numbers?: number[]): string {
-  const lines = songs.flatMap(({ title, startBar, tempo, meter, transition, shift, order, loops, skips, jumps }, index) => [
+  const lines = songs.flatMap((song, index) => [
     [
-      `${numbers?.[index] ?? index + 1}. ${title}`,
-      `bar ${startBar}`,
-      `${tempo} BPM`,
-      meter,
-      ...(transition ? [transitionName(transition)] : []),
-      ...(shift ? [`in ${shift.key} (${shift.semitones > 0 ? 'up' : 'down'} ${Math.abs(shift.semitones)})`] : []),
+      `${numbers?.[index] ?? index + 1}. ${song.title}`,
+      `bar ${song.startBar}`,
+      `${song.tempo} BPM`,
+      song.meter,
+      ...(song.transition ? [transitionName(song.transition)] : []),
+      ...(song.shift ? [`in ${song.shift.key} (${song.shift.semitones > 0 ? 'up' : 'down'} ${Math.abs(song.shift.semitones)})`] : []),
     ].join('  '),
-    ...(order === undefined ? [] : [`   Order: ${order.length === 0 ? 'none in Planning Center, so the song plays in file order' : order.join(', ')}`]),
-    ...(loops === undefined || loops.length === 0 ? [] : [`   Loops: ${loops.join(', ')}`]),
-    ...(skips === undefined || skips.length === 0 ? [] : [`   Skips: ${skips.join(', ')}`]),
-    ...(jumps === undefined || jumps.length === 0 ? [] : [`   Jumps: ${jumps.join(', ')}`]),
+    ...orderLines(song),
   ]);
   return [setName(date), ...lines, ...warnings, setPath].join('\n');
 }
 
-// A plan build's warnings for what each song's arrangement order and notes say that the build cannot follow, in song
-// order, each song by its plan number (numbers), as the summary numbers it. A warning never stops the build.
-function orderWarnings(planSongs: PlanSong[], songs: SongSummary[], numbers: number[]): string[] {
-  return songs.flatMap(({ orderWarnings: warnings = [] }, index) => {
-    const song = `song ${numbers[index] ?? index + 1}, "${planSongs[index]?.title ?? ''}"`;
-    return warnings.map((warning: OrderWarning) => {
-      if (warning.kind === 'unmatched') {
-        return `Warning: ${song}, has "${warning.entry}" in its Planning Center order, and no section of its song is named so, so it plays in file order with no planned loop, skip or jump.`;
-      }
-      if (warning.kind === 'path') {
-        return `Warning: ${song}, has "${warning.entry}" in its Planning Center order where its locators cannot follow it, so it plays in file order with no skip or jump.`;
-      }
-      return `Warning: ${song}, has the note "loop ${warning.name}", and no section it plays is named so, so nothing loops open.`;
-    });
-  });
+// The transition as the summary names it: `gap`, `overlap`, `overlap from <section>`, or `pad in <key>`.
+function transitionName(transition: SummaryTransition): string {
+  if (transition.type === 'overlap') return overlapName(transition);
+  return transition.type === 'pad' ? `pad in ${transition.key}` : transition.type;
 }
 
-// The transition as the summary names it: `gap`, `overlap`, or `pad in <key>`.
-function transitionName(transition: SummaryTransition): string {
-  return transition.type === 'pad' ? `pad in ${transition.key}` : transition.type;
+// An --overlap value, `<n>` or `<n>=<section>`, split at its first `=`: the song position the overlap follows, and the
+// section of that song it starts on when it is given one, which the build checks against the song's locators.
+function overlapValue(value: string, songs: number): { position: number; from?: string } {
+  const split = value.indexOf('=');
+  const position = songPosition('overlap', split === -1 ? value : value.slice(0, split), value, songs);
+  if (split === -1) return { position };
+  const from = value.slice(split + 1).trim();
+  if (from === '') usage(`--overlap ${value} names no section after "=". Name a section of song ${position}, such as --overlap ${position}=Vamp.`);
+  return { position, from };
 }
 
 // A --pad value, `<n>` or `<n>=<key>`, split at its first `=`: the song position the pad follows, and the pad's own key
@@ -1029,4 +1009,20 @@ function songPosition(flag: string, text: string, value: string, songs: number):
   const position = /^\d+$/.test(text) ? Number(text) : 0;
   if (position < 1 || position > songs) usage(`--${flag} must name a song by its position, a whole number from 1 to ${songs}, not "${value}".`);
   return position;
+}
+
+}
+
+function isDirectEntry(argv1: string | undefined): boolean {
+  if (argv1 === undefined) return false;
+  try {
+    return realpathSync(argv1) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return resolve(argv1) === fileURLToPath(import.meta.url);
+  }
+}
+
+if (isDirectEntry(process.argv[1])) {
+  const result = await runBuildSetCli(process.argv.slice(2), { onStdout: console.log, onStderr: console.error });
+  process.exitCode = result.code;
 }

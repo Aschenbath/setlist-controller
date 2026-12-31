@@ -5,18 +5,8 @@ import type { ConnectionButton, ConnectionChoice, SetList } from '../src/shared/
 
 // A connection target for tests, passed to the server through the rig. It records every cue it
 // receives, in order, and the test makes it go online and offline. It reports online at start; a
-// status change while it is not started is only remembered, and reported at the next start. Its
-// pre-service check answers with the names and the notes the test last set, none by default, and
-// with the pass text it is built with (by default "Every song and section matches."). The test makes it report a change by hand, and builds it to pause on a Fade out or not (by default it
-// does not), and with the manual buttons it declares (none by default). It records every button it
-// runs, and counts each time the server tells it of the producer's Arm. Built to acknowledge (by
-// default it does not), it says so to the server; the test makes it report acting on a cue either
-// way. The test also makes it report a problem reaching it, such as a connect that failed, and clear
-// it. Built with a pick to offer (none by default), it reports it at
-// each start with nothing picked, records every pick the server hands it with the set, and reports
-// the choice picked; built with a pick that does not depend on the set (anyTime), it says so in each
-// report, and records a pick handed no set apart. The test also makes it report that its own file
-// changed, and that the producer's pick moved it to another device of its own.
+// status change while it is not started is only remembered, and reported at the next start.
+// The options it is built with are off, or empty, by default.
 export type FakeTarget = Target & {
   // Every cue the server handed it, in order.
   cues: Cue[];

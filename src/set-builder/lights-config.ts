@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { jsonKind, oneLine } from './recipe.ts';
 
 // The lights config at config/lights.json in this repository, beside the stem map: the names the lights step knows its
 // show files and its song cues by. The template show file's show name, and the prefix a weekly show file's name starts
@@ -15,18 +16,12 @@ const NAMES = ['templateShowName', 'weeklyShowNamePrefix'] as const;
 // Where the song's number goes in the song cue label.
 export const SONG_NUMBER = '{n}';
 
-// The lights config, read and checked. Each failure throws one line that names the file, as the stem map's does: a file
-// that cannot be read, or is not valid JSON, with the cause's own message kept on that line; a top level that is no
-// object, with what it is instead; then a name that is missing, is no string, is empty, or holds a "/", which would
-// make a file outside the show folder, every such name in the one line; then a song cue label that is missing, is no
-// string, or holds no `{n}`, in a line of its own; then colour channels that are missing, no list, empty, or hold
-// anything but whole numbers from 1 with none twice, in a line of their own; then a saturation that is missing or is no
-// number from 0 to 100, in a line of its own. A key the lights step does not know is left alone.
-export async function readLightsConfig(): Promise<LightsConfig> {
-  const oneLine = (error: unknown) => (error instanceof Error ? error.message : String(error)).replace(/\s*\n\s*/g, ' ');
+// Each failure throws one line that names the file. A "/" in a show name is refused, since it would make a file outside
+// the show folder. A key the lights step does not know is left alone.
+export async function readLightsConfig(path = join(import.meta.dirname, '../..', FILE)): Promise<LightsConfig> {
   let text: string;
   try {
-    text = await readFile(join(import.meta.dirname, '../..', FILE), 'utf8');
+    text = await readFile(path, 'utf8');
   } catch (error) {
     throw new Error(`${FILE} cannot be read: ${oneLine(error)}`, { cause: error });
   }
@@ -93,11 +88,4 @@ function nameProblem(value: unknown): string | undefined {
   if (value.trim() === '') return 'is empty';
   if (value.includes('/')) return 'holds a "/"';
   return undefined;
-}
-
-// A parsed JSON value that is not what the config asks for, as a problem line names it.
-function jsonKind(value: unknown): string {
-  if (Array.isArray(value)) return 'a list';
-  if (value === null || typeof value === 'boolean') return String(value);
-  return typeof value === 'object' ? 'an object' : `a ${typeof value}`;
 }

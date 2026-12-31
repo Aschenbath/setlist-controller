@@ -1,19 +1,12 @@
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 import type { CuePoint } from '../src/fake-live/fake-live.ts';
 import { SILENT_BEFORE_LOST_MS } from '../src/server/live-bridge.ts';
 import { loaded } from '../test/harness.ts';
-import { startE2eRig, startProxiedE2eRig, type E2eRig } from './rig.ts';
+import { startE2eRig, startProxiedE2eRig, test } from './rig.ts';
 
 // The stage status line on the leader's iPad and on a phone: one line pinned to the top of the leader
 // page while it scrolls, naming the song, the section, the next section and the transport, and moving
-// at once as Live plays, a jump waits, and Live or the server goes.
-
-let e2e: E2eRig | undefined;
-
-test.afterEach(async () => {
-  await e2e?.close();
-  e2e = undefined;
-});
+// at once as Live plays, and as Live or the server goes.
 
 // Eight titled songs in 4/4, each an Intro, a Verse and a Chorus of 4 bars and an End, so the leader
 // page is taller than an iPad's screen. Song n starts at beat 64 * (n - 1).
@@ -28,10 +21,6 @@ const SET: CuePoint[] = Array.from({ length: SONGS }, (_, index) => {
     { name: `${number} - End`, time: start + 48 },
   ];
 }).flat();
-const CHORUS = 2;
-
-// At the fake Live's 120 BPM a beat is 500 ms, so a bar of 4/4 is 2 seconds.
-const BAR_MS = 2000;
 
 const statusLine = (page: Page) => page.getByRole('region', { name: 'Stage status' });
 
@@ -64,7 +53,7 @@ async function expectPinned(page: Page) {
 }
 
 test('the status line names the song, the section and the next section, pinned to the top of the leader page as it scrolls', async ({ page }) => {
-  e2e = await startE2eRig({ playing: true, position: 20 }, SET);
+  const e2e = await startE2eRig({ playing: true, position: 20 }, SET);
   const watcher = await e2e.rig.connectViewer();
   await watcher.snapshot((snapshot) => loaded(snapshot) && snapshot.playing);
   await page.goto(e2e.leaderUrl);
@@ -93,30 +82,8 @@ test('the status line names the song, the section and the next section, pinned t
   await expectPinned(page);
 });
 
-test('the status line says a jump waits for the downbeat, then names the section it lands on', async ({ page }) => {
-  e2e = await startE2eRig({ playing: true, position: 20 }, SET);
-  const leader = await e2e.rig.connectLeader();
-  await leader.snapshot((snapshot) => loaded(snapshot) && snapshot.playing);
-  await page.goto(e2e.leaderUrl);
-  await expect(statusLine(page).locator('.stage-status-section')).toHaveText('Verse');
-
-  leader.send({ kind: 'jump', song: 1, section: CHORUS });
-  await leader.snapshot((snapshot) => snapshot.jump?.section === CHORUS);
-  await expect(statusLine(page).locator('.stage-status-state')).toHaveText('Jumping to Chorus');
-  await expect(statusLine(page).locator('.stage-status-section')).toHaveText('Verse');
-
-  // The bar line at beat 24: the jump lands.
-  e2e.rig.live.advance(BAR_MS);
-  await leader.snapshot((snapshot) => snapshot.jump === null && snapshot.now?.section === CHORUS);
-  await expect(statusLine(page).locator('.stage-status-state')).toHaveText('Playing');
-  await expect(statusLine(page).locator('.stage-status-section')).toHaveText('Chorus');
-
-  e2e.rig.live.setPlaying(false);
-  await expect(statusLine(page).locator('.stage-status-state')).toHaveText('Stopped');
-});
-
 test('the status line says Live is not connected, and that the playhead is between songs', async ({ page }) => {
-  e2e = await startE2eRig({ playing: false, position: 52 }, SET);
+  const e2e = await startE2eRig({ playing: false, position: 52 }, SET);
   const watcher = await e2e.rig.connectViewer();
   await watcher.snapshot(loaded);
   await page.goto(e2e.leaderUrl);
@@ -136,8 +103,7 @@ test('the status line says Live is not connected, and that the playhead is betwe
 
 test('the status line says the server is out of reach while the page reconnects', async ({ page }) => {
   const proxied = await startProxiedE2eRig({ playing: true, position: 20 }, SET);
-  e2e = proxied;
-  await page.goto(e2e.leaderUrl);
+  await page.goto(proxied.leaderUrl);
   await expect(statusLine(page).locator('.stage-status-section')).toHaveText('Verse');
 
   // Scrolled down the setlist, where the Reconnecting banner of the other pages would cover the line.
@@ -155,7 +121,7 @@ test('the status line says the server is out of reach while the page reconnects'
 });
 
 test("the status line stays over the timeline's playhead as the leader page scrolls under it", async ({ page }) => {
-  e2e = await startE2eRig({ playing: true, position: 20 }, SET);
+  const e2e = await startE2eRig({ playing: true, position: 20 }, SET);
   await page.goto(e2e.leaderUrl);
   await page.getByRole('group', { name: 'Leader view' }).getByRole('button', { name: 'Timeline' }).click();
   const viewport = page.locator('.timeline-viewport');

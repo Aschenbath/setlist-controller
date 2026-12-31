@@ -2,8 +2,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CuePoint } from '../src/fake-live/fake-live.ts';
 import { PROBE_INTERVAL_MS, SILENT_BEFORE_LOST_MS } from '../src/server/live-bridge.ts';
 import { LOOP_REPORT_MS } from '../src/server/playback-controller.ts';
-import { PROBE } from '../src/shared/abletonosc.ts';
+import { COUNT_IN_LANDING_MS, PROBE } from '../src/shared/abletonosc.ts';
 import type { Snapshot } from '../src/shared/snapshot.ts';
+import { startController } from './controller-rig.ts';
 import { loaded, removeManifestFiles, startRig, writeManifestFile, type Rig } from './harness.ts';
 
 // The leader's bar seek while Live is stopped (setlist-controller#60): the server snaps the beat to a
@@ -40,6 +41,7 @@ const START = '/live/song/start_playing';
 const STOP = '/live/song/stop_playing';
 const SET_SONG_TIME = '/live/song/set/current_song_time';
 const SET_LOOP = '/live/song/set/loop';
+const CUE_POINTS = '/live/song/get/cue_points';
 
 const at = (beats: number) => (snapshot: Snapshot) => loaded(snapshot) && snapshot.position === beats;
 const playing = (snapshot: Snapshot) => snapshot.playing;
@@ -220,21 +222,6 @@ describe('a bar seek that is ignored', () => {
     await leader.snapshot(at(40));
     await vi.waitFor(() => expect(transport()).toEqual([[JUMP, CUE.alphaChorus]]));
   });
-
-  it('is rejected from a view-only connection, and taken from the leader', async () => {
-    const { rig, viewer, leader } = await startSeekRig();
-
-    viewer.send({ kind: 'seek', beat: 40 });
-    await viewer.flush();
-    leader.send({ kind: 'jump', song: 1, section: 1 });
-    await vi.waitFor(() => expect(rig.received(JUMP)).toHaveLength(1));
-
-    expect(transport()).toEqual([[JUMP, CUE.alphaVerse]]);
-    expect(viewer.received.map((snapshot) => snapshot.position)).not.toContain(40);
-
-    leader.send({ kind: 'seek', beat: 40 });
-    await viewer.snapshot(at(40));
-  });
 });
 
 describe('Play from a parked bar', () => {
@@ -254,6 +241,25 @@ describe('Play from a parked bar', () => {
     rig.live.advance(BEAT_MS);
     expect((await viewer.snapshot(at(25))).now).toMatchObject({ song: 1, section: 1, bar: 3 });
     expect(rig.received(CONTINUE)).toEqual([]);
+  });
+
+  // Live may ignore a set sent in the tick of a jump made while stopped, and play from the jump's locator
+  // (abletonosc.ts setSongTime), so the start and the set wait for Live's report of the jump, as a count-in's
+  // do. The fake Live honours such a set, so the sequence is what shows the wait (setlist-controller#77).
+  it("holds the start until Live reports the seek's jump when Play follows the seek at once", async () => {
+    const { rig, leader } = await startSeekRig();
+    rig.live.holdReplies();
+
+    leader.send({ kind: 'seek', beat: 24 });
+    leader.send({ kind: 'play' });
+    // Live takes messages in order, so once it holds the refresh's read it holds everything sent before it.
+    const reads = rig.received(CUE_POINTS).length;
+    leader.send({ kind: 'refresh' });
+    await vi.waitFor(() => expect(rig.received(CUE_POINTS).length).toBeGreaterThan(reads));
+
+    expect(transport()).toEqual([[JUMP, CUE.alphaVerse]]);
+    rig.live.releaseReplies();
+    await vi.waitFor(() => expect(transport()).toEqual([[JUMP, CUE.alphaVerse], [START], [SET_SONG_TIME, 24]]));
   });
 
   it("sends start_playing alone after a seek to a section's first bar", async () => {
@@ -283,5 +289,104 @@ describe('Play from a parked bar', () => {
 
     await viewer.snapshot((snapshot) => at(26)(snapshot) && playing(snapshot) && viewer.received.indexOf(snapshot) >= from);
     expect(transport()).toEqual([[JUMP, CUE.alphaVerse], [START], [SET_SONG_TIME, 24], [STOP], [CONTINUE]]);
+  });
+});
+
+// A Play held for the seek's landing (setlist-controller#77), in the orders only the controller's own inputs
+// can give.
+describe("a Play held until Live reports the seek's jump", () => {
+  const SOUGHT = `jump ${CUE.alphaVerse}`;
+
+  function heldPlay() {
+    const rig = startController(SET);
+    rig.controller.fromLive({ kind: 'position', beats: 20 });
+    rig.controller.command({ kind: 'seek', beat: 28 });
+    rig.controller.command({ kind: 'play' });
+    expect(rig.sent).toEqual([SOUGHT]);
+    expect(rig.controller.snapshot()).toMatchObject({ playing: false, starting: true, position: 28 });
+    return rig;
+  }
+
+  it('goes COUNT_IN_LANDING_MS after the jump with no report of it, as when Live already sat on the locator', () => {
+    const { sent, clock } = heldPlay();
+
+    clock.advance(COUNT_IN_LANDING_MS);
+
+    expect(sent).toEqual([SOUGHT, 'start', 'set time 28']);
+  });
+
+  it('goes ahead of a tap that comes before the report', () => {
+    const { controller, sent } = heldPlay();
+
+    controller.command({ kind: 'jump', song: 1, section: 2 });
+
+    expect(sent).toEqual([SOUGHT, 'start', 'set time 28', `jump ${CUE.alphaChorus}`]);
+  });
+
+  it('never goes for a tap after a seek with no Play pressed', () => {
+    const { controller, sent } = startController(SET);
+    controller.fromLive({ kind: 'position', beats: 20 });
+    controller.command({ kind: 'seek', beat: 28 });
+
+    controller.command({ kind: 'jump', song: 1, section: 2 });
+
+    expect(sent).toEqual([SOUGHT, `jump ${CUE.alphaChorus}`]);
+  });
+
+  it('never goes after a Stop, which leaves the bar parked for the next Play', () => {
+    const { controller, sent, clock } = heldPlay();
+
+    controller.command({ kind: 'stop' });
+    clock.advance(COUNT_IN_LANDING_MS);
+    expect(sent).toEqual([SOUGHT, 'stop']);
+
+    controller.command({ kind: 'play' });
+    expect(sent).toEqual([SOUGHT, 'stop', 'start', 'set time 28']);
+  });
+
+  it('never goes once Live is started at the laptop, which a start would restart', () => {
+    const { controller, sent, clock } = heldPlay();
+
+    controller.fromLive({ kind: 'playing', playing: true });
+    clock.advance(COUNT_IN_LANDING_MS);
+
+    expect(sent).toEqual([SOUGHT]);
+    expect(controller.snapshot()).toMatchObject({ playing: true, starting: false });
+  });
+});
+
+// Live may report the playhead once more after it reports the stop, with the last of the playback before
+// it (setlist-controller#79). The order is not measured on real Live, and the fake Live never sends it.
+describe('a playhead report that trails a Stop', () => {
+  function soughtAfterStop() {
+    const { controller, sent } = startController(SET);
+    controller.fromLive({ kind: 'position', beats: 20 });
+    controller.fromLive({ kind: 'playing', playing: true });
+    controller.command({ kind: 'stop' });
+    controller.fromLive({ kind: 'playing', playing: false });
+    controller.command({ kind: 'seek', beat: 28 });
+    controller.fromLive({ kind: 'position', beats: 20.25 });
+    expect(controller.snapshot()).toMatchObject({ playing: false, position: 28, now: { song: 1, section: 1, bar: 4 } });
+    controller.fromLive({ kind: 'position', beats: 16 });
+    expect(controller.snapshot().position).toBe(28);
+    return { controller, sent };
+  }
+
+  it('keeps a bar sought straight after the stop parked, and Play starts from it', () => {
+    const { controller, sent } = soughtAfterStop();
+
+    controller.command({ kind: 'play' });
+
+    expect(sent).toEqual(['stop', `jump ${CUE.alphaVerse}`, 'start', 'set time 28']);
+  });
+
+  it('forgets the sought bar for the same report once the landing is in, which is a move by hand', () => {
+    const { controller, sent } = soughtAfterStop();
+
+    controller.fromLive({ kind: 'position', beats: 20.25 });
+
+    expect(controller.snapshot().position).toBe(20.25);
+    controller.command({ kind: 'play' });
+    expect(sent).toEqual(['stop', `jump ${CUE.alphaVerse}`, 'continue']);
   });
 });

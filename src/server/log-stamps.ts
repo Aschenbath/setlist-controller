@@ -27,10 +27,8 @@ function stampWrites(stream: NodeJS.WriteStream, now: () => Date): void {
   const decoder = new StringDecoder('utf8');
   let atLineStart = true;
   stream.write = ((chunk: string | Uint8Array, ...rest: unknown[]) => {
-    // A string is text whatever encoding the write names, apart from the encodings that spell out bytes.
-    const encoding = typeof rest[0] === 'string' ? (rest.shift() as BufferEncoding) : undefined;
-    const spelled = encoding === 'hex' || encoding === 'base64' || encoding === 'base64url';
-    const text = typeof chunk === 'string' && !spelled ? chunk : decoder.write(typeof chunk === 'string' ? Buffer.from(chunk, encoding) : chunk);
+    // No write to either stream in the server's process names an encoding.
+    const text = typeof chunk === 'string' ? chunk : decoder.write(chunk);
     const stamp = `${logTime(now())} `;
     let stamped = '';
     for (const piece of text.split(/(?<=\n)/)) {

@@ -1,21 +1,27 @@
-import { expect, test } from '@playwright/test';
+import { expect } from '@playwright/test';
 import { loaded } from '../test/harness.ts';
-import { startE2eRig, type E2eRig } from './rig.ts';
-
-let e2e: E2eRig | undefined;
-
-test.afterEach(async () => {
-  await e2e?.close();
-  e2e = undefined;
-});
+import { startE2eRig, test } from './rig.ts';
 
 const STOP = '/live/song/stop_playing';
 
-test('a short press on Stop sends nothing, and a full hold stops Live', async ({ page }) => {
-  e2e = await startE2eRig({ playing: true, position: 0 });
+test('Fade out and Fade in reach Live, a short press on Stop sends nothing, and a full hold stops Live', async ({ page }) => {
+  const e2e = await startE2eRig({ playing: true, position: 0, tracks: [{ name: 'Drums', grouped: false, volume: 0.75 }] });
   const watcher = await e2e.rig.connectViewer();
   await watcher.snapshot((snapshot) => loaded(snapshot) && snapshot.playing);
   await page.goto(e2e.leaderUrl);
+
+  await page.getByRole('button', { name: 'Fade out' }).tap();
+  await expect.poll(() => e2e.rig.received('/live/track/get/volume').length).toBe(1);
+  // Live answers the read ahead of a playhead report sent after it, so once that is seen the steps run.
+  e2e.rig.live.advance(500);
+  await watcher.snapshot((snapshot) => snapshot.position === 1);
+  await e2e.rig.advanceConnected(6000);
+  await watcher.snapshot((snapshot) => snapshot.fade === 'silent' && snapshot.playing);
+  await page.getByRole('button', { name: 'Fade in' }).tap();
+  await watcher.snapshot((snapshot) => snapshot.fade === 'in');
+  await e2e.rig.advanceConnected(6000);
+  await expect.poll(() => e2e.rig.live.volumes()).toEqual([0.75]);
+
   const stop = page.getByRole('button', { name: 'Stop Hold to stop' });
   await stop.hover();
 
@@ -34,14 +40,34 @@ test('a short press on Stop sends nothing, and a full hold stops Live', async ({
   await page.waitForTimeout(1200);
   await page.mouse.up();
 
-  await expect.poll(() => e2e?.rig.received(STOP).length).toBe(1);
+  await expect.poll(() => e2e.rig.received(STOP).length).toBe(1);
   await watcher.snapshot((snapshot) => !snapshot.playing);
+});
+
+// Each snapshot draws the button again, with a new callback for its hold.
+test('a hold on Stop goes on when a snapshot arrives during it', async ({ page }) => {
+  const e2e = await startE2eRig({ playing: true, position: 0 });
+  const watcher = await e2e.rig.connectViewer();
+  await watcher.snapshot((snapshot) => loaded(snapshot) && snapshot.playing);
+  await page.goto(e2e.leaderUrl);
+  await expect(page.getByText('bar 1 of 4')).toBeVisible();
+  const stop = page.getByRole('button', { name: 'Stop Hold to stop' });
+  await stop.hover();
+
+  await page.mouse.down();
+  await expect(stop).toHaveClass(/holding/);
+  e2e.rig.live.setPosition(4);
+  await expect(page.getByText('bar 2 of 4')).toBeVisible();
+  expect(e2e.rig.received(STOP)).toEqual([]);
+
+  await expect.poll(() => e2e.rig.received(STOP).length).toBe(1);
+  await page.mouse.up();
 });
 
 // Playwright's touchscreen only taps, so a held finger is sent as the touch pointer events the
 // iPad fires. A touch the browser takes back (a scroll, a callout) cancels the hold.
 test('a touch on Stop that the browser cancels sends nothing, and a full touch hold stops Live', async ({ page }) => {
-  e2e = await startE2eRig({ playing: true, position: 0 });
+  const e2e = await startE2eRig({ playing: true, position: 0 });
   const watcher = await e2e.rig.connectViewer();
   await watcher.snapshot((snapshot) => loaded(snapshot) && snapshot.playing);
   await page.goto(e2e.leaderUrl);
@@ -64,6 +90,6 @@ test('a touch on Stop that the browser cancels sends nothing, and a full touch h
   await page.waitForTimeout(1200);
   await stop.dispatchEvent('pointerup', touch);
 
-  await expect.poll(() => e2e?.rig.received(STOP).length).toBe(1);
+  await expect.poll(() => e2e.rig.received(STOP).length).toBe(1);
   await watcher.snapshot((snapshot) => !snapshot.playing);
 });

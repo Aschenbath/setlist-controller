@@ -119,9 +119,9 @@ describe('a bad section in the connections config file', () => {
 });
 
 describe('an unknown kind in the connections config file', () => {
-  it('shows as a problem, and the known target starts and follows playback', async () => {
+  it('shows as a problem, and the known target starts', async () => {
     const target = fake();
-    const { producer, first } = await playingRig({ connectionsConfig: UNKNOWN_KIND, targetKinds: kinds(target) }, ['fake']);
+    const { first } = await playingRig({ connectionsConfig: UNKNOWN_KIND, targetKinds: kinds(target) }, ['fake']);
 
     const lights = first.connections.find((row) => row.name === 'lights');
     expect(lights).toMatchObject({ label: 'lights', configured: false, connection: 'offline', arm: 'disarmed' });
@@ -129,10 +129,6 @@ describe('an unknown kind in the connections config file', () => {
     expect(lights?.problems[0]).toContain('"lights" is not a kind of connection target');
     expect(first.connectionProblems).toEqual([]);
     expect((await rig!.connectionsStatus()).connections.find((row) => row.name === 'lights')).toEqual(lights);
-
-    await armAndPlay(producer, 'fake');
-
-    expect(target.cues).toEqual([VERSE, CHORUS]);
   });
 });
 

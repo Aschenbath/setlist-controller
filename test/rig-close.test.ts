@@ -2,15 +2,17 @@ import { createSocket } from 'node:dgram';
 import { connect as connectTcp } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { CuePoint } from '../src/fake-live/fake-live.ts';
+import { PROBE_INTERVAL_MS, SILENT_BEFORE_LOST_MS } from '../src/server/live-bridge.ts';
+import { PROBE } from '../src/shared/abletonosc.ts';
 import { fakeTarget } from './fake-target.ts';
-import { startRig, type Rig } from './harness.ts';
+import { loaded, startRig, type Rig } from './harness.ts';
 
 const SET: CuePoint[] = [
   { name: '1 - Intro', time: 0 },
   { name: '1 - End', time: 16 },
 ];
 
-// Every rig a test starts, so one whose close the test expects to fail is still closed after it.
+// The rig a test starts, closed after it, one whose close fails included.
 let rig: Rig | undefined;
 
 afterEach(async () => {
@@ -72,5 +74,39 @@ describe("the rig's close", () => {
       udp.bind(started.live.port, '127.0.0.1', () => resolve());
     });
     await new Promise<void>((resolve) => udp.close(() => resolve()));
+  });
+});
+
+// Holds this process for 20 ms as the fake Live takes its next probe, as a loaded machine does. The
+// harness's own 5 ms poll is then due before the server reads the fake Live's reply to that probe.
+function stallOnNextProbe(live: Rig['live']): void {
+  const push = live.received.push.bind(live.received);
+  live.received.push = (...messages) => {
+    if (messages.some(({ address }) => address === PROBE)) {
+      live.received.push = push;
+      const until = performance.now() + 20;
+      while (performance.now() < until);
+    }
+    return push(...messages);
+  };
+}
+
+describe("the rig's stopLive", () => {
+  it("leaves none of the old fake Live's replies to reach the server later, so a gone Live never counts as back", async () => {
+    rig = await startRig(SET);
+    const viewer = await rig.connectViewer();
+    await viewer.snapshot((snapshot) => loaded(snapshot) && snapshot.live === 'connected');
+
+    stallOnNextProbe(rig.live);
+    await rig.advanceConnected(PROBE_INTERVAL_MS);
+    await rig.stopLive();
+    rig.clock.advance(SILENT_BEFORE_LOST_MS);
+    const lost = await viewer.snapshot((snapshot) => snapshot.live === 'not-connected');
+    // A reply left over is on the server's socket by now, so the server reads it before two pings in turn.
+    await viewer.flush();
+    await viewer.flush();
+
+    const after = viewer.received.slice(viewer.received.indexOf(lost));
+    expect(after.map(({ live }) => live)).toEqual(['not-connected']);
   });
 });

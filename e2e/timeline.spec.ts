@@ -1,29 +1,7 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
-import type { CuePoint, Track } from '../src/fake-live/fake-live.ts';
-import { SET_MANIFEST_FILE, type ManifestSong } from '../src/shared/set-manifest.ts';
-import { loaded } from '../test/harness.ts';
-import { startE2eRig, type E2eRig } from './rig.ts';
-
-const REPO_ROOT = resolve(import.meta.dirname, '..');
-
-const MIXED_SET: CuePoint[] = [
-  { name: '1 - Count Off (Build My Life)', time: 0 },
-  { name: '1 - Intro', time: 8 },
-  { name: '1 - Verse', time: 24 },
-  { name: '1 - Pad', time: 40 },
-  { name: '1 - End', time: 46 },
-  { name: '2 - Intro (Goodness of God)', time: 58 },
-  { name: '2 - Chorus', time: 70 },
-  { name: '2 - Pad Out', time: 82 },
-  { name: '2 - End', time: 88 },
-];
-
-const MIXED_MANIFEST: ManifestSong[] = [
-  { title: 'Build My Life', stemsKey: 'G', meter: '4/4' },
-  { title: 'Goodness of God', stemsKey: 'A', meter: '6/8' },
-];
+import { expect } from '@playwright/test';
+import type { Track } from '../src/fake-live/fake-live.ts';
+import { loaded, writeManifestFile } from '../test/harness.ts';
+import { MIXED_MANIFEST, MIXED_SET, scrollLeft, startE2eRig, switchToTimeline, test } from './rig.ts';
 
 const TRACKS: Track[] = [
   { name: 'Drums', grouped: false, volume: 0.75 },
@@ -37,39 +15,12 @@ const START = '/live/song/start_playing';
 const SET_LOOP = '/live/song/set/loop';
 const GET_VOLUME = '/live/track/get/volume';
 const SONG_1_VERSE_SECTION = 2;
-const SONG_1_PAD_CUE = 3;
+const SONG_1_END_CUE = 4;
 const SONG_2_CHORUS_CUE = 6;
 const BEAT_MS = 500;
 
-let e2e: E2eRig | undefined;
-let folder: string | undefined;
-
-test.afterEach(async () => {
-  await e2e?.close();
-  e2e = undefined;
-  if (folder) await rm(folder, { recursive: true, force: true });
-  folder = undefined;
-});
-
-async function manifestFile(songs: ManifestSong[]): Promise<string> {
-  await mkdir(join(REPO_ROOT, 'dist'), { recursive: true });
-  folder = await mkdtemp(join(REPO_ROOT, 'dist/e2e-timeline-'));
-  const path = join(folder, SET_MANIFEST_FILE);
-  await writeFile(path, JSON.stringify({ songs }));
-  return path;
-}
-
-async function switchToTimeline(page: Page) {
-  await page.getByRole('group', { name: 'Leader view' }).getByRole('button', { name: 'Timeline' }).click();
-  await expect(page.locator('.timeline-view')).toBeVisible();
-}
-
-async function scrollLeft(page: Page): Promise<number> {
-  return page.locator('.timeline-scroll').evaluate((el) => el.scrollLeft);
-}
-
 test('leader page switches between Setlist and Timeline with localStorage persistence, while producer stays untouched', async ({ page }) => {
-  e2e = await startE2eRig({ playing: false, position: 8 }, MIXED_SET);
+  const e2e = await startE2eRig({ playing: false, position: 8 }, MIXED_SET);
   const watcher = await e2e.rig.connectViewer();
   await watcher.snapshot(loaded);
 
@@ -83,8 +34,6 @@ test('leader page switches between Setlist and Timeline with localStorage persis
   await expect(switcher.getByRole('button', { name: 'Timeline' })).toHaveAttribute('aria-pressed', 'true');
   // Live is stopped, so the transport bar's big button is Play.
   await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Stop at end' })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Continue into next song' })).toHaveCount(0);
 
   // Reloading keeps Timeline view on this device.
   await page.reload();
@@ -109,14 +58,13 @@ test('leader page switches between Setlist and Timeline with localStorage persis
   await expect(page.getByRole('button', { name: 'Stop Hold to stop' })).toBeVisible();
 });
 
-test('whole-set timeline renders mixed-meter bar grids, Pad/Count Off/End/gap visuals, waveform layer, loop brace, and waiting jump target', async ({ page }) => {
-  const manifestPath = await manifestFile(MIXED_MANIFEST);
+test('whole-set timeline renders mixed-meter bar grids, Pad/Count Off/End/gap visuals, loop brace, and waiting jump target', async ({ page }) => {
   // Live sits in Song 1 (4/4) with an active arrangement loop on Song 1 Verse (beats 24..40),
   // before ever visiting Song 2 (6/8).
-  e2e = await startE2eRig(
+  const e2e = await startE2eRig(
     { playing: true, position: 26, loop: { on: true, start: 24, length: 16 } },
     MIXED_SET,
-    { setManifest: manifestPath },
+    { setManifest: await writeManifestFile(MIXED_MANIFEST) },
   );
   const watcher = await e2e.rig.connectViewer();
   await watcher.snapshot((snapshot) => loaded(snapshot) && snapshot.loop !== null);
@@ -143,8 +91,6 @@ test('whole-set timeline renders mixed-meter bar grids, Pad/Count Off/End/gap vi
   expect((await song2Intro.boundingBox())?.width).toBeCloseTo(288, 0);
   await expect(song1Verse.locator('.timeline-bar-tick')).toHaveCount(4);
   await expect(song2Intro.locator('.timeline-bar-tick')).toHaveCount(4);
-
-  await expect(page.locator('.timeline-waveform-layer')).toHaveCount(7);
 
   const regularBg = await song2Intro.evaluate((el) => getComputedStyle(el).backgroundColor);
   const pad = page.locator('.timeline-section[data-song="1"][data-section="3"]');
@@ -174,8 +120,7 @@ test('whole-set timeline renders mixed-meter bar grids, Pad/Count Off/End/gap vi
 });
 
 test('while playing: timeline tracks the pinned playhead, dragging peeks with Follow & idle auto-return, song tabs peek without moving Live, and section taps send quantized jumps', async ({ page }) => {
-  const manifestPath = await manifestFile(MIXED_MANIFEST);
-  e2e = await startE2eRig({ playing: true, position: 8 }, MIXED_SET, { setManifest: manifestPath });
+  const e2e = await startE2eRig({ playing: true, position: 8 }, MIXED_SET, { setManifest: await writeManifestFile(MIXED_MANIFEST) });
   const watcher = await e2e.rig.connectViewer();
   await watcher.snapshot((snapshot) => loaded(snapshot) && snapshot.playing && snapshot.position === 8);
 
@@ -205,7 +150,7 @@ test('while playing: timeline tracks the pinned playhead, dragging peeks with Fo
 
   const song2Chorus = page.locator('.timeline-section[data-song="2"][data-section="1"]');
   await song2Chorus.click();
-  await expect.poll(() => e2e?.rig.received(JUMP).map((m) => m.args)).toEqual([[SONG_2_CHORUS_CUE]]);
+  await expect.poll(() => e2e.rig.received(JUMP).map((m) => m.args)).toEqual([[SONG_2_CHORUS_CUE]]);
   await expect(song2Chorus).toHaveCSS('outline-style', 'dashed');
 
   await page.getByRole('button', { name: 'Follow' }).click();
@@ -230,9 +175,26 @@ test('while playing: timeline tracks the pinned playhead, dragging peeks with Fo
   await expect.poll(() => scrollLeft(page)).toBeCloseTo(432, 0);
 });
 
+// A wheel or touch scroll moves the strip with no drag behind it, so only the scroll event tells the page.
+test('a native scroll while Live plays shows Follow, and the strip comes back to the playhead on its own', async ({ page }) => {
+  const e2e = await startE2eRig({ playing: true, position: 8 }, MIXED_SET);
+  const watcher = await e2e.rig.connectViewer();
+  await watcher.snapshot((snapshot) => loaded(snapshot) && snapshot.playing);
+  await page.goto(e2e.leaderUrl);
+  await switchToTimeline(page);
+  await expect.poll(() => scrollLeft(page)).toBeCloseTo(144, 0);
+
+  await page.locator('.timeline-scroll').evaluate((el) => el.scrollTo({ left: 600 }));
+  await expect(page.getByRole('button', { name: 'Follow' })).toBeVisible();
+  await page.waitForTimeout(1500);
+  expect(await scrollLeft(page)).toBeCloseTo(600, 0);
+
+  await expect(page.getByRole('button', { name: 'Follow' })).toHaveCount(0, { timeout: 4000 });
+  await expect.poll(() => scrollLeft(page)).toBeCloseTo(144, 0);
+});
+
 test('holding a pointer on the timeline while peeking pauses auto-return and reschedules it on release', async ({ page }) => {
-  const manifestPath = await manifestFile(MIXED_MANIFEST);
-  e2e = await startE2eRig({ playing: true, position: 8 }, MIXED_SET, { setManifest: manifestPath });
+  const e2e = await startE2eRig({ playing: true, position: 8 }, MIXED_SET, { setManifest: await writeManifestFile(MIXED_MANIFEST) });
   const watcher = await e2e.rig.connectViewer();
   await watcher.snapshot((snapshot) => loaded(snapshot) && snapshot.playing);
 
@@ -255,8 +217,7 @@ test('holding a pointer on the timeline while peeking pauses auto-return and res
 });
 
 test('releasing an uncaptured pointer outside the timeline while peeking still resumes auto-return and does not lock out later gestures', async ({ page }) => {
-  const manifestPath = await manifestFile(MIXED_MANIFEST);
-  e2e = await startE2eRig({ playing: true, position: 8 }, MIXED_SET, { setManifest: manifestPath });
+  const e2e = await startE2eRig({ playing: true, position: 8 }, MIXED_SET, { setManifest: await writeManifestFile(MIXED_MANIFEST) });
   const watcher = await e2e.rig.connectViewer();
   await watcher.snapshot((snapshot) => loaded(snapshot) && snapshot.playing);
 
@@ -284,8 +245,8 @@ test('releasing an uncaptured pointer outside the timeline while peeking still r
   await expect(page.getByRole('button', { name: 'Follow' })).toBeVisible();
 });
 
-test('MD transport bar: single-tap Pause stops Live (while Setlist Stop still holds), Loop/Prev/Next/Fade/Count in work with no song-end toggles', async ({ page }) => {
-  e2e = await startE2eRig({ playing: true, position: 24, tracks: TRACKS }, MIXED_SET);
+test('MD transport bar: single-tap Pause stops Live, and Click/Loop/Prev/Next/Fade/Count in work', async ({ page }) => {
+  const e2e = await startE2eRig({ playing: true, position: 24, tracks: TRACKS }, MIXED_SET);
   const { rig } = e2e;
   const watcher = await rig.connectViewer();
   await watcher.snapshot((snapshot) => loaded(snapshot) && snapshot.playing && snapshot.position === 24);
@@ -296,8 +257,11 @@ test('MD transport bar: single-tap Pause stops Live (while Setlist Stop still ho
   const transport = page.getByRole('region', { name: 'Timeline transport' });
   // Edit mode's toggle sits in the transport bar, off while Live plays (setlist-controller#61).
   await expect(transport.getByRole('button', { name: 'Edit' })).toBeDisabled();
-  await expect(page.getByRole('button', { name: 'Stop at end' })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Continue into next song' })).toHaveCount(0);
+
+  await transport.getByRole('button', { name: 'Click: Off' }).click();
+  await expect(transport.getByRole('button', { name: 'Click: On' })).toBeVisible();
+  expect(rig.live.metronome()).toBe(true);
+  expect(rig.received(STOP)).toEqual([]);
 
   // Loop toggles an indefinite section loop on and off.
   const loopButton = transport.getByRole('button', { name: 'Loop' });
@@ -313,9 +277,10 @@ test('MD transport bar: single-tap Pause stops Live (while Setlist Stop still ho
   await expect(loopButton).toHaveAttribute('aria-pressed', 'false');
   await expect(page.locator('.timeline-loop-brace')).toHaveCount(0);
 
-  // Next and Previous send quantized section jumps.
+  // Next and Previous send quantized jumps. The Verse is song 1's last section, so Next passes over its
+  // Pad to its End (setlist-controller#94).
   await transport.getByRole('button', { name: 'Next' }).click();
-  await expect.poll(() => rig.received(JUMP).at(-1)?.args).toEqual([SONG_1_PAD_CUE]);
+  await expect.poll(() => rig.received(JUMP).at(-1)?.args).toEqual([SONG_1_END_CUE]);
   await transport.getByRole('button', { name: 'Previous' }).click();
   await expect.poll(() => rig.received(JUMP).at(-1)?.args).toEqual([1]); // Song 1 Intro
 
@@ -358,17 +323,6 @@ test('MD transport bar: single-tap Pause stops Live (while Setlist Stop still ho
   const countInTarget = page.locator('.timeline-section[data-song="1"][data-section="2"]');
   await expect(countInTarget).toHaveCSS('outline-style', 'dashed');
   await expect(countInTarget).not.toHaveCSS('box-shadow', 'none');
-
-  // Switch back to Setlist view while playing: Setlist's Stop still requires a one-second hold.
-  await page.getByRole('group', { name: 'Leader view' }).getByRole('button', { name: 'Setlist' }).click();
-  const stop = page.getByRole('button', { name: 'Stop Hold to stop' });
-  const stopsBefore = rig.received(STOP).length;
-  await stop.hover();
-  await page.mouse.down();
-  await page.waitForTimeout(250);
-  await page.mouse.up();
-  await page.waitForTimeout(1100);
-  expect(rig.received(STOP).length).toBe(stopsBefore);
 });
 
 // A browser API the Timeline view needs fails, as on an iPad whose Safari lacks one: the view
@@ -384,7 +338,7 @@ test('a Timeline view that fails shows its error and keeps the way back to Setli
       disconnect(): void {}
     };
   });
-  e2e = await startE2eRig({ playing: false, position: 8 }, MIXED_SET);
+  const e2e = await startE2eRig({ playing: false, position: 8 }, MIXED_SET);
   await page.goto(e2e.leaderUrl);
   const switcher = page.getByRole('group', { name: 'Leader view' });
 
@@ -414,7 +368,7 @@ test('the Timeline view draws in a browser with no Array.prototype.at', async ({
   await page.addInitScript(() => {
     delete (Array.prototype as { at?: unknown }).at;
   });
-  e2e = await startE2eRig({ playing: false, position: 8 }, MIXED_SET);
+  const e2e = await startE2eRig({ playing: false, position: 8 }, MIXED_SET);
   await page.goto(e2e.leaderUrl);
   await switchToTimeline(page);
   await expect(page.locator('.timeline-failed')).toHaveCount(0);

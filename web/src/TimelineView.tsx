@@ -13,7 +13,9 @@ import { FadeOutButton } from './FadeOutButton.tsx';
 import { LeaderViewSwitcher } from './LeaderViewSwitcher.tsx';
 import { LiveNotConnected } from './NowPlaying.tsx';
 import { SafeModeToggle } from './SafeModeToggle.tsx';
+import { jumpsMadeIn, jumpTargetName, plannedJumpName } from './section-names.ts';
 import { sectionControlState, sectionState } from './section-state.ts';
+import { SectionButton } from './SectionControls.tsx';
 import { buildTimeline, PEEK_IDLE_MS } from './timeline-model.ts';
 import { TimelineEditButton } from './TimelineEditButton.tsx';
 import { TimelinePauseButton } from './TimelinePauseButton.tsx';
@@ -48,7 +50,7 @@ export function TimelineView({
   onLeaderView(view: LeaderView): void;
   send(command: Command): void;
 }) {
-  const { live, playing, position, now, jump, countIn, starting, loop, fade, songMeters, safeMode, metronome } = snapshot;
+  const { live, playing, position, now, jump, countIn, countInNext, starting, loop, fade, songMeters, safeMode, metronome, renaming } = snapshot;
   const liveReady = connected && live === 'connected';
   // While Live is stopped the strip seeks: a drag, a tap on a bar and a song tab each park Live's
   // playhead on a bar (setlist-controller#60). While it plays they peek and jump, as before.
@@ -58,13 +60,20 @@ export function TimelineView({
   const editAvailable = liveReady && !playing;
   if (editMode && !editAvailable) setEditMode(false);
   const editing = editMode && editAvailable;
-  const seeking = liveReady && !playing && !editing;
+  // A skip or a restore still on its way to Live: the server ignores another until it is done, so every
+  // section shows disabled for that moment (setlist-controller#201).
+  const editWaits = editing && renaming === true;
+  // Live still stopped with a start on its way to it, or a count-in held: the server ignores a seek then, so
+  // the strip previews nothing and goes back to the playhead once let go, and a tap on a section or a song
+  // tab does nothing (setlist-controller#80).
+  const startWaits = liveReady && !playing && !editing && (starting || countIn);
+  const seeking = liveReady && !playing && !startWaits && !editing;
   const guardedSong = activeSong(countIn, jump, now);
   const playheadSong = set.songs.find((song) => song.number === now?.song);
   const playheadSection = now && playheadSong?.sections[now.section];
 
   const layout = useMemo(() => buildTimeline(set, songMeters, position), [set, songMeters, position]);
-  const activeLoop = useMemo(() => layout.loopRect(loop), [layout, loop]);
+  const activeLoop = layout.loopRect(loop);
 
   const viewportRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -77,7 +86,6 @@ export function TimelineView({
       if (element.clientWidth > 0) setViewportWidth(element.clientWidth);
     };
     measure();
-    if (typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
@@ -107,21 +115,14 @@ export function TimelineView({
     setPrevPosition(position);
     setPreview(null);
   }
+  // A drag that a start's wait cuts into goes nowhere, so its bar leaves the readout.
+  if (startWaits && preview) setPreview(null);
 
-  const playingRef = useRef(playing);
-  useEffect(() => {
-    playingRef.current = playing;
-  }, [playing]);
-
-  const followingRef = useRef(following);
-  useEffect(() => {
-    followingRef.current = following;
-  }, [following]);
-
-  const updateFollowing = useCallback((next: boolean) => {
-    followingRef.current = next;
-    setFollowing(next);
-  }, []);
+  // The values the handlers and timers read when they fire, which may be after a render.
+  const latest = useRef({ playing, seeking, startWaits, position, set, songMeters, layout, send });
+  useLayoutEffect(() => {
+    latest.current = { playing, seeking, startWaits, position, set, songMeters, layout, send };
+  });
 
   const idleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -148,12 +149,12 @@ export function TimelineView({
 
   const scheduleAutoReturn = useCallback(() => {
     clearAutoReturn();
-    if (!playingRef.current) return;
+    if (!latest.current.playing) return;
     idleTimerRef.current = setTimeout(() => {
       idleTimerRef.current = null;
-      if (playingRef.current && !dragRef.current.active) updateFollowing(true);
+      if (latest.current.playing && !dragRef.current.active) setFollowing(true);
     }, PEEK_IDLE_MS);
-  }, [clearAutoReturn, updateFollowing]);
+  }, [clearAutoReturn]);
 
   const scrollToX = useCallback((x: number) => {
     const scroll = scrollRef.current;
@@ -168,12 +169,6 @@ export function TimelineView({
     if (!following || position === null || dragging || settleTimerRef.current !== null) return;
     scrollToX(layout.beatToX(position));
   }, [following, position, layout, viewportWidth, dragging, scrollToX]);
-
-  // The values the pointer and scroll handlers read when they fire, which may be after a render.
-  const latest = useRef({ seeking, set, songMeters, layout, send });
-  useLayoutEffect(() => {
-    latest.current = { seeking, set, songMeters, layout, send };
-  });
 
   // The bar line nearest the beat under the pinned playhead: the strip's scroll offset is that beat's
   // x on the track, since the canvas is padded by the playhead's offset.
@@ -206,7 +201,15 @@ export function TimelineView({
     if (line) seekTo(line);
   }, [lineUnderPlayhead, seekTo]);
 
-  // A stopped scroll with no mouse drag behind it seeks once it settles: SCROLL_SETTLE_MS with no
+  // A stopped scroll that has settled seeks to the bar under the playhead, or, while a start waits, goes back
+  // to the playhead.
+  const settled = useCallback(() => {
+    const { seeking: seeks, startWaits: waits, position: at, layout: shown } = latest.current;
+    if (seeks) seekUnderPlayhead();
+    else if (waits && at !== null) scrollToX(shown.beatToX(at));
+  }, [scrollToX, seekUnderPlayhead]);
+
+  // A stopped scroll with no mouse drag behind it settles (settled) after SCROLL_SETTLE_MS with no
   // scroll event and no finger down, or scrollend where the browser has it.
   const scheduleSettle = useCallback(() => {
     if (settleTimerRef.current !== null) clearTimeout(settleTimerRef.current);
@@ -216,36 +219,23 @@ export function TimelineView({
         return;
       }
       settleTimerRef.current = null;
-      if (latest.current.seeking) seekUnderPlayhead();
+      settled();
     }, SCROLL_SETTLE_MS);
-  }, [seekUnderPlayhead]);
-
-  useEffect(() => {
-    const scroll = scrollRef.current;
-    if (!scroll) return;
-    const onScrollEnd = () => {
-      if (settleTimerRef.current === null || dragRef.current.active) return;
-      clearTimeout(settleTimerRef.current);
-      settleTimerRef.current = null;
-      if (latest.current.seeking) seekUnderPlayhead();
-    };
-    scroll.addEventListener('scrollend', onScrollEnd);
-    return () => scroll.removeEventListener('scrollend', onScrollEnd);
-  }, [seekUnderPlayhead]);
+  }, [settled]);
 
   const resumeFollow = useCallback(() => {
     clearAutoReturn();
-    updateFollowing(true);
+    setFollowing(true);
     if (position !== null) scrollToX(layout.beatToX(position));
-  }, [clearAutoReturn, position, layout, scrollToX, updateFollowing]);
+  }, [clearAutoReturn, position, layout, scrollToX]);
 
   const peekSong = useCallback(
     (startBeat: number) => {
-      updateFollowing(false);
+      setFollowing(false);
       scrollToX(layout.beatToX(startBeat));
       scheduleAutoReturn();
     },
-    [layout, scheduleAutoReturn, scrollToX, updateFollowing],
+    [layout, scheduleAutoReturn, scrollToX],
   );
 
   const finishPointer = useCallback(
@@ -265,7 +255,7 @@ export function TimelineView({
         // A mouse drag of the stopped strip seeks once, on release, never during it.
         if (latest.current.seeking) seekUnderPlayhead();
       }
-      if (!followingRef.current) scheduleAutoReturn();
+      scheduleAutoReturn();
     },
     [scheduleAutoReturn, seekUnderPlayhead],
   );
@@ -288,7 +278,7 @@ export function TimelineView({
     if (dragRef.current.active) return;
     const scroll = scrollRef.current;
     if (!scroll) return;
-    if (!followingRef.current) clearAutoReturn();
+    clearAutoReturn();
     dragRef.current = {
       pointerId: event.pointerId,
       pointerType: event.pointerType,
@@ -313,8 +303,8 @@ export function TimelineView({
     if (!drag.moved) {
       drag.moved = true;
       setDragging(true);
-      if (!latest.current.seeking) {
-        updateFollowing(false);
+      if (!latest.current.seeking && !latest.current.startWaits) {
+        setFollowing(false);
         clearAutoReturn();
       }
       try {
@@ -346,26 +336,34 @@ export function TimelineView({
     expectedScrollLeftRef.current = null;
     // Stopped, the readout previews the bar under the playhead, and a scroll with no mouse drag
     // behind it, as a touch scroll is, seeks once it settles.
-    if (seeking) {
-      setPreview(lineUnderPlayhead());
+    // While a start waits it does neither, and goes back to the playhead.
+    if (seeking || startWaits) {
+      if (seeking) setPreview(lineUnderPlayhead());
       const drag = dragRef.current;
       if (!drag.active || drag.pointerType !== 'mouse') scheduleSettle();
       return;
     }
-    updateFollowing(false);
+    setFollowing(false);
     if (!dragRef.current.active) scheduleAutoReturn();
+  };
+
+  const onScrollEnd = () => {
+    if (settleTimerRef.current === null || dragRef.current.active) return;
+    clearTimeout(settleTimerRef.current);
+    settleTimerRef.current = null;
+    settled();
   };
 
   const previewSong = preview && set.songs.find((song) => song.number === preview.address.song);
   const previewSection = preview && previewSong?.sections[preview.address.section];
   const previewBlock = preview && layout.sections.find((block) => block.song === preview.address.song && block.section === preview.address.section);
 
-  const jumpTarget = jump && (jump.section === 'end' ? 'End' : sectionAt(set, jump)?.name);
+  const jumpTarget = jumpTargetName(set, jump);
   const loopedSection = loop?.section && sectionAt(set, loop.section);
   // A counted planned loop says the passes still to come after the one playing, as the now-playing panel does.
   const passes = loop?.left === undefined ? '' : `, ${morePasses(loop.left)}`;
 
-  const { looping, canPrevious, canNext, canLoop } = sectionControlState(set, now, jump, countIn, loop, { position, playing, safeMode });
+  const { looping, canPrevious, canNext, canLoop } = sectionControlState(set, now, jump, countIn, countInNext, loop, { position, playing, safeMode });
 
   return (
     <div className="timeline-view">
@@ -423,10 +421,10 @@ export function TimelineView({
                 // Stopped, a song tab parks Live on the song's first locator. In Edit mode it only brings the song into
                 // view, and lets go of the playhead as an Edit-mode drag does, so a snapshot does not snap the strip back.
                 if (editing) {
-                  updateFollowing(false);
+                  setFollowing(false);
                   scrollToX(layout.beatToX(song.startBeat));
                 } else if (seeking) seekTo({ beat: song.startBeat, address: { song: song.number, section: 0 }, bar: 1 });
-                else peekSong(song.startBeat);
+                else if (!startWaits) peekSong(song.startBeat);
               }}
             >
               {!isUntitled && <span className="timeline-song-tab-number">{song.number}</span>}
@@ -460,6 +458,7 @@ export function TimelineView({
           onPointerCancel={onPointerEnd}
           onClickCapture={onClickCapture}
           onScroll={onScroll}
+          onScrollEnd={onScrollEnd}
         >
           <div
             className="timeline-canvas"
@@ -509,8 +508,7 @@ export function TimelineView({
                   const enabled = liveReady && (!heldInSong || (song !== undefined && countInLandsOn(song, block.section)));
                   const isCountInTarget = countIn && waiting;
                   // Where the section's planned jump goes when it ends, as the setlist's "to <name>" mark.
-                  const jumpIndex = song?.sections[block.section]?.jump;
-                  const jumpTo = jumpIndex === undefined ? undefined : song?.sections[jumpIndex]?.name;
+                  const jumpTo = song && plannedJumpName(song.sections, block.section, jumpsMadeIn(snapshot.jumpsMade, song.number));
                   const title = song ? songTitle(song) : `Song ${block.song}`;
                   // In Edit mode, what a tap does to the section, by the rule the server keeps: null for a protected one.
                   const change = editing && song ? skipChange(song, block.section) : null;
@@ -525,7 +523,7 @@ export function TimelineView({
                         classes,
                         isCountInTarget && 'count-in-target',
                         safeGuarded && !editing && 'safe-guarded',
-                        !enabled && 'unavailable',
+                        (!enabled || editWaits) && 'unavailable',
                         editing && (action ? 'edit-target' : 'edit-protected'),
                       ]
                         .filter(Boolean)
@@ -537,13 +535,13 @@ export function TimelineView({
                       data-beats-per-bar={block.beatsPerBar}
                       style={{ left: block.left, width: block.width }}
                       aria-pressed={editing ? undefined : waiting}
-                      aria-disabled={(editing ? !action : safeGuarded) || undefined}
+                      aria-disabled={(editing ? !action || editWaits : safeGuarded) || undefined}
                       aria-label={action ? `${action} ${block.name}, ${title}` : `${block.name}, ${title}`}
                       disabled={!enabled}
                       onClick={(event) => {
                         // In Edit mode a tap skips or restores the section, and a protected one does nothing.
                         if (editing) {
-                          if (change) send({ kind: 'set-skip', ...address, skip: change === 'skip' });
+                          if (change && !editWaits) send({ kind: 'set-skip', ...address, skip: change === 'skip' });
                           return;
                         }
                         // Stopped, a tap parks Live on the start of the bar under it. A click from the
@@ -554,10 +552,10 @@ export function TimelineView({
                           seekTo(line ?? { beat: block.time, address, bar: 1 });
                           return;
                         }
+                        if (startWaits) return;
                         if (!safeGuarded) send({ kind: 'jump', ...address });
                       }}
                     >
-                      <span className="timeline-waveform-layer" aria-hidden="true" />
                       <span className="timeline-bar-grid" aria-hidden="true">
                         {block.ticks.map((tick) => (
                           <span
@@ -616,32 +614,10 @@ export function TimelineView({
 
       <section className="timeline-transport" aria-label="Timeline transport">
         <TimelinePauseButton available={liveReady} playing={playing} countIn={countIn} starting={starting} safeMode={safeMode} send={send} />
-        <button
-          type="button"
-          className={['section-control', !(liveReady && canPrevious) && 'unavailable'].filter(Boolean).join(' ')}
-          disabled={!(liveReady && canPrevious)}
-          onClick={() => send({ kind: 'previous', across: true })}
-        >
-          Previous
-        </button>
-        <button
-          type="button"
-          className={['section-control', looping && 'on', !(liveReady && canLoop) && 'unavailable'].filter(Boolean).join(' ')}
-          aria-pressed={looping}
-          disabled={!(liveReady && canLoop)}
-          onClick={() => send({ kind: 'loop' })}
-        >
-          Loop
-        </button>
-        <button
-          type="button"
-          className={['section-control', !(liveReady && canNext) && 'unavailable'].filter(Boolean).join(' ')}
-          disabled={!(liveReady && canNext)}
-          onClick={() => send({ kind: 'next', across: true })}
-        >
-          Next
-        </button>
-        <CountInButton song={playheadSong} now={now} playable={liveReady} playing={playing} send={send} />
+        <SectionButton label="Previous" enabled={liveReady && canPrevious} onClick={() => send({ kind: 'previous', across: true })} />
+        <SectionButton label="Loop" enabled={liveReady && canLoop} pressed={looping} onClick={() => send({ kind: 'loop' })} />
+        <SectionButton label="Next" enabled={liveReady && canNext} onClick={() => send({ kind: 'next', across: true })} />
+        <CountInButton song={playheadSong} now={now} playable={liveReady} playing={playing} countIn={countIn} starting={starting} send={send} />
         <FadeOutButton available={liveReady} playing={playing} fade={fade} send={send} />
         <ClickButton metronome={metronome} available={liveReady} send={send} />
         <TimelineEditButton
@@ -651,7 +627,7 @@ export function TimelineView({
             setEditMode(next);
             // A drag in Edit mode leaves the stopped strip where it was dragged; leaving it puts the strip back under
             // the playhead, as a stopped strip always is.
-            if (!next) updateFollowing(true);
+            if (!next) setFollowing(true);
           }}
         />
       </section>

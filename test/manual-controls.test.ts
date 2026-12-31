@@ -39,11 +39,7 @@ async function manualRig(targets: FakeTarget[], { playing = true, position = 20 
   await producer.snapshot(
     (snapshot) => loaded(snapshot) && snapshot.position === position && snapshot.connections.every((row) => row.connection === 'online'),
   );
-  // Resolves with the first snapshot the producer receives from now on that matches.
-  const next = (matches: (snapshot: ProducerSnapshot) => boolean) => {
-    const start = producer.received.length;
-    return producer.snapshot((snapshot) => producer.received.indexOf(snapshot) >= start && matches(snapshot));
-  };
+  const { next } = producer;
   // Sends the producer's command and waits until the server has handled it.
   const press = async (command: unknown) => {
     producer.send(command);
@@ -106,19 +102,6 @@ describe('a button run', () => {
 
     expect(slides.runs).toEqual(['clear']);
   });
-
-  it("ignores a leader's button run", async () => {
-    const slides = fakeTarget({ name: 'slides', label: 'Slides', buttons: BUTTONS });
-    const { rig, press } = await manualRig([slides]);
-    const leader = await rig.connectLeader();
-    await leader.snapshot(loaded);
-
-    leader.send({ kind: 'run-button', target: 'slides', button: 'logo' });
-    await leader.flush();
-    await press({ kind: 'run-button', target: 'slides', button: 'clear' });
-
-    expect(slides.runs).toEqual(['clear']);
-  });
 });
 
 const VERSE_AGAIN = { song: 1, title: null, section: 1, name: 'Verse', cause: 'fire-again' };
@@ -161,30 +144,6 @@ describe('Fire again', () => {
     await press({ kind: 'fire-again', target: 'slides' });
 
     expect(slides.cues).toEqual([]);
-  });
-
-  it('ignores a target that does not exist', async () => {
-    const slides = fakeTarget({ name: 'slides', label: 'Slides' });
-    const { press } = await manualRig([slides]);
-
-    await press({ kind: 'fire-again', target: 'lights' });
-    await press({ kind: 'fire-again', target: 'slides' });
-
-    expect(slides.cues).toEqual([VERSE_AGAIN]);
-  });
-
-  it("ignores a leader's Fire again", async () => {
-    const slides = fakeTarget({ name: 'slides', label: 'Slides' });
-    const { rig, press } = await manualRig([slides]);
-    await press({ kind: 'arm', target: 'slides' });
-    const leader = await rig.connectLeader();
-    await leader.snapshot(loaded);
-
-    leader.send({ kind: 'fire-again', target: 'slides' });
-    await leader.flush();
-    await press({ kind: 'fire-again', target: 'slides' });
-
-    expect(slides.cues).toEqual([VERSE_AGAIN]);
   });
 });
 

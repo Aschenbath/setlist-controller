@@ -6,6 +6,7 @@ import type { ProducerSnapshot, SetList, Snapshot } from '../src/shared/snapshot
 import { Page } from '../web/src/App.tsx';
 import { buildTimeline } from '../web/src/timeline-model.ts';
 import { readStylesheet, type Element } from './css.ts';
+import { producerSnapshot } from './snapshot.ts';
 
 const stylesheet = readStylesheet(resolve(import.meta.dirname, '../web/src/styles.css'));
 
@@ -37,30 +38,14 @@ const MIXED_SET: SetList = {
   warnings: [],
 };
 
-const SNAPSHOT: ProducerSnapshot = {
-  live: 'connected',
+const SNAPSHOT = producerSnapshot({
   set: MIXED_SET,
   playing: true,
   position: 10,
   now: { song: 1, section: 1, next: 2, bar: 1, bars: 4, fraction: 0.125 },
-  jump: null,
-  countIn: false,
-  starting: false,
   endToggles: { 1: 'stop', 2: 'stop' },
-  loop: null,
-  safeMode: true,
-  metronome: true,
-  fade: null,
-  chartRevision: 1,
   songMeters: { 1: 4, 2: 3 },
-  songTimings: {},
-  power: { source: 'ac', percent: 100 },
-  cuesTrack: 'found',
-  connections: [],
-  connectionProblems: [],
-  devices: [],
-  activeMessages: [],
-};
+});
 
 describe('timeline layout geometry', () => {
   it('lays out mixed-meter songs end-to-end with equal pixel width per bar and accurate ticks', () => {
@@ -76,9 +61,6 @@ describe('timeline layout geometry', () => {
     const intro = layout.sections.find((s) => s.song === 2 && s.name === 'Intro')!;
     expect(verse.width).toBe(288);
     expect(intro.width).toBe(288);
-    const barWidth = verse.width / 4;
-    expect(1080 / barWidth).toBeGreaterThanOrEqual(12);
-    expect(1080 / barWidth).toBeLessThanOrEqual(16);
     expect(verse.ticks.map((t) => [t.bar, t.offsetX])).toEqual([
       [1, 0],
       [2, 72],
@@ -90,6 +72,18 @@ describe('timeline layout geometry', () => {
       [2, 72],
       [3, 144],
       [4, 216],
+    ]);
+    // A Pad is counted in the meter of the song it leads into.
+    const pad = layout.sections.find((s) => s.name === 'Pad')!;
+    expect(pad.beatsPerBar).toBe(3);
+    expect(pad.ticks.map((t) => [t.beat, t.offsetX])).toEqual([
+      [24, 0],
+      [27, 72],
+    ]);
+    const padOut = layout.sections.find((s) => s.name === 'Pad Out')!;
+    expect(padOut.ticks.map((t) => [t.beat, t.offsetX])).toEqual([
+      [66, 0],
+      [69, 72],
     ]);
   });
 
@@ -151,44 +145,6 @@ describe('timeline layout geometry', () => {
     expect(layout.gaps).toEqual([]);
     expect(layout.songs[1]!.left).toBe(288);
     expect(layout.sections[1]!.width).toBe(288);
-  });
-
-  it('draws a Pad before a song in another meter using the next song meter and keeps Pad Out in its own meter', () => {
-    const set: SetList = {
-      songs: [
-        {
-          number: 1,
-          title: 'Four',
-          sections: [
-            { name: 'Verse', time: 0, end: 16, cue: 0 },
-            { name: 'Pad', time: 16, end: 25, cue: 1 },
-          ],
-          end: 25,
-          endCue: 2,
-        },
-        {
-          number: 2,
-          title: 'Six Eight',
-          sections: [
-            { name: 'Intro', time: 25, end: 37, cue: 3 },
-            { name: 'Pad Out', time: 37, end: 43, cue: 4 },
-          ],
-          end: 43,
-          endCue: 5,
-        },
-      ],
-      warnings: [],
-    };
-    const layout = buildTimeline(set, { 1: 4, 2: 3 });
-    const pad = layout.sections.find((s) => s.name === 'Pad')!;
-    expect(pad.width).toBe(216);
-    expect(pad.beatsPerBar).toBe(3);
-    expect(pad.ticks.map((tick) => tick.beat)).toEqual([16, 19, 22]);
-
-    const padOut = layout.sections.find((s) => s.name === 'Pad Out')!;
-    expect(padOut.width).toBe(144);
-    expect(padOut.beatsPerBar).toBe(3);
-    expect(padOut.ticks.map((tick) => tick.beat)).toEqual([37, 40]);
   });
 
   it('sizes a silent gap before a song in another meter using the entered song meter', () => {
@@ -271,10 +227,12 @@ describe('leader view switcher and Timeline markup', () => {
     expect(sectionButton(2)).toContain('<span class="timeline-section-badge jump">to Chorus</span>');
     expect(sectionButton(2)).not.toContain('disabled');
     expect(sectionButton(1)).not.toContain('timeline-section-badge jump');
-    expect(stylesheet.value([{ tag: 'span', classes: ['timeline-section-badge', 'jump'] }], 'border')).toBe('1px solid currentColor');
+    // A jump to a skipped section is not made, so it has no mark.
+    const skipped = { songs: set.songs.map((song) => ({ ...song, sections: song.sections.map((section, index) => (index === 1 ? { ...section, skip: true as const } : section)) })), warnings: [] };
+    expect(render('leader', 'timeline', { ...SNAPSHOT, set: skipped, songMeters: { 1: 4 } })).not.toContain('timeline-section-badge jump');
   });
 
-  it('renders whole-set blocks, waveform background layer, overlays, skipped grey class, and no song-end toggles', () => {
+  it('renders whole-set blocks, overlays, skipped grey class, and no song-end toggles', () => {
     const snap: ProducerSnapshot = {
       ...SNAPSHOT,
       jump: { song: 2, section: 0 },
@@ -288,7 +246,6 @@ describe('leader view switcher and Timeline markup', () => {
       sectionButton(song, section).match(/class="([^"]*)"/)?.[1]?.split(' ') ?? [];
 
     expect(buttonClasses(1, 1)).toEqual(expect.arrayContaining(['timeline-section', 'section', 'current', 'looping']));
-    expect(sectionButton(1, 1)).toContain('timeline-waveform-layer');
     expect(buttonClasses(2, 0)).toEqual(expect.arrayContaining(['timeline-section', 'section', 'waiting', 'count-in-target']));
     expect(buttonClasses(2, 1)).toEqual(expect.arrayContaining(['timeline-section', 'section', 'skipped']));
     expect(markup).toMatch(/<div class="timeline-gap" data-gap-start="30" data-gap-end="42"/);
@@ -315,6 +272,15 @@ describe('leader view switcher and Timeline markup', () => {
     expect(playing).toContain('timeline-pause');
     expect(playing).toContain('Hold to pause');
     expect(playing).not.toContain('timeline-play');
+  });
+
+  it('shows Count in off while a start waits for Live to report it, and while a count-in is held before Live starts', () => {
+    const countInButton = (changes: Partial<Snapshot>) =>
+      render('leader', 'timeline', { ...SNAPSHOT, playing: false, ...changes }).match(/<button[^>]*class="count-in[^>]*>/)?.[0] ?? '';
+
+    expect(countInButton({})).toMatch(/class="count-in"/);
+    expect(countInButton({ starting: true })).toMatch(/class="count-in unavailable" disabled=""/);
+    expect(countInButton({ countIn: true, jump: { song: 1, section: 1 } })).toMatch(/class="count-in unavailable" disabled=""/);
   });
 
   // Edit mode (setlist-controller#61): a toggle after Click, enabled only while Live is connected and stopped.

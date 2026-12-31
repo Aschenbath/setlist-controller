@@ -1,4 +1,5 @@
 import { setTimeout as wait } from 'node:timers/promises';
+import { LANDING_TOLERANCE_BEATS as EPSILON } from '../shared/abletonosc.ts';
 import { nameKey, namesMatch } from '../shared/match-name.ts';
 import { itemFor, itemsNamed, occurrenceAt } from '../shared/occurrence.ts';
 import { itemTitle, songPresentation } from '../shared/song-presentation.ts';
@@ -6,6 +7,7 @@ import { songTitle, type ConnectionChoice, type SetList, type Song } from '../sh
 import { realClock, type Clock } from './clock.ts';
 import type { TargetKind } from './connections-config.ts';
 import type { Cue } from './cues.ts';
+import { logTime } from './log-stamps.ts';
 import { picksStore, type StoredPlaylist } from './propresenter-picks.ts';
 import { NO_SLIDE_TIMING, NOT_A_LIST, readSlideTiming, type SlideTiming } from './slide-timing.ts';
 import type { FileCheck, SlidePlan, Target, TargetButton, TargetReport } from './target.ts';
@@ -30,27 +32,43 @@ import type { FileCheck, SlidePlan, Target, TargetButton, TargetReport } from '.
 // A stream that goes quiet does not put ProPresenter offline: slide changes go out by HTTP, and the
 // stream only feeds the row's slide text. On 2026-11-03, after it had run for 1 day and 15 hours, the
 // home ProPresenter sent its heartbeat every 10 to 23 s and then not at all, while /version still
-// answered, and reopening the stream never brought it back (setlist-controller#302). So after 10 s
-// with no frame of any kind, counted from the last frame or the stream's open, /version is asked, one
-// at a time. An answer, with no frame since it went, keeps ProPresenter online, and the stream is
-// opened again, with the wait doubled each time up to 60 s, so the reopens come at 10, 20, 40, 60 and
-// 60 s of silence; a heartbeat brings the wait back to 10 s, and so does going offline. Only a failed
-// or timed-out /version puts ProPresenter offline. From the first answered probe until a heartbeat
-// comes, the stream is quiet: the row keeps the last slide text and shows "slide text not live, status
-// stream quiet" after it, the check names "ProPresenter's status stream is quiet: quit and reopen
-// ProPresenter before the service." first among its problems, and the log gets one line when the quiet
-// starts and one when the heartbeat comes back, none for each reopen. Going offline ends the quiet
-// with no line. A cue or a slide change that came due while ProPresenter was offline and armed, or
-// whose trigger got no answer before it went offline, as when that trigger is what finds it gone, is
-// sent once it comes back, as the slide for the playhead, when it is still armed and Live is still in
-// that section (connections.ts).
+// answered, and reopening the stream never brought it back (setlist-controller#302). So after 10 s with
+// no frame of any kind, counted from the last frame or the stream's open, /version is asked, one at a
+// time. An answer, with no frame since it went, keeps ProPresenter online, and the stream is opened
+// again, with the wait doubled each time up to 60 s, so the reopens come at 10, 20, 40, 60 and 60 s of
+// silence; a heartbeat, or any frame after the ones a stream opens with, brings the wait back to 10 s,
+// and so does going offline. Only a failed or timed-out /version puts ProPresenter offline. From the
+// first answered probe until the heartbeat is steady again, coming for 10 s with no gap over 3 s, the
+// stream is quiet, so one heartbeat every 10 to 23 s, as that ProPresenter sent for hours, holds the
+// quiet and never runs the check again for each (setlist-controller#331). While it is quiet, the row
+// keeps the last slide text and shows "slide text not live, status stream quiet" after it, but not
+// while slide frames still come: a status/slide frame takes that line off, other than the ones a stream
+// sends as it opens. From then on the probes stay 10 s apart, and the line comes back when the reopened
+// stream's first slide, or the live slide read, shows a slide the stream never sent, when that read
+// fails, or when the stream does not open again (setlist-controller#332). The check names
+// "ProPresenter's status stream is quiet: quit and reopen ProPresenter before the service." first among
+// its problems, and the log gets one line when the quiet starts and one when the heartbeat is steady
+// again. Going offline ends the quiet with no line. A cue or a slide change that came due while
+// ProPresenter was offline and armed, or whose trigger got no answer before it went offline, as when
+// that trigger is what finds it gone, is sent once it comes back, as the slide for the playhead, when
+// it is still armed and Live is still in that section (connections.ts).
+//
+// The log also gets the time of each opening of the stream, and the start and length of each gap
+// between heartbeats over 3 s, to show whether the heartbeat stops by itself as ProPresenter runs or
+// when the server connects (setlist-controller#336). The first is written at once, and those of the
+// next 5 minutes share one line, so a slow heartbeat does not flood the log; going offline and stopping
+// write what is left. A steady heartbeat writes nothing.
 //
 // The row's read-only state is the current slide's text and the next slide's, at each status/slide
 // frame, and none after a clear: a status/slide with neither, a presentation/current with no
 // presentation, or a Clear slide press that ProPresenter answers with a 2xx, at once, since some
 // clears brought no status/slide. A stream that opens over a slide with words sends that slide at
 // once, its presentation/current and then its status/slide, within 166 ms at home on 2026-11-10, and
-// that frame is decided like any other. On each open, at the server's start and after a reconnect,
+// that frame is decided like any other, except that the slide the screen was left on is no change by
+// hand (setlist-controller#335): the slide showing before the drop, as after the producer's Arm, which
+// expects none, or the slide an accepted Next slide or Previous slide moved to with no frame. Only the
+// stream's first slide counts so, and a live slide read that finds none ends it, so the same slide
+// pressed by hand onto a screen cleared during the drop still pauses. On each open, at the server's start and after a reconnect,
 // the adapter also reads the live slide once, GET /v1/status/slide, whose answer has a status/slide
 // frame's shape, and shows its text as a frame would, unless a status/slide frame or a clear came while
 // the read was out, which is at least as new. The read answers 204 when no slide with words shows, so
@@ -64,9 +82,10 @@ import type { FileCheck, SlidePlan, Target, TargetButton, TargetReport } from '.
 // restart, and a set the server has not seen asks for a pick again. The picked playlist is read, with
 // each presentation it links, on a pick, on Refresh, when the set read from Live changes, and when
 // ProPresenter comes online, since ProPresenter links a Planning Center song to its presentation
-// only some time after it pulls the playlist. A presentation read that answers 5xx, as a cold read of
-// There Is Freedom answered 500 at home on 2026-11-02, is asked again up to twice, a second apart, and
-// one that still fails is a problem in the check naming the song and the status, not "no
+// only some time after it pulls the playlist. A read of the playlists, the picked playlist, a
+// presentation or the libraries that answers 5xx, as a cold read of There Is Freedom answered 500 at
+// home on 2026-11-02, is asked again up to twice, a second apart (setlist-controller#333), and a
+// presentation's that still fails is a problem in the check naming the song and the status, not "no
 // presentation", so the producer presses Refresh rather than fixing the playlist (checkLines).
 //
 // A cue for section S of song T triggers GET /v1/presentation/{uuid}/{index}/trigger, a slide of a
@@ -90,8 +109,11 @@ import type { FileCheck, SlidePlan, Target, TargetButton, TargetReport } from '.
 // start puts slide 1 in the plan that many bars before the section's start, on a negative beat, for a
 // line sung on a pickup: the server sends it there less the lead, as it plays forward into the section,
 // on a loop wrap on the section itself and on a crossing into the next song, and it skips a clear the
-// slide comes due at or before (connections.ts); a broken entry changes nothing, and the check names
-// it. The check names a title in the file that matches no
+// slide comes due at or before (connections.ts); a start above 0, at most the lead and before slide 2
+// and the section's end, puts slide 1 on a positive beat, so it goes that much later than the lead
+// alone sends it, on the downbeat at the most, played into, on a loop wrap on the section itself and on
+// a crossing, and from the downbeat on it is the section's slide, as on beat 0 (connections.ts); a
+// broken entry changes nothing, and the check names it. The check names a title in the file that matches no
 // song in the set and no presentation in ProPresenter's libraries too, as a typo is, read from GET
 // /v1/libraries and GET /v1/library/{name} only when a title matches no song in the set, in the shapes
 // the home ProPresenter answered on 2026-11-06 (test/fixtures/propresenter). A cue handed with no slide triggers the group's first. Nothing is ever sent as
@@ -150,16 +172,22 @@ import type { FileCheck, SlidePlan, Target, TargetButton, TargetReport } from '.
 // it to the slide whose text the frame shows (decide), and a presentation/current naming another
 // presentation moves it there (nowIn). A press's request is chosen when its turn in line comes,
 // so a cue's clear handed before it counts. Before any slide of the presentation last triggered has
-// shown, as when ProPresenter refused the next song's first trigger after a clear, and after a clear
-// made in ProPresenter itself, the buttons send the active paths as ever. A 404 to next or previous, or to the
-// index trigger past the last slide, from the last slide shown, crosses the playlist picked on the row
+// shown, as when ProPresenter refused the next song's first trigger after a clear, the buttons send the
+// active paths as ever. After a clear made in ProPresenter itself, and after a restart, they send the
+// active path first, and its 404 with no presentation active is followed by the same index trigger as
+// after a clear of the server's own (setlist-controller#334), but only when it is sure which slide was
+// the last (placed): not after a change by hand onto a slide the frame does not tell from another
+// (placeOf), as any of MC's or a chorus sung twice, nor from the song before once the next song's
+// trigger went out. A 404 to next or previous, or to the index trigger past the last slide, from the
+// last slide shown, crosses the playlist picked on the row
 // (setlist-controller#561): Next slide triggers slide 1 of the next presentation item, and Previous
 // slide the last slide of the one before, skipping headers and placeholders, from the place in the
 // playlist the last slide shown was triggered from, or else the first that holds its presentation. A
 // crossing into an item that is no song of the set reports that item moved out (target.ts), which
 // pauses ProPresenter until Arm or the music comes back, the next song's Count Off cue, as a Fade out's
 // pause ends (connections.ts), so no cue lands on Facetime or MC. A 404 while ProPresenter has no
-// presentation active, as after a clear made in ProPresenter itself or a restart, crosses nothing.
+// presentation active, as after a clear made in ProPresenter itself or a restart, crosses nothing, so
+// Next slide from the last slide of a presentation finds nothing to move then.
 // With no pick read, a last slide shown in no item of it, or no item past it, the 404 is nothing to
 // move, which the row says in a state line, "Pressed Next slide: nothing to move.", while ProPresenter
 // stays online. The last slide shown follows the presentation ProPresenter names active in a
@@ -231,16 +259,20 @@ import type { FileCheck, SlidePlan, Target, TargetButton, TargetReport } from '.
 //   { "targets": { "propresenter": { "host": "192.168.10.50", "port": 50001, "leadBeats": 2 } } }
 //
 // Its target opts in to the Fade out pause, since the words follow the track timing.
-export function proPresenterKind({
-  statePath,
-  clock = realClock,
-  requestTimeoutMs = REQUEST_TIMEOUT_MS,
-  pollMs = POLL_MS,
-  silenceMs = SILENCE_MS,
-  handWindowMs = HAND_WINDOW_MS,
-  readRetryMs = READ_RETRY_MS,
-  slideTimingPath,
-}: {
+export function proPresenterKind(options: ProPresenterOptions): TargetKind {
+  return {
+    label: LABEL,
+    create(section) {
+      const problems = sectionProblems(section);
+      if (problems.length > 0) return { problems };
+      const port = section.port === undefined ? DEFAULT_PORT : (section.port as number);
+      const lead = section.leadBeats === undefined ? DEFAULT_LEAD_BEATS : (section.leadBeats as number);
+      return { target: proPresenterTarget({ ...options, host: (section.host as string).trim(), port, lead }) };
+    },
+  };
+}
+
+type ProPresenterOptions = {
   // The file the picked playlist of each set is kept in, so it survives a restart.
   statePath: string;
   // The slide timing file (slide-timing.ts), read on each check. Left out, nothing is read and there
@@ -259,18 +291,7 @@ export function proPresenterKind({
   handWindowMs?: number;
   // How long a presentation read that answered 5xx waits before it is asked again.
   readRetryMs?: number;
-}): TargetKind {
-  return {
-    label: LABEL,
-    create(section) {
-      const problems = sectionProblems(section);
-      if (problems.length > 0) return { problems };
-      const port = section.port === undefined ? DEFAULT_PORT : (section.port as number);
-      const lead = section.leadBeats === undefined ? DEFAULT_LEAD_BEATS : (section.leadBeats as number);
-      return { target: proPresenterTarget({ host: (section.host as string).trim(), port, lead, statePath, slideTimingPath, clock, requestTimeoutMs, pollMs, silenceMs, handWindowMs, readRetryMs }) };
-    },
-  };
-}
+};
 
 const LABEL = 'ProPresenter';
 const DEFAULT_PORT = 50001;
@@ -287,9 +308,19 @@ const POLL_MS = 2000;
 // after twice the wait before, up to 60 s.
 const SILENCE_MS = 10_000;
 const MAX_SILENCE_MS = 60_000;
+// Two heartbeats further apart than this are a gap: three times the normal beat, so a late frame is none.
+const HEARTBEAT_GAP_MS = 3000;
+// The log gets the stream's openings and heartbeat gaps in at most one line per this long, or a slow
+// heartbeat would write a line for each beat.
+const NOTES_MS = 5 * 60_000;
+// How long after a stream opens a slide frame may be the one it opens over, sent within 166 ms at home
+// on 2026-11-10, which shows the slide of that moment and not that later ones will come.
+const OPENING_MS = 1000;
 // A cold read of There Is Freedom answered 500 at home on 2026-11-02 and the same read a minute later
-// 200, so a presentation read that answers 5xx is asked again, twice at most, a second apart. Reads of
-// a playlist run in parallel, so a read that keeps failing adds about 2 s to a check.
+// 200, so a read that answers 5xx is asked again, twice at most, a second apart (readAgain). A
+// playlist's presentations are read in parallel, and so are the libraries, so each step of a check
+// that keeps failing adds about 2 s to it. One that still answers 5xx after them is asked again at each
+// poll, POLL_MS apart, until it answers (askFailing).
 const READ_RETRIES = 2;
 const READ_RETRY_MS = 1000;
 // A command's own status/slide came 0.1 s to 0.4 s after its answer in the recordings, warm, so 1 s
@@ -306,7 +337,7 @@ const BUTTON_FRAME_MS = 3000;
 const STREAM_PATH = '/v1/status/updates';
 const STREAMED = ['status/slide', 'presentation/current'];
 const FRAME_END = '\r\n\r\n';
-// The row's line while the status stream is quiet, after the slide text.
+// The row's line while the status stream is quiet and brings no slide frames, after the slide text.
 const QUIET_LINE = 'slide text not live, status stream quiet';
 // The check's problem while the status stream is quiet, first among its problems.
 const QUIET_PROBLEM = "ProPresenter's status stream is quiet: quit and reopen ProPresenter before the service.";
@@ -347,6 +378,8 @@ type Presentation = { uuid: string; name: string; item: string; authorized: bool
 // Where ProPresenter is, as far as the adapter knows: the texts of the slides it may show, and the
 // text of the next slide, null for none, when a status/slide frame named it.
 type Place = { slides: Set<string>; next?: string | null };
+// A slide a status/slide frame showed, by its UUID, null when the frame gave none, and its text.
+type SlideShown = { uuid: string | null; text: string };
 // The slides a Next slide or Previous slide press may bring (buttonBrings): its button, the earlier
 // press it moved from, or null for the slide showing or a cue's, and until when its frame may come.
 type Brings = Place & { id: string; after: Brings | null; until: number; chained: boolean };
@@ -359,6 +392,8 @@ type ReadPlaylist = { id: string; presentations: Presentation[]; failed: FailedR
 type FailedRead = { title: string; status: number };
 
 const PICK_LABEL = 'Playlist';
+
+const presentationPath = (uuid: string): string => `/v1/presentation/${encodeURIComponent(uuid)}`;
 
 // The clear of the slide layer, which Clear slide sends, and a cue for a section with no group of its
 // name after the song's first section with one.
@@ -379,25 +414,13 @@ function proPresenterTarget({
   lead,
   statePath,
   slideTimingPath,
-  clock,
-  requestTimeoutMs,
-  pollMs,
-  silenceMs,
-  handWindowMs,
-  readRetryMs,
-}: {
-  host: string;
-  port: number;
-  lead: number;
-  statePath: string;
-  slideTimingPath: string | undefined;
-  clock: Pick<Clock, 'every' | 'now'>;
-  requestTimeoutMs: number;
-  pollMs: number;
-  silenceMs: number;
-  handWindowMs: number;
-  readRetryMs: number;
-}): Target {
+  clock = realClock,
+  requestTimeoutMs = REQUEST_TIMEOUT_MS,
+  pollMs = POLL_MS,
+  silenceMs = SILENCE_MS,
+  handWindowMs = HAND_WINDOW_MS,
+  readRetryMs = READ_RETRY_MS,
+}: ProPresenterOptions & { host: string; port: number; lead: number }): Target {
   const where = `${host}:${port}`;
   let report: TargetReport | null = null;
   let online = false;
@@ -417,6 +440,13 @@ function proPresenterTarget({
   let read: ReadPlaylist | null = null;
   let lists = 0;
   let reads = 0;
+  // The paths of the reads the latest check's answer lacks, since each still answered 5xx after its
+  // tries (readAgain). Each poll asks for them again (askFailing). The checks are counted, and those
+  // still out too, so a poll asks nothing while one is.
+  const failing = new Set<string>();
+  let checks = 0;
+  let checking = 0;
+  let asking = false;
   const picked = (): StoredPlaylist | null => (set ? store.get(set) : null);
   // The slide timing file as the latest check read it, counted as reads are, and the bar length and
   // the songs' meters last given by a plan, which a cue resolves the file's entries with, since the
@@ -448,7 +478,7 @@ function proPresenterTarget({
   // before the latest cue may bring, until BUTTON_FRAME_MS after its 2xx (triggersOut), or a slide a
   // button press since may bring (buttonBrings); any other frame that shows a slide is a change by hand.
   let windowEnd = -Infinity;
-  let triggersOut: { slides: Set<string>; until: number; shown?: boolean }[] = [];
+  let triggersOut: { slides: Set<string>; until: number; shown?: boolean; framed?: boolean }[] = [];
   // The expected slide, as a set of at most one text, or null for none: a cue's trigger sets it to the
   // slide it triggers, and the presentation it triggers is kept, for the slides a button may bring; a
   // cue's clear sets it to none, and so does the producer's Arm (armed), which hands the screen back to
@@ -469,7 +499,19 @@ function proPresenterTarget({
   // press and going offline leave it not known. A frame showing this slide again is a repeat, as the
   // stream repeats a slide, and decides nothing about a change by hand. Each frame marks the triggers out
   // whose slide it shows (triggersOut), so a trigger's answer knows whether its own frame came.
-  let onScreen: { uuid: string | null; text: string } | null = null;
+  let onScreen: SlideShown | null = null;
+  // Whether the screen is known to show no slide, by a frame that said so, since the last slide or
+  // accepted trigger or press.
+  let blank = false;
+  // The slide an accepted button press moved to, by its text, until a frame shows it, a change by hand
+  // or none, or the next command is accepted, and null for none or a slide with no words, which many
+  // groups hold.
+  let pressedTo: string | null = null;
+  // The slide the screen was left on when the stream was lost, going offline or reopened while quiet:
+  // the one it showed and the one a press moved it to with no frame. The first status/slide frame after
+  // is judged against it (decide), and that frame ends it, as do an accepted command and word that no
+  // slide shows.
+  let leftOn: { screen: SlideShown | null; pressed: string | null } | null = null;
   // The last slide shown, the presentation and the index of its slide, or null before any, and whether
   // the last command ProPresenter accepted blanked the screen: a cue's clear or Clear slide, after
   // which it has no presentation active. Each command's answer changes them inside its turn on
@@ -477,6 +519,10 @@ function proPresenterTarget({
   // a Next slide or Previous slide answered 2xx moves it, and a change by hand moves it too (decide).
   // Kept across going offline, since ProPresenter's screen is as it was after a reconnect.
   let lastShown: Shown | null = null;
+  // The last slide a frame showed and the one after it, by their text, which places an unsure last slide
+  // shown and vouches for a sure one (placed), or null while it is not the screen's: once an accepted
+  // trigger or press moved on with no frame yet.
+  let lastSeen: Seen | null = null;
   let blanked = false;
   // The presentation ProPresenter has active, as far as the adapter knows: the one a presentation/current
   // frame last named (nowIn), or a trigger the adapter sent made active, and none after a clear, a
@@ -506,14 +552,41 @@ function proPresenterTarget({
   // whose slide is chosen at its turn moves every later press made from it along (runButton).
   let showing: Place | null = null;
   let buttonBrings: Brings[] = [];
-  // Whether the status stream is quiet: a silence probe was answered, and no heartbeat has come since.
-  // Going offline ends it too.
+  // Whether the status stream is quiet: a silence probe was answered, and the heartbeat has not been
+  // steady since. Going offline ends it too.
   let quiet = false;
+  // Whether the slide text is live though the stream is quiet: a slide frame came since the quiet began,
+  // and each check since found the slide the row shows. Whether a check is out, from its reopen until
+  // the slide showing is known. When the open stream opened, by the clock.
+  let slidesLive = false;
+  let checkingSlide = false;
+  let openedAt = 0;
+  // The heartbeats with no gap between them so far, by the clock: when the first came, and the last, and
+  // the last by the wall clock, for the log. A stream that opens with none before it counts as one.
+  let beats: { since: number; last: number; lastAt: Date } | null = null;
+  // The stream's openings and heartbeat gaps the log does not have yet, each with its own time, since a
+  // line holds all of the last NOTES_MS, and when the last such line was written, by the clock.
+  let notes: string[] = [];
+  let notedAt: number | null = null;
+  const writeNotes = () => {
+    if (notes.length === 0) return;
+    console.error(`Setlist server: ProPresenter's status stream at ${where}: ${notes.join('; ')}.`);
+    notes = [];
+    notedAt = clock.now();
+  };
+  const writeDueNotes = () => {
+    if (notedAt === null || clock.now() - notedAt >= NOTES_MS) writeNotes();
+  };
+  // Notes the heartbeat gap up to now, if there is one.
+  const noteGap = () => {
+    const gap = beats === null ? 0 : clock.now() - beats.last;
+    if (beats !== null && gap > HEARTBEAT_GAP_MS) notes.push(`no heartbeat for ${Math.round(gap / 100) / 10} s from ${logTime(beats.lastAt)}`);
+  };
   // The row's state lines, all reported from here: the slide text, then the quiet line while the
-  // stream is quiet, which qualifies the text above it, then the line about the last command, so a
-  // command does not hide the slide text and a slide change does not hide its line.
+  // stream is quiet and no slide frame comes, which qualifies the text above it, then the line about
+  // the last command, so a command does not hide the slide text and a slide change does not hide its line.
   const reportState = () => {
-    const lines = [...(slide ?? []), ...(quiet ? [QUIET_LINE] : []), ...(commandLine === null ? [] : [commandLine])];
+    const lines = [...(slide ?? []), ...(quiet && !slidesLive ? [QUIET_LINE] : []), ...(commandLine === null ? [] : [commandLine])];
     report?.state(lines.length > 0 ? lines : null);
   };
   const reportPick = () => {
@@ -530,10 +603,13 @@ function proPresenterTarget({
   let lastFrame = 0;
   let frames = 0;
   // The silence that sends a probe of /version: silenceMs, doubled at each reopen of a quiet stream up
-  // to MAX_SILENCE_MS, and silenceMs again at a heartbeat or going offline. One probe at a time.
+  // to MAX_SILENCE_MS, and silenceMs again at a heartbeat, at any frame after the ones a stream opens
+  // with, or on going offline. One probe at a time.
   let silence = silenceMs;
   let probing = false;
+  // Going offline forgets the slide showing, so a second drop before any frame keeps the one left.
   const closeStream = () => {
+    if (stream?.open) leftOn ??= { screen: onScreen, pressed: pressedTo };
     streams += 1;
     stream?.abort.abort();
     stream = null;
@@ -556,11 +632,14 @@ function proPresenterTarget({
     connection.abort();
     connection = new AbortController();
     const reason = `ProPresenter could not be reached at ${where}: ${describe(error, requestTimeoutMs)}`;
+    noteGap();
+    writeNotes();
     if (!logged) console.error(`Setlist server: ${reason}`);
     logged = true;
     online = false;
     silence = silenceMs;
     quiet = false;
+    beats = null;
     // The server clears the row's state on offline anyway; the line describes a command before it, and
     // the slide text a stream that is gone.
     commandLine = null;
@@ -569,6 +648,7 @@ function proPresenterTarget({
     buttonBrings = [];
     triggersOut = [];
     onScreen = null;
+    pressedTo = null;
     clearedBehind = null;
     active = null;
     report.problem(reason);
@@ -619,13 +699,58 @@ function proPresenterTarget({
     return sent;
   };
 
+  // A read of the playlists, a playlist, the libraries or a presentation. One that answers 5xx is asked
+  // again, up to READ_RETRIES more times, readRetryMs apart, as a cold ProPresenter's 500 passes; a 4xx
+  // is not, nor a read cut off, which put ProPresenter offline, and no wait outlives the connection or
+  // the target. It resolves with the last answer, or with null for a read cut off.
+  const readAgain = async (path: string): Promise<Answer | null> => {
+    const given = connection.signal;
+    let answer = await request(path);
+    for (let retry = 0; retry < READ_RETRIES && answer !== null && answer.status >= 500 && answer.status < 600; retry += 1) {
+      try {
+        await wait(readRetryMs, undefined, { signal: AbortSignal.any([stopping.signal, given]) });
+      } catch {
+        return null;
+      }
+      answer = await request(path);
+    }
+    return answer;
+  };
+  const noteFailing = (path: string, status: number | undefined) => {
+    if (status !== undefined && status >= 500 && status < 600) failing.add(path);
+  };
+  // Asks once more for each read that kept answering 5xx, at each poll while ProPresenter is online, and
+  // has the server run the check again, which reads everything afresh, once any of them answers
+  // otherwise. A ProPresenter that has just started again answers /version, which brings it online and
+  // runs the check, about 7 s before its reads stop answering 500 (2026-12-25), longer than the tries of
+  // one check last, and a song whose playlist or presentation is not read shows no slides
+  // (setlist-controller#351). A read that never answers stays named by the check, and holds up nothing,
+  // since only commands go out in line. Going offline ends the asking, and so does the next check, as
+  // after a pick, which starts its own.
+  const askFailing = async () => {
+    if (asking || checking > 0 || !online || failing.size === 0) return;
+    asking = true;
+    const run = checks;
+    try {
+      const paths = [...failing];
+      const answers = await Promise.all(paths.map((path) => request(path)));
+      if (run !== checks || answers.includes(null)) return;
+      const answered = paths.filter((_, at) => answers[at]!.status < 500 || answers[at]!.status >= 600);
+      for (const path of answered) failing.delete(path);
+      if (answered.length > 0) report?.fileChanged();
+    } finally {
+      asking = false;
+    }
+  };
   // Lists the playlists, and reports them as the pick's options. A list that gets no list keeps the
   // last one.
   const list = async () => {
     lists += 1;
     const run = lists;
-    const answer = await request('/v1/playlists');
-    if (run !== lists || answer?.status !== 200 || !Array.isArray(answer.body)) return;
+    const answer = await readAgain('/v1/playlists');
+    if (run !== lists) return;
+    noteFailing('/v1/playlists', answer?.status);
+    if (answer?.status !== 200 || !Array.isArray(answer.body)) return;
     playlists = playlistsIn(answer.body);
     reportPick();
   };
@@ -643,8 +768,10 @@ function proPresenterTarget({
       return;
     }
     if (read?.id !== playlist.id) read = null;
-    const answer = await request(`/v1/playlist/${encodeURIComponent(playlist.id)}`);
+    const path = `/v1/playlist/${encodeURIComponent(playlist.id)}`;
+    const answer = await readAgain(path);
     if (run !== reads) return;
+    noteFailing(path, answer?.status);
     if (answer?.status !== 200) {
       if (answer) read = null;
       return;
@@ -652,6 +779,9 @@ function proPresenterTarget({
     const items = presentationsIn(answer.body);
     const answers = await Promise.all(items.map(({ uuid, arrangement, name }) => readPresentation(uuid, arrangement, name)));
     if (run !== reads || given.aborted) return;
+    answers.forEach((answer, at) => {
+      if (answer !== null && 'status' in answer) noteFailing(presentationPath(items[at]!.uuid), answer.status);
+    });
     read = {
       id: playlist.id,
       presentations: answers.flatMap((answer) => (answer !== null && 'presentation' in answer ? [answer.presentation] : [])),
@@ -673,36 +803,29 @@ function proPresenterTarget({
   const titleProblems = async (given: SetList, file: SlideTiming): Promise<string[]> => {
     const outside = [...file.songs.values()].map(({ title }) => title).filter((title) => !given.songs.some((song) => song.title !== null && namesMatch(song.title, title)));
     if (outside.length === 0) return [];
-    const names = await libraryNames();
+    const run = checks;
+    const names = await libraryNames((path, status) => run === checks && noteFailing(path, status));
     if (names === null) return [`slide timing ${outside.join(', ')}: not checked, ProPresenter's libraries could not be read`];
     return outside.filter((title) => !names.has(nameKey(title))).map((title) => `${title}: slide timing for no song in the set or in ProPresenter's libraries`);
   };
   // The name keys of every presentation in ProPresenter's libraries, or null when the list or any
   // library in it gets no 200. A library is asked for by its name, as the API asks.
-  const libraryNames = async (): Promise<Set<string> | null> => {
-    const listed = await request('/v1/libraries');
+  const libraryNames = async (note: (path: string, status: number | undefined) => void): Promise<Set<string> | null> => {
+    const read = async (path: string) => {
+      const answer = await readAgain(path);
+      note(path, answer?.status);
+      return answer;
+    };
+    const listed = await read('/v1/libraries');
     if (listed?.status !== 200 || !Array.isArray(listed.body)) return null;
-    const libraries = await Promise.all(librariesIn(listed.body).map((name) => request(`/v1/library/${encodeURIComponent(name)}`)));
+    const libraries = await Promise.all(namesIn(listed.body).map((name) => read(`/v1/library/${encodeURIComponent(name)}`)));
     if (libraries.some((answer) => answer?.status !== 200)) return null;
     return new Set(libraries.flatMap((answer) => itemNamesIn(answer?.body)).map(nameKey));
   };
-  // Reads one presentation. A read that answers 5xx is asked again, up to READ_RETRIES more times,
-  // readRetryMs apart, as a cold ProPresenter's 500 passes; a 4xx is not, nor a read cut off, which
-  // put ProPresenter offline, and no wait outlives the connection or the target. It resolves with the
-  // presentation, or with the status of a read that kept failing with a 5xx, or null for a read cut
-  // off, a 4xx, or a 200 with no presentation in it.
+  // Reads one presentation (readAgain). It resolves with the presentation, or with the status of a read
+  // that kept failing with a 5xx, or null for a read cut off, a 4xx, or a 200 with no presentation in it.
   const readPresentation = async (uuid: string, arrangement: string | null, item: string): Promise<{ presentation: Presentation } | { status: number } | null> => {
-    const given = connection.signal;
-    const path = `/v1/presentation/${encodeURIComponent(uuid)}`;
-    let answer = await request(path);
-    for (let retry = 0; retry < READ_RETRIES && answer !== null && answer.status >= 500 && answer.status < 600; retry += 1) {
-      try {
-        await wait(readRetryMs, undefined, { signal: AbortSignal.any([stopping.signal, given]) });
-      } catch {
-        return null;
-      }
-      answer = await request(path);
-    }
+    const answer = await readAgain(presentationPath(uuid));
     if (answer === null) return null;
     if (answer.status >= 500 && answer.status < 600) return { status: answer.status };
     if (answer.status !== 200) return null;
@@ -736,11 +859,20 @@ function proPresenterTarget({
     }
     if (run !== streams || response.status !== 200 || !response.body) {
       void response.body?.cancel().catch(() => {});
-      if (run === streams) stream = null;
+      if (run === streams) {
+        stream = null;
+        slideFound(null);
+        reportState();
+      }
       return;
     }
     current.open = true;
     lastFrame = clock.now();
+    openedAt = lastFrame;
+    const opened = new Date();
+    beats ??= { since: lastFrame, last: lastFrame, lastAt: opened };
+    notes.push(`opened at ${logTime(opened)}`);
+    writeDueNotes();
     void readSlide(run);
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
@@ -761,17 +893,30 @@ function proPresenterTarget({
     }
     if (run === streams) goOffline(new Error('the status stream dropped.'));
   };
+  // The end of a check on a quiet stream whose slides still came: the lines of the slide showing, from
+  // the reopened stream's first slide or the live slide read, or null when that is not known. Anything
+  // but the slide the row shows is a slide the stream never sent, so the slide text is not live.
+  const slideFound = (found: { lines: string[] | null } | null) => {
+    if (checkingSlide && (found === null || (found.lines ?? []).join('\n') !== (slide ?? []).join('\n'))) slidesLive = false;
+    checkingSlide = false;
+  };
   // Reads the live slide once the stream of this run has opened, and shows its text, while that stream
   // is still the one open and no frame or clear came since it was sent. The stream's opening frame
   // shows a slide with words itself, and the read answers 204 over none with words, so the read only
   // shows a slide whose opening frame is later than its answer. A read that gets no 200 shows
   // nothing; one that gets no answer puts ProPresenter offline, as every request does. It goes as a
-  // request, not a command, so it opens no window and a press by hand just after still pauses.
+  // request, not a command, so it opens no window and a press by hand just after still pauses. A 204
+  // says no slide with words shows, so the slide the screen was left on is gone.
   const readSlide = async (run: number) => {
     const changes = slideChanges;
     const answer = await request(LIVE_SLIDE_PATH);
-    if (run !== streams || changes !== slideChanges || answer?.status !== 200) return;
-    slide = slideLines(answer.body);
+    if (run !== streams || changes !== slideChanges) return;
+    if (answer?.status === 204) leftOn = null;
+    // A 204 fits a row that shows no slide, or one with no words.
+    const wordless = slide === null || slide[0] === `Current slide: ${NO_WORDS}`;
+    const lines = answer?.status === 200 ? slideLines(answer.body) : slide;
+    slideFound(answer?.status === 200 || (answer?.status === 204 && wordless) ? { lines } : null);
+    slide = lines;
     reportState();
   };
   // One frame of the status stream, as its text. A slide change shows its text, and a clear shows
@@ -786,25 +931,36 @@ function proPresenterTarget({
       return;
     }
     const { url, data } = (parsed ?? {}) as { url?: unknown; data?: unknown };
+    // A stream that brings more than the frames it opens with is worth a check soon after its last one,
+    // however quiet it was before, so old slide text is not left as live, nor a ProPresenter that has gone
+    // left online.
+    if (url === HEARTBEAT || lastFrame - openedAt > OPENING_MS) silence = silenceMs;
     if (url === HEARTBEAT) {
-      silence = silenceMs;
-      if (quiet) {
+      noteGap();
+      writeDueNotes();
+      beats = { since: beats !== null && lastFrame - beats.last <= HEARTBEAT_GAP_MS ? beats.since : lastFrame, last: lastFrame, lastAt: new Date() };
+      if (quiet && lastFrame - beats.since >= silenceMs) {
         quiet = false;
-        console.error(`Setlist server: ProPresenter's status stream at ${where} sends its heartbeat again.`);
+        console.error(`Setlist server: ProPresenter's status stream at ${where} sends its heartbeat steadily again.`);
         reportState();
         report?.fileChanged();
       }
       return;
     }
     if (url === 'status/slide') {
+      if (lastFrame - openedAt > OPENING_MS) {
+        slidesLive = true;
+        checkingSlide = false;
+      }
       const current = slideText(((data ?? {}) as { current?: unknown }).current);
       const cleared = clearedBehind !== null && lastFrame <= clearedBehind.until && current !== null && clearedBehind.slides.has(current);
       if (!cleared) {
         clearedBehind = null;
         slideChanges += 1;
+        slideFound({ lines: slideLines(data) });
         slide = slideLines(data);
-        reportState();
       }
+      reportState();
       decide(data);
       return;
     }
@@ -818,7 +974,11 @@ function proPresenterTarget({
       }
       if (((data ?? {}) as { presentation?: unknown }).presentation != null) return;
       active = null;
+      leftOn = null;
+      pressedTo = null;
+      blank = true;
       slideChanges += 1;
+      slideFound({ lines: null });
       slide = null;
       reportState();
     }
@@ -833,8 +993,11 @@ function proPresenterTarget({
   const nowIn = (named: Presentation) => {
     active = read?.presentations.find(({ uuid }) => uuid === named.uuid) ?? named;
     if (lastShown?.presentation.uuid === active.uuid) return;
+    // With no status/slide of its own yet, the last frame is still the presentation's before.
+    if (lastSeen !== null && lastShown !== null && withText(lastShown.presentation, lastSeen.text).length > 0) lastSeen = null;
     const index = onScreen === null ? -1 : active.groups.flatMap(({ slides }) => slides).indexOf(onScreen.text);
-    lastShown = { presentation: active, index: Math.max(index, 0) };
+    const place = lastSeen && placeOf(active, lastSeen);
+    lastShown = { presentation: active, index: place ?? Math.max(index, 0), unsure: place === null };
     blanked = false;
   };
   // Whether a status/slide frame is a change by hand, which is reported whatever the arm state, as the
@@ -850,7 +1013,9 @@ function proPresenterTarget({
   // change by hand, but not while the last cue's trigger is still out, unless a button press brought
   // the frame. A frame showing a slide a button press may bring is the button's own, and uses up that
   // press and every press before it, whose frames come first; a frame that shows none leaves them, and
-  // a later press moves from it.
+  // a later press moves from it. The stream's first frame after it was lost is a repeat when it shows the
+  // slide showing before, and the adapter's own when it shows the slide an accepted press moved to with
+  // no frame (leftOn).
   const decide = (data: unknown) => {
     const { current: shown, next } = (data ?? {}) as { current?: unknown; next?: unknown };
     const current = slideText(shown);
@@ -862,40 +1027,76 @@ function proPresenterTarget({
     if (brought >= 0) buttonBrings = buttonBrings.slice(brought + 1);
     else for (const brings of buttonBrings) brings.chained = false;
     showing = { slides: new Set(current === null ? [] : [current]), next: slideText(next) };
-    const repeat = current !== null && onScreen !== null && (uuid !== null && onScreen.uuid !== null ? uuid === onScreen.uuid : current === onScreen.text);
+    const left = leftOn;
+    leftOn = null;
+    const shows = (screen: SlideShown | null) => current !== null && screen !== null && (uuid !== null && screen.uuid !== null ? uuid === screen.uuid : current === screen.text);
+    const repeat = shows(onScreen) || shows(left?.screen ?? null);
+    // Whether the screen was known, a slide or none, so a frame of another slide is a move. A trigger's
+    // own frame comes once, so another slide with its text after it is no longer the trigger's.
+    const moved = onScreen !== null || blank || (left !== null && left.screen !== null);
+    blank = current === null;
+    const framed = triggersOut.find(({ slides, framed }) => current !== null && !framed && slides.has(current));
+    if (framed) framed.framed = true;
     onScreen = current === null ? null : { uuid, text: current };
     for (const held of triggersOut) if (current !== null && held.slides.has(current)) held.shown = true;
-    if (current === null || repeat) return;
-    const own = now <= windowEnd || brought >= 0 || triggersOut.some(({ slides }) => slides.has(current)) || (current === NO_WORDS && !cueAccepted);
+    if (current === null || current === pressedTo) pressedTo = null;
+    if (current === null) return;
+    lastSeen = { text: current, next: slideText(next), behind: buttonBrings.length > 0 };
+    if (repeat) return;
+    const brings = brought >= 0 || current === left?.pressed || framed !== undefined;
+    const caused = now <= windowEnd || brings || triggersOut.some(({ slides }) => slides.has(current));
+    if (!caused) place(lastSeen, moved || !expected?.has(current));
+    // A press by hand inside a window passes for the adapter's own, but it leaves the last slide shown
+    // unsure: the screen moved off a slide a frame had shown, or to another than the one last shown.
+    else if (!brings && lastShown && (moved || !agrees(lastShown, lastSeen))) lastShown = { ...lastShown, unsure: true };
+    const own = caused || (current === NO_WORDS && !cueAccepted);
     if (expected?.has(current)) return;
     if (!own) {
+      pressedTo = null;
       report?.changedByHand();
-      movedByHand(current);
     }
     if (cueOut !== null && brought < 0) return;
     expected = slideShowing(current) ?? expected;
   };
 
-  // A change by hand moves the last slide shown to the slide of the presentation ProPresenter last named
-  // active, or else of the presentation last triggered, whose text the frame shows, the nearest to the
-  // one it held when the text repeats, as a chorus does, or to the first when it held a slide of
-  // another presentation, as after ProPresenter refused that presentation's trigger, which leaves it
-  // the presentation last triggered, and the screen is no longer blank. A slide with no words, or text
-  // no slide there holds, leaves both as they were. The presentation read gives slides no UUID, so
-  // text is the only key.
-  const movedByHand = (text: string) => {
+  // A slide the adapter did not cause moves the last slide shown to that slide of the presentation
+  // ProPresenter last named active, or else of the presentation last triggered, and the screen is no
+  // longer blank. Its text and the next slide's are the only key, since the presentation read gives
+  // slides no UUID (placeOf). When they fit more than one slide, a change by hand moves it to the
+  // nearest with the text to the one it held, or to the first when it held a slide of another
+  // presentation, but unsure, and the expected slide, whose own frame can come late, leaves it. A slide
+  // with no words that they do not tell from another, or text no slide there holds, leaves it but unsure.
+  const place = (seen: Seen, byHand: boolean) => {
     const presentation = active ?? triggeredIn;
-    if (text === NO_WORDS || !presentation) return;
-    const from = lastShown?.presentation.uuid === presentation.uuid ? lastShown.index : 0;
-    let found = -1;
-    presentation.groups
-      .flatMap(({ slides }) => slides)
-      .forEach((slide, index) => {
-        if (slide === text && (found < 0 || Math.abs(index - from) < Math.abs(found - from))) found = index;
-      });
-    if (found < 0) return;
-    lastShown = { presentation, index: found };
-    blanked = false;
+    if (!presentation) return;
+    const words = seen.text !== NO_WORDS;
+    const held = lastShown?.presentation.uuid === presentation.uuid ? lastShown : null;
+    const at = placeOf(presentation, seen);
+    if (at === null && words && !byHand) return;
+    const from = held?.index ?? 0;
+    const near = words ? withText(presentation, seen.text).toSorted((a, b) => Math.abs(a - from) - Math.abs(b - from))[0] : undefined;
+    const index = at ?? near;
+    if (index !== undefined) lastShown = held?.index === index ? { ...held, unsure: at === null, passed: false } : { presentation, index, unsure: at === null };
+    else if (lastShown) lastShown = { ...lastShown, unsure: true };
+    if (index !== undefined && words) blanked = false;
+  };
+
+  // The last slide shown, when it is sure which one it was, so a press can go on from it with no
+  // presentation active, or null: not one of the song before, nor one the last frame does not agree
+  // with, and an unsure one only as the last frame places it.
+  const placed = (): Shown | null => {
+    if (!lastShown || lastShown.passed) return null;
+    const { presentation, unsure } = lastShown;
+    if (!unsure) return lastSeen === null || agrees(lastShown, lastSeen) ? lastShown : null;
+    const at = lastSeen && !lastSeen.behind ? placeOf(presentation, lastSeen) : null;
+    return at === null ? null : { presentation, index: at };
+  };
+
+  // An accepted press moved the screen to that slide, or to none.
+  const movedTo = (shown: Shown | null) => {
+    const text = shown && slideAt(shown.presentation, shown.index);
+    leftOn = null;
+    pressedTo = text === NO_WORDS ? null : text;
   };
 
   // The presentations a Next slide or Previous slide may move in: the one last triggered, or before any
@@ -923,6 +1124,8 @@ function proPresenterTarget({
   // asked. With a status stream open that has sent nothing for the silence, /version is asked too
   // (probe).
   const tick = () => {
+    writeDueNotes();
+    void askFailing();
     if (!stream) {
       void poll();
       return;
@@ -932,7 +1135,9 @@ function proPresenterTarget({
 
   // A quiet stream's probe: /version, as a plain request, so one with no answer puts ProPresenter
   // offline. One with an answer, with no frame since it went and the same stream still open, keeps
-  // ProPresenter online, doubles the silence up to MAX_SILENCE_MS, and opens the stream again.
+  // ProPresenter online, doubles the silence up to MAX_SILENCE_MS, and opens the stream again. While
+  // the row shows the slide text as live the silence stays silenceMs, so text the stream has stopped
+  // following is found within it (slideFound).
   const probe = async () => {
     if (probing || stopping.signal.aborted) return;
     probing = true;
@@ -942,11 +1147,13 @@ function proPresenterTarget({
       const answer = await request('/version');
       if (!answer || run !== streams || seen !== frames || !online) return;
       closeStream();
-      silence = Math.min(silence * 2, MAX_SILENCE_MS);
+      checkingSlide = quiet && slidesLive;
+      silence = checkingSlide ? silenceMs : Math.min(silence * 2, MAX_SILENCE_MS);
       if (!quiet) {
         quiet = true;
+        slidesLive = false;
         console.error(
-          `Setlist server: ProPresenter's status stream at ${where} sent nothing for ${Math.round(silenceMs / 1000)} s while its API still answers: ProPresenter stays online, its slide text is not live, and the server reopens the stream until its heartbeat comes back.`,
+          `Setlist server: ProPresenter's status stream at ${where} sent nothing for ${Math.round(silenceMs / 1000)} s while its API still answers: ProPresenter stays online, its slide text is not live, and the server reopens the stream until its heartbeat is steady again.${beats === null ? '' : ` No heartbeat since ${logTime(beats.lastAt)}.`}`,
         );
         reportState();
         report?.fileChanged();
@@ -986,13 +1193,15 @@ function proPresenterTarget({
       void poll();
     },
     async stop() {
+      noteGap();
+      writeNotes();
       stopping.abort();
       closeStream();
       stopPoll?.();
       stopPoll = null;
     },
     cue(cue: Cue) {
-      const sending = triggerFor(read, picked(), set, cue, timing, lastBar, lastMeters);
+      const sending = triggerFor(read, picked(), set, cue, timing, lastBar, lastMeters, lead);
       if (!sending) return;
       // A trigger sends the slide the server handed the cue with (connections.ts), or else the first
       // slide of its group. The slide the cue brings is that slide alone, since the server moves every
@@ -1055,6 +1264,8 @@ function proPresenterTarget({
       // slide still out.
       const sent = inLine(async () => {
         waiting = waiting.filter((queued) => queued !== entry);
+        // In its turn, since a slide of the song before can be accepted while this one waits.
+        if (shown && lastShown) lastShown = { ...lastShown, passed: lastShown.presentation.uuid !== shown.presentation.uuid };
         if (given.aborted || entry.dropped) {
           done(false);
           return null;
@@ -1065,11 +1276,15 @@ function proPresenterTarget({
         done(accepted);
         if (accepted) {
           cueAccepted = true;
+          leftOn = null;
+          pressedTo = null;
           if (shown) lastShown = shown;
           active = shown ? shown.presentation : null;
           blanked = shown === null;
+          blank = false;
           if (!shown) onScreen = null;
           else if (!mine.shown) {
+            lastSeen = null;
             showing = { slides: out };
             onScreen = text ? { uuid: null, text } : null;
           }
@@ -1107,13 +1322,6 @@ function proPresenterTarget({
         reportState();
       });
     },
-    // The producer's slide buttons. The server runs them whatever the arm state, never while offline,
-    // and a run pauses ProPresenter only when it crosses into an item that is no song of the set. They
-    // act on whatever presentation ProPresenter has active, with or without a playlist picked, and
-    // after a clear, on the last slide shown, and cross the picked playlist at either end. Each goes out
-    // after every cue handed before it, and one still waiting when ProPresenter goes offline is never
-    // sent. Each press logs one line: what ProPresenter answered and how long it took, no answer, or
-    // never sent.
     // The producer's Arm hands the screen back to the server: the slide the operator pressed is no
     // longer the one expected, so a press by hand of another slide with its text pauses, and until
     // ProPresenter takes a cue, a slide with no words is the pre-service loop's again. The slide
@@ -1122,6 +1330,9 @@ function proPresenterTarget({
       expected = null;
       cueAccepted = false;
     },
+    // The producer's slide buttons, which act on whatever presentation ProPresenter has active, with or
+    // without a playlist picked. The server runs them whatever the arm state, never while offline, and a
+    // run pauses ProPresenter only when it crosses into an item that is no song of the set.
     buttons: BUTTONS.map(({ id, label, blanks }) => (blanks ? { id, label, blanks } : { id, label })),
     async runButton(id) {
       const button = BUTTONS.find((button) => button.id === id);
@@ -1157,16 +1368,17 @@ function proPresenterTarget({
       // moves on from that slide rather than from this press's guess. A last slide shown in another
       // presentation, as when ProPresenter refused the next song's first trigger, is a slide of the
       // song before, so the press sends the active path and moves nothing, as before any slide has
-      // shown.
+      // shown. With no presentation active and no clear of the server's own, the press finds out from
+      // the active path's 404 and then goes the same way.
       let path = button.path;
       let sentAt: number | null = null;
       const answer = await inLine(async () => {
         if (given.aborted) return null;
         const from = blanked && lastShown?.presentation.uuid === triggeredIn?.uuid ? lastShown : null;
-        const to = from && button.id !== 'clear' ? { ...from, index: from.index + (button.id === 'next' ? 1 : 0) } : null;
-        if (to) {
-          path = triggerPath(to.presentation, to.index);
-          const text = slideAt(to.presentation, to.index);
+        const beyond = (shown: Shown): Shown => ({ ...shown, index: shown.index + (button.id === 'next' ? 1 : 0), unsure: false });
+        const aimAt = (shown: Shown) => {
+          path = triggerPath(shown.presentation, shown.index);
+          const text = slideAt(shown.presentation, shown.index);
           brings.slides = new Set(text ? [text] : []);
           const moved = new Set([brings]);
           for (const later of buttonBrings) {
@@ -1174,13 +1386,28 @@ function proPresenterTarget({
             later.slides = new Set(slidesBrought(later.id, later.after, movesIn()));
             moved.add(later);
           }
-        }
+        };
+        let to = from && button.id !== 'clear' ? beyond(from) : null;
+        if (to) aimAt(to);
         sentAt = performance.now();
         // A press that moves from the last slide shown, not from a slide of the song before after a
         // clear, and finds nothing to move, the 404 at either end of the presentation, crosses into the
         // next or previous presentation item of the picked playlist (crossing).
         const fromLastShown = to !== null || (!blanked && active !== null && active.uuid === lastShown?.presentation.uuid);
         let answer = await command(path);
+        // A 404 with no presentation active that the server did not cause, as after a clear made in
+        // ProPresenter itself or a restart, moves from the last slide shown as after a clear of the
+        // server's own. There is nothing to move past its presentation's last slide, from a slide the
+        // adapter could not place, or from one of the song before.
+        const last = answer?.status === 404 && button.id !== 'clear' && active === null && !blanked ? placed() : null;
+        if (last) {
+          const again = beyond(last);
+          if (again.index < slideCount(again.presentation)) {
+            to = again;
+            aimAt(to);
+            answer = await command(path);
+          }
+        }
         const across = answer?.status === 404 && fromLastShown && (button.id === 'next' || button.id === 'previous') ? crossing(button.id) : null;
         if (across) {
           path = triggerPath(across.presentation, across.index);
@@ -1189,10 +1416,13 @@ function proPresenterTarget({
           answer = await command(path);
           if (answer !== null && answer.status >= 200 && answer.status < 300) {
             onScreen = null;
+            blank = false;
+            if (buttonBrings.includes(brings)) lastSeen = null;
             blanked = false;
             lastShown = across;
             triggeredIn = across.presentation;
             active = across.presentation;
+            movedTo(across);
             // Leaving the set: an item that is the presentation of no song of the set, by the rule a
             // cue finds a song's presentation by, pauses ProPresenter, so no cue from Live lands on
             // it. The read is held in a const so the check below sees it as read, not null.
@@ -1204,16 +1434,22 @@ function proPresenterTarget({
         }
         if (answer !== null && answer.status >= 200 && answer.status < 300) {
           onScreen = null;
+          blank = false;
+          if (button.id !== 'clear' && buttonBrings.includes(brings)) lastSeen = null;
           if (button.id === 'clear') {
             blanked = true;
             active = null;
+            movedTo(null);
           } else {
             blanked = false;
             if (to) {
               lastShown = to;
               active = to.presentation;
             }
-            else if (lastShown) lastShown = { ...lastShown, index: Math.min(Math.max(lastShown.index + (button.id === 'next' ? 1 : -1), 0), slideCount(lastShown.presentation) - 1) };
+            else if (lastShown) {
+              lastShown = { ...lastShown, index: Math.min(Math.max(lastShown.index + (button.id === 'next' ? 1 : -1), 0), slideCount(lastShown.presentation) - 1) };
+            }
+            movedTo(lastShown);
           }
         }
         return answer;
@@ -1236,38 +1472,39 @@ function proPresenterTarget({
       commandLine = buttonLineFor(button, answer.status);
       reportState();
     },
-    // Called on Refresh, when the set read from Live changes, when ProPresenter comes online, and
-    // after the producer's pick: the set's own pick, if any, and fresh reads of the playlists, the
-    // picked playlist and the slide timing file, then what keeps the set from being checked and what
-    // it cannot match in that playlist (checkLines), each song judged on bars by its own meter, then
-    // the file's titles that match no song in the set or in ProPresenter's libraries (titleProblems),
-    // with a playlist picked or not, and last what is wrong with the file itself, which then holds no
-    // titles.
+    // Called on Refresh, when the set read from Live changes, when ProPresenter comes online, when a read
+    // that kept answering 5xx answers (askFailing), and after the producer's pick: the set's own pick, if
+    // any, and fresh reads of the playlists, the picked playlist and the slide timing file, then what
+    // keeps the set from being checked and what it cannot match in that playlist (checkLines), each song
+    // judged on bars by its own meter, then the file's titles that match no song in the set or in
+    // ProPresenter's libraries (titleProblems), with a playlist picked or not, and last what is wrong with
+    // the file itself, which then holds no titles.
     async check(given, meters = NO_METERS) {
       set = given;
       reportPick();
-      await Promise.all([list(), readPicked(), readTiming()]);
-      const file = timing;
-      const check = checkLines(given, read, picked(), meters, file);
-      check.problems.push(...(await titleProblems(given, file)));
-      if (file.problem !== null) check.problems.push(file.problem);
-      if (quiet) check.problems.unshift(QUIET_PROBLEM);
-      return check;
+      checks += 1;
+      checking += 1;
+      failing.clear();
+      try {
+        await Promise.all([list(), readPicked(), readTiming()]);
+        const file = timing;
+        const check = checkLines(given, read, picked(), meters, file, lead);
+        check.problems.push(...(await titleProblems(given, file)));
+        if (file.problem !== null) check.problems.push(file.problem);
+        if (quiet) check.problems.unshift(QUIET_PROBLEM);
+        return check;
+      } finally {
+        checking -= 1;
+      }
     },
-    // The slides inside the cue's section, from the set the last check held, the playlist and the
-    // slide timing file as last read: its group's slides on the bars its entry in the file gives, or
-    // else on an even split of its bars (evenSplit), or one slide for a section with no end, the last
-    // section of a song with no End that no later song follows, since one that a song follows ends on
-    // that song's first locator (boundedSong), for a song's End and for slide 1 of a section with no
-    // group, and none for a cue that clears or sends nothing. A section whose slide timing entry gives a start has its first slide that many bars
-    // before its start, on a negative beat (sectionPlan). Worked out on each call with the bar length
-    // given, so it follows the signature Live last reported, and a new read, with nothing kept to clear.
-    // The meters given plan the song before's last section, which bounds such a start on the song's
-    // first section (boundBefore).
+    // The slides inside the cue's section (sectionPlan), or one slide for a song's End and for slide 1 of
+    // a section with no group. Worked out on each call with the bar length given, so it follows the
+    // signature Live last reported, and a new read, with nothing kept to clear. The meters given plan the
+    // song before's last section, which bounds a start on the song's first section (boundBefore).
     plan(cue, bar, meters = NO_METERS) {
       lastBar = bar;
       lastMeters = meters;
-      const sending = triggerFor(read, picked(), set, cue, timing, bar, meters);
+      const sending = triggerFor(read, picked(), set, cue, timing, bar, meters, lead);
       if (sending?.kind !== 'trigger') return [];
       const song = set?.songs.find(({ number }) => number === cue.song);
       const section = cue.section === 'end' || !song ? undefined : boundedSong(set, song).sections[cue.section];
@@ -1337,57 +1574,19 @@ function buttonLineFor({ id, label }: { id: string; label: string }, status: num
   return `Pressed ${label}: ProPresenter answered ${status}.`;
 }
 
-// The pre-service check's lines for the set against the picked playlist as read: what cannot match
-// and the problems, so the operator can fix each before the service, and the notes on what matched,
-// expected behaviour the operator may want to know but need not fix. No pick, and a picked playlist
-// that could not be read, are each a problem alone, with no song lines. Otherwise songs go in set
-// order, each titled as the pages title it, with one of: no presentation or playlist item of its name
-// in the playlist (a placeholder, an item ProPresenter has not linked, and a presentation whose read
-// answered a 4xx all count, since a cue triggers nothing for them), the one line it cannot match; a
-// presentation read that kept answering 5xx after its retries, matched by its item's title
-// (failedReadFor), a problem naming the status ("There Is Freedom: presentation could not be read,
-// ProPresenter answered 500; press Refresh"), since the playlist is right and a Refresh may read it,
-// and its cues trigger nothing until one does; not authorized on this Mac, a problem, since the song
-// matched; on an arrangement other than Master, a problem too, after
-// not authorized, since its cues trigger nothing; or its notes. Those are, for each name of its
-// sections, in the song's order, a repeated name once under the name its first section carries: a
-// note when the presentation has no group of that name, saying what its cue does ("no group Intro,
-// shows slide 1" or "no group Turnaround, clears"), one for each of the two when the name comes both
-// before and after the song's first section with a group, or else a note when its count of sections
-// of the name differs from the presentation's count of groups of it ("Holy Forever: 3 sections
-// Chorus 1, 1 group"), since a section past the last group of its name repeats that group and a
-// group past the last section is never reached; then its End when it has one and the End's cue
-// clears (endCueGroupFor), under the name its cue carries ("no group End, clears"): when the
-// presentation has neither an End nor an Ending group, or has an Ending group but no End group and
-// the song has an Ending section of its own or its last section clears;
-// then, for each section whose group holds more than one slide and more slides than the section has
-// whole bars of the song's meter, once for each name, length and slide count, a note that its slides
-// change on beats ("Ancient Gates: Verse 3 has 3 slides in 2 bars, changed on beats"), since the
-// server still moves every slide, and none for a section whose slide timing entry gives its changes,
-// or, for a song whose meter is not read yet, one note saying so ("Holy Forever: meter not read yet")
-// and no bars judged, the slide timing file's included (resolveTiming). A section whose group holds
-// more slides than the section has whole beats gets no such note: the even split drops the slides at
-// or past its end (dropsSlides), so, once for each name, length and slide count, it is a problem
-// ("Ancient Gates: Verse 3 has 3 slides in 2 beats, needs a slide timing entry"), before the song's
-// slide timing problems, whether or not the song's meter is read, and none for a section whose slide
-// timing entry gives its changes; then, for each section whose
-// slide timing entry gives a start that, on a wrap of a loop on the section itself, would land at or
-// before the section's own last change, a note naming the entry ("Worthy Of It All: slide timing
-// Chorus 3, start -0.625 passes its last change, a loop wrap sends slide 1 the normal lead early"),
-// since on that wrap slide 1 takes the normal lead, and a loop is a live decision the check cannot
-// rule out; none for a song whose meter is not read; then, for each group with no name that holds a slide with words and that no section reaches through a valid slide
-// timing entry, a note with its position from 1, which an entry's group takes, and its slide count
-// ("Holy Forever: unnamed group 12 (2 slides), no section shows it"). A section a valid slide timing
-// entry gives a group shows that group, so it has no line of its own, and counts as a section with a
-// group. Each entry of the song's that breaks a rule is a problem, after the song's own, in file
-// order ("Ancient Gates: slide timing Verse 3 1, changes must go up"), and its section falls back to
-// the even split and the name match. Only a song in the set has its entries checked; the check adds,
-// after these, each title in the file that matches no song in the set or in ProPresenter's libraries
-// (titleProblems). Unmatched and problems hold no line when every song and section matches, notes or
-// not, and the check carries ProPresenter's pass text (PASS_TEXT) either way. A song's meter is the
-// beats in its bar, from meters by its number, which holds a song only once Live has reported its time
-// signature while the playhead sat inside it.
-function checkLines(set: SetList, read: ReadPlaylist | null, picked: StoredPlaylist | null, meters: ReadonlyMap<number, number>, timing: SlideTiming): FileCheck {
+// The pre-service check's lines for the set against the picked playlist as read, songs in set order. A
+// song is unmatched when the playlist holds no presentation for it, since a cue triggers nothing then.
+// It is a problem when its read kept answering 5xx, since the playlist is right and a Refresh may read
+// it, and when its cues trigger nothing though it matched: not authorized, or not on Master. A note is
+// expected behaviour the operator need not fix: a section past the last group of its name repeats that
+// group, a group past the last section is never reached, and slides changed on beats all still move. More
+// slides than beats is a problem, since the even split drops some (dropsSlides). A start that would pass
+// its section's own last change on a wrap of a loop there is a note too, since slide 1 takes the normal
+// lead on that wrap, and a loop is a live decision the check cannot rule out. An unnamed group is given
+// by its position from 1, which an entry's group takes. The check adds the slide timing file's titles
+// that match no song after these (titleProblems). meters holds a song only once Live has reported its
+// time signature while the playhead sat inside it.
+function checkLines(set: SetList, read: ReadPlaylist | null, picked: StoredPlaylist | null, meters: ReadonlyMap<number, number>, timing: SlideTiming, lead: number): FileCheck {
   if (!picked) return { unmatched: [], problems: ['no playlist picked'], notes: [], passText: PASS_TEXT };
   if (read?.id !== picked.id) return { unmatched: [], problems: [`${picked.name}: could not be read from ProPresenter`], notes: [], passText: PASS_TEXT };
   const check: FileCheck = { unmatched: [], problems: [], notes: [], passText: PASS_TEXT };
@@ -1410,7 +1609,7 @@ function checkLines(set: SetList, read: ReadPlaylist | null, picked: StoredPlayl
       continue;
     }
     const bar = meters.get(song.number) ?? null;
-    const { exceptions, problems } = resolveTiming(timing, presentation, song, bar, (bar) => boundBefore(set, song, read, timing, meters, bar));
+    const { exceptions, problems } = resolveTiming(timing, presentation, song, bar, lead, (bar) => boundBefore(set, song, read, timing, meters, bar, lead));
     const names = song.sections.map(({ name }) => name);
     // Each note once, by its key, in the order its first section comes.
     const lines = new Map<string, string>();
@@ -1536,7 +1735,7 @@ function groupAt(presentation: Presentation, exceptions: Exceptions, song: Song 
 
 // A valid entry of the slide timing file, by the index of the section it names in its song: the group
 // it shows, when it gives one, the bar of each slide change after the first, when it gives them, and its
-// start, the bars before the section's start its first slide goes, when it gives one; with the entry's
+// start, the bars before the section's start its first slide goes (after it, above 0), when it gives one; with the entry's
 // label and its number in its song's list, from 1, for a line about it.
 type Exception = { label: string; n: number; group?: Group; changes?: number[]; start?: number };
 type Exceptions = ReadonlyMap<number, Exception>;
@@ -1544,15 +1743,16 @@ const NO_EXCEPTIONS: Exceptions = new Map();
 
 // The song's entries in the slide timing file, resolved against its presentation and a bar of that many
 // beats: each valid entry by the section it names, and a problem line for each entry that breaks a
-// rule (slide-timing.ts), in file order, naming the song and the entry. A broken entry is ignored
-// whole, so its section keeps the even split and the name match. Worked out on each ask, so the cue,
-// the plan and the check never disagree. With no bar, for a song whose meter the check has not read,
-// the rules that a change lies inside its section and that a start lands after the section before's
-// last change are not judged, and every other rule is. That last rule is judged after the rest, on the
+// rule (docs/install.md, "The slide timing file"), in file order, naming the song and the entry. A
+// broken entry is ignored whole, so its section keeps the even split and the name match. Worked out on
+// each ask, so the cue, the plan and the check never disagree. With no bar, for a song whose meter the check has not read,
+// the rules that a change lies inside its section, that a start lands after the section before's last
+// change, and that a start above 0 is at most the lead and before slide 2 and the section's end are not
+// judged (with no lead, a start above 0 is named all the same), and every other rule is. That last rule is judged after the rest, on the
 // entries they leave standing, before the song's first section on before, the end of the song before
 // as that bar plans it (boundBefore), asked only when the rule is judged.
-function resolveTiming(timing: SlideTiming, presentation: Presentation, song: Song, bar: number | null, before: (bar: number) => Bound): { exceptions: Exceptions; problems: string[] } {
-  const { exceptions, problems } = firstPass(timing, presentation, song, bar);
+function resolveTiming(timing: SlideTiming, presentation: Presentation, song: Song, bar: number | null, lead: number, before: (bar: number) => Bound): { exceptions: Exceptions; problems: string[] } {
+  const { exceptions, problems } = firstPass(timing, presentation, song, bar, lead);
   // The second pass: a start that lands at or before the section before's last change, judged on the
   // first pass's entries, drops its entry whole. Not judged with no bar.
   const bound = bar === null ? null : before(bar);
@@ -1567,12 +1767,12 @@ function resolveTiming(timing: SlideTiming, presentation: Presentation, song: So
 // The first pass over the song's entries: each one resolved by every rule but where its start lands,
 // given the entries before it that stand, into the entries that stand and a problem for each that
 // breaks a rule, by its number in the song's list.
-function firstPass(timing: SlideTiming, presentation: Presentation, song: Song, bar: number | null): { exceptions: Map<number, Exception>; problems: { n: number; line: string }[] } {
+function firstPass(timing: SlideTiming, presentation: Presentation, song: Song, bar: number | null, lead: number): { exceptions: Map<number, Exception>; problems: { n: number; line: string }[] } {
   const exceptions = new Map<number, Exception>();
   const problems: { n: number; line: string }[] = [];
   const entries = song.title === null ? [] : (timing.songs.get(nameKey(song.title))?.entries ?? []);
   entries.forEach((entry, at) => {
-    const resolved = resolveEntry(entry, at + 1, presentation, song, bar, exceptions);
+    const resolved = resolveEntry(entry, at + 1, presentation, song, bar, lead, exceptions);
     if (typeof resolved === 'string') problems.push({ n: at + 1, line: `${songTitle(song)}: ${resolved}` });
     else exceptions.set(resolved.index, resolved.exception);
   });
@@ -1608,7 +1808,7 @@ function boundedSong(set: SetList | null, song: Song): Song {
 // entries of the slide timing file's first pass that stand for it. A song before that sends nothing,
 // with no presentation in the playlist as read or one ProPresenter would not trigger, keeps its last
 // section's start. The set's start for the first song.
-function boundBefore(set: SetList | null, song: Song, read: ReadPlaylist | null, timing: SlideTiming, meters: ReadonlyMap<number, number>, bar: number): Bound {
+function boundBefore(set: SetList | null, song: Song, read: ReadPlaylist | null, timing: SlideTiming, meters: ReadonlyMap<number, number>, bar: number, lead: number): Bound {
   const songs = set?.songs ?? [];
   const before = songs[songs.findIndex(({ number }) => number === song.number) - 1];
   if (!before) return { beat: 0, name: 'the start of the set' };
@@ -1620,16 +1820,16 @@ function boundBefore(set: SetList | null, song: Song, read: ReadPlaylist | null,
   const presentation = read && before.title !== null ? presentationFor(read, before.title) : undefined;
   if (last < 0 || !presentation?.authorized || !followsArrangement(presentation)) return lastStart;
   const own = meters.get(before.number) ?? bar;
-  const { exceptions } = firstPass(timing, presentation, bounded, own);
+  const { exceptions } = firstPass(timing, presentation, bounded, own, lead);
   return { beat: lastChange(presentation, bounded, last, own, exceptions), name: `the last change of ${songTitle(before)}` };
 }
 
 // The beat of the last slide change of the section at that index: the last of its plan, or its downbeat
-// when it shows one slide or clears.
+// when it shows one slide or clears, or for one slide held back by a start above 0, that slide's beat.
 function lastChange(presentation: Presentation, song: Song, index: number, bar: number, exceptions: Exceptions): number {
   const section = song.sections[index]!;
   const group = groupAt(presentation, exceptions, song, index, section.name);
-  const plan = group ? sectionPlan(group, exceptions.get(index)?.changes ?? null, null, section, bar) : [{ beat: 0 }];
+  const plan = group ? sectionPlan(group, exceptions.get(index)?.changes ?? null, exceptions.get(index)?.start ?? null, section, bar) : [{ beat: 0 }];
   return section.time + Math.max(0, plan.at(-1)!.beat);
 }
 
@@ -1644,7 +1844,7 @@ function passes(presentation: Presentation, song: Song, index: number, start: nu
 
 // One entry, the nth of its song, n from 1, resolved: the section it names and its exception, or what
 // is wrong with it, by the first rule it breaks, given the entries before it that stand.
-function resolveEntry(entry: unknown, n: number, presentation: Presentation, song: Song, bar: number | null, standing: Exceptions): { index: number; exception: Exception } | string {
+function resolveEntry(entry: unknown, n: number, presentation: Presentation, song: Song, bar: number | null, lead: number, standing: Exceptions): { index: number; exception: Exception } | string {
   if (entry === NOT_A_LIST) return 'slide timing must be a list of entries';
   const fields = (typeof entry === 'object' && entry !== null && !Array.isArray(entry) ? entry : {}) as Record<string, unknown>;
   const { section, occurrence = 1, changes, group, start } = fields;
@@ -1673,7 +1873,19 @@ function resolveEntry(entry: unknown, n: number, presentation: Presentation, son
     const outside = bar === null ? undefined : bars.find((change) => change <= 0 || change * bar >= length - EPSILON);
     if (outside !== undefined && bar !== null) return `${label}, change ${outside} is outside the section's ${counted(Math.round((length / bar) * 1000) / 1000, 'bar')}`;
   }
-  if (start !== undefined && !(typeof start === 'number' && Number.isFinite(start) && start < 0)) return `${label}, start must be a negative number of bars`;
+  if (start !== undefined && !(typeof start === 'number' && Number.isFinite(start) && start !== 0)) return `${label}, start must be a number of bars other than 0`;
+  if (typeof start === 'number' && start > 0) {
+    // With no lead no meter makes a start above 0 good, so it waits for none. The most it may be is
+    // rounded down, so the figure the line names is one the check takes.
+    const most = lead <= 0 || bar === null ? 0 : Math.floor((lead / bar) * 1000 + EPSILON) / 1000;
+    if (lead <= 0 || (bar !== null && start * bar > lead + EPSILON)) return `${label}, start ${start} holds slide 1 back past the lead, at most ${counted(most, 'bar')}`;
+  }
+  if (typeof start === 'number' && start > 0 && bar !== null) {
+    const inBars = (beat: number) => counted(Math.round((beat / bar) * 1000) / 1000, 'bar');
+    const second = bars ? (bars[0] === undefined ? undefined : bars[0] * bar) : end === null ? undefined : evenSplit(shows, end - time, bar)[1]?.beat;
+    if (second !== undefined && start * bar >= second - EPSILON) return `${label}, start ${start} is not before slide 2, at ${inBars(second)}`;
+    if (end !== null && start * bar >= end - time - EPSILON) return `${label}, start ${start} is not before the section's end, at ${inBars(end - time)}`;
+  }
   if (standing.has(index)) return `${label}, a second entry for the section, the first stands`;
   return { index, exception: { label, n, ...(group === undefined ? {} : { group: shows }), ...(bars === undefined ? {} : { changes: bars }), ...(start === undefined ? {} : { start: start as number }) } };
 }
@@ -1730,7 +1942,37 @@ function slideAt(presentation: Presentation, index: number): string | null {
 // A slide of a presentation, by its index from 0, and, for a slide the adapter triggered, a cue's or a
 // press's, the place in the picked playlist as read of the item it was triggered from, so a
 // presentation listed twice is crossed from the listing it was shown in (setlist-controller#561).
-type Shown = { presentation: Presentation; index: number; position?: number };
+// unsure is a slide the adapter could not place in its presentation, as one of several alike reached by
+// hand, or a press's from there, and passed one of the song before, once
+// a cue went to another presentation. placed says when one can be gone on from.
+type Shown = { presentation: Presentation; index: number; position?: number; unsure?: boolean; passed?: boolean };
+
+// A slide a frame showed and the one after it, by their text, null for none after it, and whether a
+// press was still out when it came, whose own frame would come after it.
+type Seen = { text: string; next: string | null; behind: boolean };
+
+// Whether a frame showed that slide, as far as its text and the text after it say. The text after a
+// slide with words did not always fit the presentation's read at home, so it only counts when it fits
+// another slide with the same text.
+function agrees({ presentation, index }: Shown, seen: Seen): boolean {
+  if (slideAt(presentation, index) !== seen.text) return false;
+  if (slideAt(presentation, index + 1) === seen.next) return true;
+  return seen.text !== NO_WORDS && !withText(presentation, seen.text).some((other) => slideAt(presentation, other + 1) === seen.next);
+}
+
+// The indexes of the presentation's slides with that text.
+function withText(presentation: Presentation, text: string): number[] {
+  return presentation.groups.flatMap(({ slides }) => slides).flatMap((slide, index) => (slide === text ? [index] : []));
+}
+
+// The index of the one slide of the presentation that fits what a frame showed, or null for none or
+// more than one: by its text, or else by its text and the text after it, which tell a song's first
+// slide with no words from its last.
+function placeOf(presentation: Presentation, seen: Seen): number | null {
+  const fits = withText(presentation, seen.text);
+  const [at, other] = fits.length === 1 ? fits : fits.filter((index) => slideAt(presentation, index + 1) === seen.next);
+  return at !== undefined && other === undefined ? at : null;
+}
 
 // How many slides the presentation holds, as its index counts them.
 function slideCount(presentation: Presentation): number {
@@ -1744,9 +1986,6 @@ function triggerPath(presentation: Presentation, index: number): string {
 
 // The beats in a bar in 4/4, for a check given no bar length.
 const DEFAULT_BAR = 4;
-
-// Positions this close to a bar line count as on it, as Live's song time is float32.
-const EPSILON = 1e-4;
 
 // The group's slides over a section of that length, in beats, with that many beats in a bar. With n
 // slides over b whole bars, change k (1 to n-1) goes at round(k * b / n) bars from the section's
@@ -1786,7 +2025,8 @@ function dropsSlides(group: Group, length: number): boolean {
 // one on the bar its slide timing entry's changes give, or else on the even split of its bars
 // (evenSplit), or the first alone for a section with no end, the last section of a song with no End
 // that no later song follows (boundedSong). A start, in bars, moves the first slide
-// that far before the section's start, so it comes first, on a negative beat.
+// that far before the section's start, so it comes first, on a negative beat, or for a start above 0,
+// which the check holds to the lead and before slide 2, that far after it, still first.
 function sectionPlan(group: Group, changes: number[] | null, start: number | null, section: { time: number; end: number | null }, bar: number): SlidePlan {
   const first = { beat: 0, slide: group.start };
   const plan: SlidePlan =
@@ -1825,18 +2065,13 @@ function slideBeside(id: string, shown: Shown): string[] {
 // whose slides go inside the section (null for a song's End and for slide 1 of a section with no
 // group, which show that one slide), the bars they change on when the slide timing file gives them
 // (null for the even split) and the bars before the section's start its first slide goes when it gives
-// a start (null for none), or the clear of the slide layer.
+// a start (after it, above 0; null for none), or the clear of the slide layer.
 type Sending = { kind: 'trigger'; presentation: Presentation; index: number; group: Group | null; changes: number[] | null; start: number | null } | { kind: 'clear' };
 
-// What the cue sends in the playlist as read, or null for nothing. A section the slide timing file
-// gives a group, by a valid entry, triggers the first slide of that group by its index, and a section
-// with a group of its name, that group's. A section with none triggers slide 1 of the
-// presentation, index 0, when it comes before the song's first section with a group; after it, or in
-// a song the set last checked does not hold, which leaves nowhere to place it, it clears
-// (sectionClears). A song's End triggers its End group, or its Ending group, and clears with no group
-// to show (endCueGroupFor): a song with an Ending section of its own, or one whose last section
-// cleared, such as an Outro with no group, clears at its End rather than bring the Ending group back.
-function triggerFor(read: ReadPlaylist | null, picked: StoredPlaylist | null, set: SetList | null, cue: Cue, timing: SlideTiming, bar: number, meters: ReadonlyMap<number, number>): Sending | null {
+// What the cue sends in the playlist as read, or null for nothing. A section with no group in a song the
+// set last checked does not hold clears, since nothing says whether it comes before the first section
+// with one.
+function triggerFor(read: ReadPlaylist | null, picked: StoredPlaylist | null, set: SetList | null, cue: Cue, timing: SlideTiming, bar: number, meters: ReadonlyMap<number, number>, lead: number): Sending | null {
   const { title } = cue;
   if (!read || read.id !== picked?.id || title === null) return null;
   const presentation = presentationFor(read, title);
@@ -1845,7 +2080,7 @@ function triggerFor(read: ReadPlaylist | null, picked: StoredPlaylist | null, se
   const song = listed && boundedSong(set, listed);
   const trigger = (index: number, group: Group | null, exception?: Exception): Sending => ({ kind: 'trigger', presentation, index, group, changes: exception?.changes ?? null, start: exception?.start ?? null });
   const clear: Sending = { kind: 'clear' };
-  const exceptions = song ? resolveTiming(timing, presentation, song, bar, (bar) => boundBefore(set, song, read, timing, meters, bar)).exceptions : NO_EXCEPTIONS;
+  const exceptions = song ? resolveTiming(timing, presentation, song, bar, lead, (bar) => boundBefore(set, song, read, timing, meters, bar, lead)).exceptions : NO_EXCEPTIONS;
   if (cue.section === 'end') {
     const group = endCueGroupFor(presentation, song, exceptions);
     return group ? trigger(group.start, null) : clear;
@@ -1885,7 +2120,7 @@ function presentationsIn(body: unknown): { uuid: string; name: string; arrangeme
 // The names of the libraries GET /v1/libraries lists, each as a flat { uuid, name, index }, as the
 // home ProPresenter answered on 2026-11-06 (where the OpenAPI spec has { id: { uuid, name, index } });
 // an entry with no name is left out.
-function librariesIn(items: unknown[]): string[] {
+function namesIn(items: unknown[]): string[] {
   return items.flatMap((item) => {
     const name = (item as { name?: unknown } | null)?.name;
     return typeof name === 'string' ? [name] : [];
@@ -1896,11 +2131,7 @@ function librariesIn(items: unknown[]): string[] {
 // the home ProPresenter answered on 2026-11-06. Only the names are read, so its update_type is not.
 function itemNamesIn(body: unknown): string[] {
   const items = (body as { items?: unknown } | null)?.items;
-  if (!Array.isArray(items)) return [];
-  return items.flatMap((item) => {
-    const name = (item as { name?: unknown } | null)?.name;
-    return typeof name === 'string' ? [name] : [];
-  });
+  return Array.isArray(items) ? namesIn(items) : [];
 }
 
 // A presentation as GET /v1/presentation/{uuid} gives it, with no arrangement, or null when the body

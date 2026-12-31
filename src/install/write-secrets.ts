@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, open, readFile, rename, rm, stat } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { tokenValues } from '../set-builder/plan-reader.ts';
 import { secretPaths, tokenText, validate } from './secrets.ts';
@@ -7,8 +7,10 @@ import { secretPaths, tokenText, validate } from './secrets.ts';
 // The inner command of the install's secrets step, which scripts/install-secrets.sh runs inside sops exec-env, so the
 // four values arrive in its environment and nowhere else. It checks all four before it writes any file, then writes the
 // leader secret, the producer secret and the token file where the server and the build read them, each readable by its
-// owner alone, by a temporary file beside it and a rename. A file that already holds its value, readable by its owner
-// alone, is left as it is. It prints each file as changed or unchanged, by path, and never a value.
+// owner alone. It writes every changed file whole to a temporary file beside it before it renames the first one into
+// place, so a full disk or a folder it cannot write to replaces no file. A file that already holds its value, readable by
+// its owner alone, is left as it is. It prints each file as changed or unchanged, by path, and never a value. On an error
+// it says in one line which file it could not write and what did and did not change, and it leaves no temporary file.
 
 const checked = validate(process.env);
 if (!checked.ok) {
@@ -33,13 +35,32 @@ const targets: Target[] = [
   },
 ];
 
-for (const target of targets) {
-  if (await unchanged(target)) {
-    console.log(`Kept ${target.path}, which is unchanged.`);
-  } else {
-    await place(target);
-    console.log(`Wrote ${target.path}, which changed.`);
+// The changed files not in place yet, each with its temporary file.
+const waiting = new Map<Target, string>();
+const placed: string[] = [];
+let current = targets[0]!;
+try {
+  for (current of targets) if (!(await unchanged(current))) await stage(current);
+  for (current of targets) {
+    const temporary = waiting.get(current);
+    if (temporary === undefined) {
+      console.log(`Kept ${current.path}, which is unchanged.`);
+      continue;
+    }
+    await rename(temporary, current.path);
+    waiting.delete(current);
+    placed.push(current.path);
+    console.log(`Wrote ${current.path}, which changed.`);
   }
+} catch (error) {
+  const outcome = placed.length === 0 ? 'No secret was written.' : `Changed: ${placed.join(', ')}. Not changed: ${targets.map(({ path }) => path).filter((path) => !placed.includes(path)).join(', ')}.`;
+  console.error(`Could not write ${current.path}: ${messageOf(error)}. ${outcome} Nothing else was installed, and the server still runs as it did. Fix that, and run this again.`);
+  process.exitCode = 1;
+}
+for (const temporary of waiting.values()) {
+  await rm(temporary, { force: true }).catch((error: unknown) => {
+    console.error(`Could not delete ${temporary}, which holds a secret: ${messageOf(error)}. Delete it by hand.`);
+  });
 }
 
 // True when the file holds its value and only its owner can read or write it.
@@ -49,15 +70,26 @@ async function unchanged({ path, holds }: Target): Promise<boolean> {
   return holds(await readFile(path, 'utf8'));
 }
 
-// Writes the text beside the file, owner-only, and renames it over the file, so a reader sees the old file or the new
-// one, whole.
-async function place({ path, text }: Target): Promise<void> {
+// Writes the text to a temporary file beside the file, owner-only, for the rename that puts it in place, so a reader sees
+// the old file or the new one, whole. The temporary file is in `waiting` as soon as it exists, so one that a failed
+// write leaves part way is deleted too.
+async function stage(target: Target): Promise<void> {
+  const { path, text } = target;
+  // A rename onto a folder fails, and by then an earlier file may be in place.
+  if ((await lstat(path).catch(() => undefined))?.isDirectory()) throw new Error('it is a folder');
   await mkdir(dirname(path), { recursive: true });
-  const written = `${path}.${process.pid}.${randomBytes(4).toString('hex')}`;
-  await writeFile(written, text, { mode: 0o600, flag: 'wx' });
+  const temporary = `${path}.${process.pid}.${randomBytes(4).toString('hex')}`;
+  const file = await open(temporary, 'wx', 0o600);
+  waiting.set(target, temporary);
   try {
-    await rename(written, path);
-  } finally {
-    await rm(written, { force: true });
+    await file.writeFile(text);
+  } catch (error) {
+    await file.close().catch(() => {});
+    throw error;
   }
+  await file.close();
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }

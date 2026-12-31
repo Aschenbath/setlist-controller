@@ -9,7 +9,6 @@ export type { CuePoint };
 
 export type FakeLiveOptions = {
   cuePoints: CuePoint[];
-  host?: string;
   // AbletonOSC listens on 11000. Port 0 lets the OS pick one.
   port?: number;
   // AbletonOSC replies to the sender's IP on port 11001. Without a reply port, the fake Live
@@ -33,8 +32,6 @@ export type FakeLiveOptions = {
   // 'manual' moves the playhead only on advance(), so tests never wait on real time. 'realtime'
   // moves it with the wall clock, for the standalone fake Live.
   clock?: 'manual' | 'realtime';
-  // When set, the playhead goes back to beat 0 once it reaches this beat.
-  loopAt?: number;
   // Live's arrangement loop: on or off, and its brace, in beats. Live always has a brace, so it
   // defaults to off from beat 0, 16 beats long.
   loop?: Loop;
@@ -52,9 +49,10 @@ export type FakeLiveOptions = {
 export type Loop = { on: boolean; start: number; length: number };
 
 // A track as AbletonOSC reports it: its name, whether it sits inside a group, its mixer volume, 0 to
-// 1, and whether it is muted, false when not given. A group track itself is not grouped, unless it
-// sits inside another group.
-export type Track = { name: string; grouped: boolean; volume: number; mute?: boolean };
+// 1, whether it is muted, false when not given, and the names of the clips in its Session slots, in
+// slot order, null for an empty slot, none when not given. A group track itself is not grouped,
+// unless it sits inside another group.
+export type Track = { name: string; grouped: boolean; volume: number; mute?: boolean; clips?: (string | null)[] };
 
 export type FakeLive = {
   port: number;
@@ -85,6 +83,9 @@ export type FakeLive = {
   // Replaces the locators, as the operator does at the laptop. Sends nothing: AbletonOSC has no cue
   // point listener, so the server learns of it only when it reads them again.
   setCuePoints(cuePoints: CuePoint[]): void;
+  // Replaces the names of a track's Session clips, as a build or an edit of the set leaves them once
+  // Live opens it again. Sends nothing: the server learns of it only when it reads them again.
+  setClips(track: number, clips: (string | null)[]): void;
   // The locators as Live holds them now, a cue_point/set/name rename included.
   cuePoints(): CuePoint[];
   // Moves the playhead by the beats that many milliseconds hold at the current tempo, while playing.
@@ -152,7 +153,6 @@ const REALTIME_TICK_MS = 50;
 
 export function startFakeLive({
   cuePoints: initialCuePoints,
-  host = '127.0.0.1',
   port = 0,
   replyPort,
   position = 0,
@@ -162,7 +162,6 @@ export function startFakeLive({
   signatureMarkers = [],
   countInDuration = 0,
   clock = 'manual',
-  loopAt,
   loop = { on: false, start: 0, length: 16 },
   tracks: initialTracks = [],
   metronome = false,
@@ -177,7 +176,7 @@ export function startFakeLive({
   // The addresses whose next message is lost.
   const losing = new Set<string>();
   let cuePoints = [...initialCuePoints];
-  const tracks = initialTracks.map((track) => ({ ...track }));
+  const tracks = initialTracks.map((track) => ({ ...track, clips: [...(track.clips ?? [])] }));
   const transport: Transport = {
     position,
     playing,
@@ -210,8 +209,7 @@ export function startFakeLive({
   };
   const reply = (to: RemoteInfo, address: string, args: OscOutArgument[]) => send(to.address, replyPort ?? to.port, address, args);
 
-  // AbletonOSC sends it to 127.0.0.1 on load, and to the last client's address on a reload, on its
-  // reply port either way. A reload clears every listener first.
+  // The first goes to 127.0.0.1, before any client has spoken. A reload clears every listener first.
   const sendStartup = () => {
     const host = lastSender?.address ?? '127.0.0.1';
     const port = replyPort ?? lastSender?.port;
@@ -249,23 +247,31 @@ export function startFakeLive({
   // A Session clip fired while playing waits for the next bar line, as Live's 1-bar global launch
   // quantization makes it, then plays until the transport stops or a newer fire on its track starts.
   // The wait is counted in beats played, so a jump or a loop wrap on the way does not move it. A newer
-  // fire on the track replaces a waiting one. Every slot holds a clip, and a clip plays on past its
+  // fire on the track replaces a waiting one, and so does a stop of the track's clips, which waits for
+  // the same bar line: the clip that waited never starts, one that plays stops there, and a fire after
+  // the stop replaces it (abletonosc.ts stopTrackClips; the contract check's clip-stop step). Every slot holds a clip, and a clip plays on past its
   // end, since the fake Live knows no clip's length. What Live does with a fire while stopped is
   // unconfirmed; here it waits for nothing and never starts, and the controller never sends one.
   const fired: { track: number; slot: number }[] = [];
-  const queued = new Map<number, { slot: number; beatsLeft: number }>();
+  // The slot is null for a stop.
+  const queued = new Map<number, { slot: number | null; beatsLeft: number }>();
   const playingClips = new Map<number, number>();
   const fire = (track: number, slot: number) => {
     fired.push({ track, slot });
     if (!transport.playing) return;
     queued.set(track, { slot, beatsLeft: barLineAfter(transport.position) - transport.position });
   };
+  const stopClips = (track: number) => {
+    if (!transport.playing) return;
+    queued.set(track, { slot: null, beatsLeft: barLineAfter(transport.position) - transport.position });
+  };
   const startQueued = (beats: number) => {
     for (const [track, clip] of queued) {
       clip.beatsLeft -= beats;
       if (clip.beatsLeft > 0) continue;
       queued.delete(track);
-      playingClips.set(track, clip.slot);
+      if (clip.slot === null) playingClips.delete(track);
+      else playingClips.set(track, clip.slot);
     }
   };
 
@@ -322,10 +328,8 @@ export function startFakeLive({
     // past the end plays on, as in Live.
     const loopEnd = transport.loopStart + transport.loopLength;
     const wraps = transport.loop && transport.loopLength > 0 && from < loopEnd && next >= loopEnd;
-    // Either loop ends before the waiting bar line makes the jump at its end. The loopAt loop goes
-    // back to beat 0, a bar line.
+    // The loop ends before the waiting bar line makes the jump at its end.
     let barLine = pending?.barLine;
-    if (barLine !== undefined && loopAt !== undefined && next >= loopAt) barLine = Math.min(barLine, loopAt);
     if (barLine !== undefined && wraps) barLine = Math.min(barLine, loopEnd);
     if (pending && barLine !== undefined && next >= barLine) {
       // The playhead lands on the target and carries on by however far it went past the bar line.
@@ -335,7 +339,7 @@ export function startFakeLive({
       // Back to the loop's start, on by however far it went past the end.
       next = transport.loopStart + ((next - loopEnd) % transport.loopLength);
     }
-    change({ position: loopAt !== undefined && next >= loopAt ? 0 : next });
+    change({ position: next });
   };
 
   socket.on('message', (packet, from) => {
@@ -394,19 +398,13 @@ export function startFakeLive({
       // Plays from the start marker, and while playing restarts there at once. Sends no reply.
       playFrom(startMarker);
     } else if (message.address === '/live/song/set/current_song_time') {
-      // Moves the playhead at once and reports it, and sends no reply. While stopped it moves the
-      // playhead alone: the start marker, the stop point and the loop brace stay where they were, so
-      // neither start_playing nor continue_playing plays from it. While playing, right after a
-      // start_playing included, playback moves there at once, with no wait for the bar line
-      // (setlist-controller-archive#619, Live 12.4.16), in the tick of a jump while stopped too (the
-      // contract run of 2026-12-03, Live 12.4.16, the contract test set, setlist-controller#195). Live
-      // reports once per tick, so there it reports only the set's beat, where the fake Live reports the
-      // jump's locator first; the contract check leaves that report out. setlist-controller-archive#619
-      // saw Live ignore such a set on a three-song set with a 2/4 bar, a case whose condition is not
-      // known, so it is not modelled. Nor are Live's other same-tick quirks: a set to the beat Live
-      // already sits on right after start_playing, which Live ignores; a set beside continue_playing;
-      // and a set across into another song's bar grid before Live has switched to it, which Live
-      // quantizes.
+      // While playing, right after a start_playing included, playback moves there at once, with no wait
+      // for the bar line. In the tick of a jump while stopped Live reports only the set's beat, where the
+      // fake Live reports the jump's locator first; the contract check leaves that report out. Live once
+      // ignored such a set, for a reason not yet known (abletonosc.ts setSongTime), so that is not
+      // modelled. Nor are Live's other same-tick quirks: a set to the beat Live already sits on right after
+      // start_playing, which Live ignores; a set beside continue_playing; and a set across into another
+      // song's bar grid before Live has switched to it, which Live quantizes.
       const [beats] = message.args;
       if (typeof beats !== 'number') return;
       change({ position: beats });
@@ -430,10 +428,24 @@ export function startFakeLive({
     } else if (message.address === '/live/song/get/track_names') {
       // AbletonOSC answers on the same address with every track's name, in Live's order.
       reply(from, message.address, tracks.map((track) => track.name));
+    } else if (message.address === '/live/track/get/clips/name') {
+      // AbletonOSC answers on the same address with the track's index, as python-osc sends a Python
+      // int, then the name of the clip in each of its Session slots, in slot order, and nil, as
+      // python-osc sends None, for an empty slot (abletonosc/track.py, track_get_clip_names). It
+      // reads the index as int() does, so a float names a track too. A track that is not in the set
+      // gets no answer.
+      const [index] = message.args;
+      const track = typeof index === 'number' ? tracks[Math.trunc(index)] : undefined;
+      if (track) reply(from, message.address, [{ int: Math.trunc(index as number) }, ...track.clips]);
     } else if (message.address === '/live/clip_slot/fire') {
       // The track and the slot as python-osc decodes two ints. Sends no reply.
       const [track, slot] = message.args;
       if (message.types.startsWith('ii') && typeof track === 'number' && typeof slot === 'number' && tracks[track]) fire(track, slot);
+    } else if (message.address === '/live/track/stop_all_clips') {
+      // AbletonOSC reads the index as int() does, so a float names a track too. Sends no reply.
+      const [index] = message.args;
+      const track = typeof index === 'number' ? Math.trunc(index) : -1;
+      if (tracks[track]) stopClips(track);
     } else if (message.address === '/live/clip_slot/get/is_playing') {
       // Answers with the track's index, the slot's index and the value. A track that is not in the set
       // gets no answer.
@@ -479,7 +491,7 @@ export function startFakeLive({
 
   return new Promise((resolve, reject) => {
     socket.once('error', reject);
-    socket.bind(port, host, () => {
+    socket.bind(port, '127.0.0.1', () => {
       // Bound, so the promise has settled. Report later errors instead of dropping them.
       socket.off('error', reject);
       socket.on('error', (error) => console.error('Fake Live: UDP socket error', error));
@@ -507,6 +519,10 @@ export function startFakeLive({
           cuePoints = [...update];
         },
         cuePoints: () => cuePoints.map((cuePoint) => ({ ...cuePoint })),
+        setClips: (track, clips) => {
+          const found = tracks[track];
+          if (found) found.clips = [...clips];
+        },
         setMetronome: (on) => change({ metronome: on }),
         metronome: () => transport.metronome,
         advance,

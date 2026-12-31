@@ -1,5 +1,6 @@
+import { LANDING_TOLERANCE_BEATS as EPSILON } from '../shared/abletonosc.ts';
 import type { Command } from '../shared/command.ts';
-import { countInFor } from '../shared/count-in.ts';
+import { countInFor, songTop } from '../shared/count-in.ts';
 import { sameSection, type JumpTarget, type Loop, type PlaybackState, type SetList, type Song } from '../shared/snapshot.ts';
 
 // A cue tells the armed connection targets where the set has got to: the playhead is in this
@@ -28,6 +29,12 @@ export type Cue = {
   slide?: number;
 };
 
+// A cue, and for a jump's landing the song the jump left: the one the playhead was in on the report
+// before it, wherever the leader tapped, the gap after a song's End counting as that song. Null when it
+// left none, from before the first song, and for every other cause. It goes beside the cue, not in it,
+// so a target that does not ask gets the cue as it always did.
+export type OnCue = (cue: Cue, left: number | null) => void;
+
 // A move of the playhead inside the section of the cue, built as the section's played-into cue, from
 // one offset to another, forward or back, in beats from the section's start. A start mid-section
 // moves from where it starts to the same place.
@@ -38,14 +45,11 @@ export type Cues = {
   observe(state: PlaybackState): void;
   // Each command on its way to the controller, accepted or not, before the controller sees it. Only
   // Play from start, a count-in, and the commands that replace its jump matter here: the playback
-  // state shows the same waiting jump for Play from start as for a jump to the song's first section,
+  // state shows the same waiting jump for Play from start as for a jump to the section it begins on,
   // and a count-in to the top of the song is Play from start.
   command(command: Command): void;
 };
 
-// Live's song time is float32, so a position on a locator may arrive a hair off it. Positions this
-// close count as on it, as in the playback controller.
-const EPSILON = 1e-4;
 const near = (a: number, b: number) => Math.abs(a - b) < EPSILON;
 
 // Whether Live reports the playhead moving on or the start first is unconfirmed, and a listener
@@ -61,7 +65,8 @@ const PLAYED_ON = 1;
 //   the loop is on, as a brace set by hand across sections makes it;
 // - a jump landing, on the bar line Live makes it on and never on the tap, a jump to the section
 //   playing included, which fires it again;
-// - Play from start, when its jump lands, or when Live starts on the song's first section;
+// - Play from start, when its jump lands, or when Live starts on the section it begins the song on,
+//   its first one unless that is skipped (songTop);
 // - a count-in landing on the section it counted in to, and nothing before it: not the bars before
 //   it that it counts through, nor a section or End the playhead passes on the way. When the move to
 //   the count's start, or the jump to a target the leader moved it to, is lost, the count-in ends on
@@ -80,7 +85,7 @@ const PLAYED_ON = 1;
 // move from where it starts to the same place. Not while a count-in is held, not on a report on the brace's end, and not while a jump waits, whose landing
 // brings its own cue. Nothing from the leader's Stop until Live next goes from stopped to playing, so
 // a report Live sends between the Stop and its report of the stop moves nothing.
-export function startCues(onCue: (cue: Cue) => void, onMove: OnMove = () => {}): Cues {
+export function startCues(onCue: OnCue, onMove: OnMove = () => {}): Cues {
   let last: PlaybackState | null = null;
   // The song of the last Play from start, until its landing uses it, or a jump, Next, Previous, a
   // seek, Stop, a Play the controller takes, or another Play from start replaces it.
@@ -89,12 +94,12 @@ export function startCues(onCue: (cue: Cue) => void, onMove: OnMove = () => {}):
   // or a late tap does. That entry was the jump's one cue, so Live's move back to the target's start
   // when it then makes the jump raises nothing.
   let enteredEarly: JumpTarget | null = null;
-  // A start while Play from start's song is remembered, other than on that song's first locator, or
+  // A start while Play from start's song is remembered, other than on the locator it begins on, or
   // while a count-in is held. Play from start while stopped sends Live its jump and its start
   // together, and so does a count-in, and whether Live reports the playhead's jump or the start first
-  // is unconfirmed, so the report after the start judges it: one that jumps to the song's first
-  // section is Play from start's jump, one that still holds the count-in is the count-in's, and
-  // anything else leaves the start where it was.
+  // is unconfirmed, so the report after the start judges it: one that jumps to the
+  // section it begins on is Play from start's jump, one that still holds the count-in is the
+  // count-in's, and anything else leaves the start where it was.
   let startWaiting: { state: PlaybackState; at: number | null } | null = null;
   // Where the playhead sat while Live was stopped, a start's position: a move forward of less than
   // PLAYED_ON from it leaves it there. Null while Live plays.
@@ -102,15 +107,15 @@ export function startCues(onCue: (cue: Cue) => void, onMove: OnMove = () => {}):
   // Set by the leader's Stop, until Live next goes from stopped to playing.
   let stopped = false;
 
-  const raise = (song: Song, section: number | 'end', cause: CueCause) => {
+  const raise = (song: Song, section: number | 'end', cause: CueCause, left: number | null = null) => {
     const cue = cueFor(song, section, cause);
-    if (cue) onCue(cue);
+    if (cue) onCue(cue, cause === 'jump' ? left : null);
   };
 
-  // The cause for the waiting jump's target when the playhead reaches it: Play from start's when the
-  // jump is Play from start's, which then uses it up, and a jump's otherwise.
-  const jumpCause = (target: JumpTarget): CueCause => {
-    if (target.section !== 0 || target.song !== startedSong) return 'jump';
+  // The cause for the waiting jump's target, in that song, when the playhead reaches it: Play from
+  // start's when the jump is Play from start's, which then uses it up, and a jump's otherwise.
+  const jumpCause = (target: JumpTarget, song: Song): CueCause => {
+    if (song.number !== startedSong || target.section !== songTop(song)) return 'jump';
     startedSong = null;
     return 'play-from-start';
   };
@@ -119,7 +124,7 @@ export function startCues(onCue: (cue: Cue) => void, onMove: OnMove = () => {}):
   // it, raises its cue.
   const started = (state: PlaybackState, set: SetList, at: number | null) => {
     const start = startAt(state, set, at);
-    const fromStart = start !== null && start.section === 0 && start.song.number === startedSong;
+    const fromStart = start !== null && start.song.number === startedSong && start.section === songTop(start.song);
     if (state.countIn || (startedSong !== null && !fromStart)) {
       startWaiting = { state, at };
       return;
@@ -146,16 +151,16 @@ export function startCues(onCue: (cue: Cue) => void, onMove: OnMove = () => {}):
   };
 
   // The report after a start that waits: Play from start's jump when it carries the playhead into the
-  // remembered song's first section from another section, or back inside it, and otherwise playback
+  // section the remembered song begins on from another section, or back inside it, and otherwise playback
   // from where the start was. Whether it handled the report.
   const startJumped = (before: PlaybackState, state: PlaybackState, set: SetList) => {
     const { now } = state;
     const song = startedSong === null ? undefined : findSong(set, startedSong);
-    if (!song || now?.song !== song.number || now.section !== 0) return false;
+    if (!song || now?.song !== song.number || now.section !== songTop(song)) return false;
     const back = before.position !== null && state.position !== null && state.position < before.position;
     if (sameSection(before.now, now) && !back) return false;
     startedSong = null;
-    raise(song, 0, 'play-from-start');
+    raise(song, now.section, 'play-from-start');
     return true;
   };
 
@@ -174,10 +179,12 @@ export function startCues(onCue: (cue: Cue) => void, onMove: OnMove = () => {}):
     if (enteredEarly && !sameSection(enteredEarly, target)) enteredEarly = null;
     // The controller clears a jump on the report that shows it landed, and a count-in with it.
     const landedOnSection = target !== null && target.section !== 'end' && state.jump === null && sameSection(state.now, target);
-    const cause = (jumped: JumpTarget): CueCause => (landedOnSection && before.countIn ? 'count-in' : jumpCause(jumped));
+    const cause = (jumped: JumpTarget, song: Song): CueCause => (landedOnSection && before.countIn ? 'count-in' : jumpCause(jumped, song));
+
+    const left = songAt(set, before);
 
     const ended = landedOnSection ? null : endReached(set, before, state);
-    if (ended) raise(ended, 'end', target?.song === ended.number && target.section === 'end' ? 'jump' : 'played-into');
+    if (ended) raise(ended, 'end', target?.song === ended.number && target.section === 'end' ? 'jump' : 'played-into', left);
 
     const { now } = state;
     const song = now && findSong(set, now.song);
@@ -190,7 +197,7 @@ export function startCues(onCue: (cue: Cue) => void, onMove: OnMove = () => {}):
     if (!sameSection(before.now, now)) {
       if (target && sameSection(now, target)) {
         if (state.jump !== null) enteredEarly = target;
-        raise(song, now.section, cause(target));
+        raise(song, now.section, cause(target, song), left);
       } else raise(song, now.section, loop && to < from ? 'loop' : 'played-into');
       return;
     }
@@ -210,7 +217,7 @@ export function startCues(onCue: (cue: Cue) => void, onMove: OnMove = () => {}):
     // moves the slides back.
     if (target && sameSection(now, target)) {
       if (sameSection(enteredEarly, target)) enteredEarly = null;
-      else raise(song, now.section, cause(target));
+      else raise(song, now.section, cause(target, song), left);
     } else if (loop && sameSection(loop.section, now)) raise(song, now.section, 'loop');
     else move();
   };
@@ -262,14 +269,9 @@ export function startCues(onCue: (cue: Cue) => void, onMove: OnMove = () => {}):
           stopped = true;
           startedSong = null;
           break;
-        // As the controller judges it: only while Live is connected and stopped, with no start sent
+        // As the controller judges them: only while Live is connected and stopped, with no start sent
         // that Live has not reported, a count-in's included.
         case 'play':
-          if (!last || last.live !== 'connected' || last.playing || last.countIn || last.starting) break;
-          startedSong = null;
-          break;
-        // As the controller judges a seek: only while Live is connected and stopped, with no start sent
-        // that Live has not reported and no count-in held.
         case 'seek':
           if (!last || last.live !== 'connected' || last.playing || last.countIn || last.starting) break;
           startedSong = null;
@@ -316,6 +318,19 @@ export function cueFor(song: Song, section: number | 'end', cause: CueCause): Cu
 
 function findSong(set: SetList, number: number): Song | undefined {
   return set.songs.find((song) => song.number === number);
+}
+
+// The song the playhead is in, by its number, or in the gap after a song's End, that song. Null before
+// the first song, and while the position is not known.
+function songAt(set: SetList, { now, position }: PlaybackState): number | null {
+  if (now) return now.song;
+  if (position === null) return null;
+  let found: { number: number; start: number } | null = null;
+  for (const { number, sections } of set.songs) {
+    const start = sections[0]?.time;
+    if (start !== undefined && start <= position + EPSILON && (!found || start > found.start)) found = { number, start };
+  }
+  return found?.number ?? null;
 }
 
 // The section a start from `at` raises a cue for, with its song: the one the playhead is in, when the

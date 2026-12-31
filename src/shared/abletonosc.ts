@@ -146,12 +146,19 @@ export const setTrackVolume = (track: number, volume: number): OutMessage => ({
   args: [{ int: track }, volume],
 });
 
-// Every track's name, in Live's order, which is the index every track address takes. AbletonOSC
-// answers on this address with one flat list of names (abletonosc/song.py). It holds group tracks and
-// the tracks inside them, never the returns or the master. The controller finds the CUES track in it.
+// Every track's name, in one flat list, for the same tracks in the same order as the track list above
+// (abletonosc/song.py). The controller finds the CUES track in it.
 export const TRACK_NAMES = '/live/song/get/track_names';
 
 export const getTrackNames = (): OutMessage => ({ address: TRACK_NAMES, args: [] });
+
+// The names of the clips in a track's Session slots, the track as an int32 index. AbletonOSC answers on this address
+// with the track's index (an int), then one name per slot, in slot order, and nil for an empty slot, as python-osc
+// sends None (abletonosc/track.py, track_get_clip_names, and its tests/test_track.py). A track index out of range gets
+// no answer. The controller reads the CUES track's with the set, and finds each spoken cue's clip by its name.
+export const CLIP_NAMES = '/live/track/get/clips/name';
+
+export const getClipNames = (track: number): OutMessage => ({ address: CLIP_NAMES, args: [{ int: track }] });
 
 // Fires the clip in a Session slot, the track and the slot as int32 indexes (abletonosc/clip_slot.py).
 // Live starts it on the next bar line while playing, by its 1-bar global launch quantization, and
@@ -160,6 +167,14 @@ export const fireClipSlot = (track: number, slot: number): OutMessage => ({
   address: '/live/clip_slot/fire',
   args: [{ int: track }, { int: slot }],
 });
+
+// Stops a track's Session clips, and sends no reply (abletonosc/track.py at the pinned commit, which calls the track's
+// stop_all_clips with no argument, so Live's default, Quantized=True). Live's API documents it as "Stop running and
+// triggered clip and slots on this track", so it takes back a clip that waits for the bar line, and a clip that plays
+// stops by the 1-bar launch quantization, on the next bar line. AbletonOSC's /live/clip_slot/stop is not enough: Live
+// documents a slot's stop for clips that play or record, and says nothing of one that only waits. Read in the source
+// and the docs, not yet seen on real Live: the contract check's clip-stop step is what confirms it.
+export const stopTrackClips = (track: number): OutMessage => ({ address: '/live/track/stop_all_clips', args: [{ int: track }] });
 
 // Whether the clip in a Session slot plays. AbletonOSC answers on this address with the track's index,
 // the slot's index and the value. Only the contract check reads it.
@@ -178,7 +193,7 @@ export const setTrackMute = (track: number, muted: boolean): OutMessage => ({
 });
 
 // A track's mute. AbletonOSC answers on this address with the track's index (an int) and the value,
-// Live's bool going out as T or F. Only the contract check reads it.
+// Live's bool going out as T or F. The controller reads GUIDE's back after each mute it sends.
 export const TRACK_MUTE = '/live/track/get/mute';
 
 export const getTrackMute = (track: number): OutMessage => ({ address: TRACK_MUTE, args: [{ int: track }] });

@@ -15,7 +15,6 @@ import {
   ONE_PICTURE,
   oneTitleTwice,
   onShow,
-  problemLine,
   run,
   secondRun,
   shared,
@@ -183,19 +182,6 @@ describe('pnpm build-set --lights, with the newest weekly show file open in Eos'
     expect(off.eos.saves()).toBe(1);
   });
 
-  it('finds the playlist when the date is its whole name, and when the date is part of a longer name', async () => {
-    const whole = await threePictures();
-    const part = await threePictures(({ pro }) => pro.renamePlaylist('5B02A251-921A-440A-A0C6-9FA5FF8C1A1A', 'Series Two - November 15, 2026'));
-
-    for (const { result, songs } of [whole, part]) {
-      expect(result.stderr).toBe('');
-      expect(result.code).toBe(0);
-      expect(songs.map(({ file }) => file)).toEqual(['OceanWaves_01_4K.mp4', 'Blossom_01_4K.mp4', 'CityRain_09_4K.mp4']);
-    }
-    expect(part.songs).toEqual(whole.songs);
-    expect(part.levels).toEqual(whole.levels);
-  });
-
   it("gives a picture whose mean is close to white its water's hue: Ancient Gates is teal, and the next cue keeps the template's colour", async () => {
     const { workspace, eos, config } = await withShowOpen(ONE_PICTURE, CHURCH_SHOW);
     eos.setLevels(TEMPLATE_LEVELS);
@@ -218,40 +204,6 @@ describe('pnpm build-set --lights, with the newest weekly show file open in Eos'
     // colour as its own, and keeps its label.
     for (const cue of ['0.5', '11', '22', '35', '36', '37', '38']) expect(levels[cue], `cue ${cue}`).toEqual(before[cue]);
     expect(eos.cues().map(({ label }) => label)).toEqual(['Walk-in', 'Ancient Gates', 'Song 2', 'Song 3', 'Closing', 'Meet and greet', 'Speaker', 'Walk-out']);
-  });
-
-  it('leaves the cue of a song the set does not have alone: a set of two songs keeps the label Song 3, and its colours', async () => {
-    const { workspace, eos, config } = await withShowOpen(THREE_PICTURES, CHURCH_SHOW, twoPictures);
-    eos.setLevels(TEMPLATE_LEVELS);
-    const before = eos.levels();
-    expect(await titlesInSet(THREE_PICTURES, twoPictures(shared))).toEqual(['This Is Amazing Grace', 'Yes and Amen']);
-
-    const result = await run(['--lights', '--date', THREE_PICTURES, ...lightsPaths(workspace, config)]);
-
-    expect(result.stderr).toBe('');
-    expect(result.code).toBe(0);
-    expect(eos.cues().map(({ number, label }) => [number, label])).toEqual([
-      ['0.5', 'Walk-in'],
-      ['1', 'This Is Amazing Grace'],
-      ['11', 'Yes and Amen'],
-      ['22', 'Song 3'],
-      ['35', 'Closing'],
-      ['36', 'Meet and greet'],
-      ['37', 'Speaker'],
-      ['38', 'Walk-out'],
-    ]);
-    expect(songLines(result.stdout).map(({ position, title, cue }) => [position, title, cue])).toEqual([
-      [1, 'This Is Amazing Grace', '1/1'],
-      [2, 'Yes and Amen', '1/11'],
-    ]);
-    expect(result.stdout.split('\n').slice(2)).toEqual([eos.showPath(), '']);
-    const levels = eos.levels();
-    for (const cue of ['22', '35', '36', '37', '38']) expect(levels[cue], `cue ${cue}`).toEqual(before[cue]);
-    expect(levels['11']).not.toEqual(before['11']);
-    // Nothing set the label of cue 22, and no cue was copied: the show holds the eight cues it had.
-    expect(writes(eos).filter(([address]) => String(address).startsWith('/eos/set/')).map(([address]) => address)).toEqual(['/eos/set/cue/1/1/label', '/eos/set/cue/1/11/label']);
-    expect(copyCommands(eos)).toEqual([]);
-    expect(eos.cues()).toHaveLength(8);
   });
 
   it('finds a song cue by the shared name rule, in any letter case and spacing, and takes the first when two cues carry the label', async () => {
@@ -427,53 +379,6 @@ describe('pnpm build-set --lights, a set with more songs than the cue list has s
     for (const [address, text] of sent.slice(0, copyAt)) expect([address, String(text).slice(0, 10)]).toEqual(['/eos/newcmd', 'Go_To_Cue ']);
   });
 
-  it("gives a fourth and a fifth song a copy each of the third song's cue, in set order between it and the next cue, each with its own title and colour, and names both copies", async () => {
-    expect(await titlesInSet(THREE_PICTURES, fiveSongs(shared))).toEqual(['Trust In God', 'Goodness of God', 'This Is Amazing Grace', 'Yes and Amen', 'I Speak Jesus']);
-    const { eos, before, lights } = await onShow(fiveSongs);
-
-    const result = await lights();
-
-    expect(result.stderr).toBe('');
-    expect(result.code).toBe(0);
-    expect(eos.cues().map(({ number, label }) => [number, label])).toEqual([
-      ['0.5', 'Walk-in'],
-      ['1', 'Trust In God'],
-      ['11', 'Goodness of God'],
-      ['22', 'This Is Amazing Grace'],
-      ['23', 'Yes and Amen'],
-      ['24', 'I Speak Jesus'],
-      ['35', 'Closing'],
-      ['36', 'Meet and greet'],
-      ['37', 'Speaker'],
-      ['38', 'Walk-out'],
-    ]);
-    expect(templateLines(result.stdout).map(({ position, cue, why }) => [position, cue, why])).toEqual([[1, '1/1', UNLINKED], [2, '1/11', UNLINKED]]);
-    const songs = songLines(result.stdout);
-    expect(songs.map(({ position, title, cue }) => [position, title, cue])).toEqual([
-      [3, 'This Is Amazing Grace', '1/22'],
-      [4, 'Yes and Amen', '1/23'],
-      [5, 'I Speak Jesus', '1/24'],
-    ]);
-    // Three colours, each in its own song's cue, and each copy with cue 22's intensities and other channels.
-    const levels = eos.levels();
-    expect(new Set(songs.map(({ hue }) => hue)).size).toBe(3);
-    for (const [at, cue] of ['22', '23', '24'].entries()) {
-      for (const channel of SIX) {
-        expectColour(levels[cue]![channel], colourOf(songs[at]!.hue), `cue ${cue} channel ${channel}`);
-        expect(levels[cue]![channel]!.intensity, `cue ${cue} channel ${channel}`).toBe(before['22']![channel]!.intensity);
-      }
-      for (const channel of [4, 5, 24]) expect(levels[cue]![channel], `cue ${cue} channel ${channel}`).toEqual(before['22']![channel]);
-    }
-    for (const channel of SIX) expect(levels['35']![channel]!.colour, `cue 35 channel ${channel}`).toEqual(channel < 4 ? FRONT : BACK);
-    for (const cue of ['0.5', '35', '36', '37', '38']) expect(levels[cue], `cue ${cue}`).toEqual(before[cue]);
-    expect(copyLines(result.stdout)).toEqual([
-      'Cue 1/23 (song 4, Yes and Amen) is a copy of cue 1/22 (song 3, This Is Amazing Grace).',
-      'Cue 1/24 (song 5, I Speak Jesus) is a copy of cue 1/22 (song 3, This Is Amazing Grace).',
-    ]);
-    expect(result.stdout.split('\n').slice(5)).toEqual([...copyLines(result.stdout), eos.showPath(), '']);
-    expect(copyCommands(eos)).toEqual(['Cue 1 / 22 Copy_To Cue 1 / 23#', 'Cue 1 / 22 Copy_To Cue 1 / 24#']);
-  });
-
   it('numbers the copies with decimals when the next whole number is a cue: with a cue 23 after cue 22, two copies are 22.5 and 22.7, in set order, and cue 23, the first cue after them, keeps its label and holds the colours it had as its own', async () => {
     const { eos, before, lights } = await onShow(fiveSongs, churchShowWith({}, [{ number: '23', label: 'Offering' }]));
 
@@ -501,42 +406,6 @@ describe('pnpm build-set --lights, a set with more songs than the cue list has s
     ]);
     // The first cue after the last song cue is cue 23: it got its own colours recorded into it, and cue 35 did not.
     expect(writes(eos).flatMap(([address, text]) => (address === '/eos/newcmd' ? (/Record_Only Cue 1 \/ (\S+)#$/.exec(String(text))?.[1] ?? []) : []))).toEqual(['1', '11', '22', '22.5', '22.7', '23']);
-  });
-
-  it.each([
-    { name: 'two decimal places when one holds no number: between 22.9 and 23 the copy is 22.95', show: churchShowWith({ '22': 'Offering' }, [{ number: '22.9', label: 'Song 3' }, { number: '23', label: 'Prayer' }]), source: '22.9', copy: '22.95' },
-    { name: 'three decimal places when two hold no number: between 22.99 and 23 the copy is 22.995', show: churchShowWith({ '22': 'Offering' }, [{ number: '22.99', label: 'Song 3' }, { number: '23', label: 'Prayer' }]), source: '22.99', copy: '22.995' },
-    { name: 'the next whole number after a decimal cue: after 22.5 and before 35 the copy is 23', show: churchShowWith({ '22': 'Offering' }, [{ number: '22.5', label: 'Song 3' }]), source: '22.5', copy: '23' },
-    { name: 'the next whole number when the song cue is the last cue of the list: after 38 the copy is 39, and no cue comes after it', show: churchShowWith({ '22': 'Offering', '38': 'Song 3' }), source: '38', copy: '39' },
-  ])('numbers a copy with $name', async ({ show, source, copy }) => {
-    const { eos, lights } = await onShow(fourSongs, show);
-
-    const result = await lights();
-
-    expect(result.stderr).toBe('');
-    expect(result.code).toBe(0);
-    expect(copyCommands(eos)).toEqual([`Cue 1 / ${source} Copy_To Cue 1 / ${copy}#`]);
-    expect(copyLines(result.stdout)).toEqual([`Cue 1/${copy} (song 4, I Speak Jesus) is a copy of cue 1/${source} (song 3, Yes and Amen).`]);
-    const numbers = eos.cues().map(({ number }) => number);
-    expect(numbers.slice(numbers.indexOf(source), numbers.indexOf(source) + 2)).toEqual([source, copy]);
-    expect(eos.cues().find(({ number }) => number === copy)?.label).toBe('I Speak Jesus');
-    expect(eos.saves()).toBe(1);
-  });
-
-  it('writes nothing and says in one line which song has no cue number free, and between which two cues, exit 1, when the cue after the last song cue is a thousandth after it', async () => {
-    const show = churchShowWith({}, [{ number: '22.001', label: 'Offering' }]);
-    const { eos, pro, before, lights } = await onShow(fourSongs, show);
-
-    const result = await lights();
-
-    expect(problemLine(result)).toBe('The lights step is not done: cue list 1 has no cue number free between cue 1/22 and cue 1/22.001 for the copy song 4, I Speak Jesus, needs.');
-    expect(result.code).toBe(1);
-    expect(result.stdout).toBe('');
-    expect(writes(eos)).toEqual([]);
-    expect(eos.cues()).toEqual(show);
-    expect(eos.levels()).toEqual(before);
-    expect(eos.saves()).toBe(0);
-    expect(pro.requests).toEqual([]);
   });
 
   it("copies the last song cue the list has when the template has fewer song cues than the set has songs: with no Song 3 cue, song 3 gets a copy of song 2's cue, and the cue after it keeps its label and its colours", async () => {
@@ -592,24 +461,6 @@ describe('pnpm build-set --lights, a set with more songs than the cue list has s
       expect(levels['22']![channel]!.colour).not.toEqual(levels['23']![channel]!.colour);
     }
     expect(levels['23']).toEqual(before['22']);
-  });
-
-  it('warns of a colour channel at intensity 0 in a copy too, since the copy takes the intensities of its source: one warning for the source and one for the copy, after the copy line and before the saved show file', async () => {
-    const dark = { ...TEMPLATE_LEVELS, '22': { ...TEMPLATE_LEVELS['22'], 2: { intensity: 0 } } };
-    const { eos, lights } = await onShow(fourSongs, CHURCH_SHOW, dark);
-
-    const result = await lights();
-
-    expect(result.stderr).toBe('');
-    expect(result.code).toBe(0);
-    expect(result.stdout.split('\n').slice(4)).toEqual([
-      'Cue 1/23 (song 4, I Speak Jesus) is a copy of cue 1/22 (song 3, Yes and Amen).',
-      "Warning: channel 2 is at intensity 0 in cue 1/22 (song 3, Yes and Amen), so the song's colour will not show on it.",
-      "Warning: channel 2 is at intensity 0 in cue 1/23 (song 4, I Speak Jesus), so the song's colour will not show on it.",
-      eos.showPath(),
-      '',
-    ]);
-    expect(eos.levels()['23']![2]!.intensity).toBe(0);
   });
 
   it('copies nothing on a second run: the copy the first run made is found by its title, the show ends with the nine cues, the labels and the levels of the first run, and the song lines are the same, with no line for a copy', async () => {

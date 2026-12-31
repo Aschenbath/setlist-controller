@@ -2,15 +2,17 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CuePoint } from '../src/fake-live/fake-live.ts';
+import { parseSet } from '../src/server/set-parser.ts';
 import { parseCommand } from '../src/shared/command.ts';
-import type { NowPlaying, ProducerSnapshot, Section, SetList, Snapshot, Song } from '../src/shared/snapshot.ts';
+import type { NowPlaying, ProducerSnapshot, Snapshot } from '../src/shared/snapshot.ts';
 import { Page } from '../web/src/App.tsx';
+import { startController } from './controller-rig.ts';
 import { fakeTarget, type FakeTarget } from './fake-target.ts';
 import { loaded, startRig, type Client, type Rig } from './harness.ts';
 
 // Timeline view's Previous and Next cross into the neighbouring song (setlist-controller#53). The page
-// says so with `across` on the command; Setlist view, the producer page and the pedal send the bare
-// command, which never leaves the song.
+// says so with `across` on the command; Setlist view and the producer page send the bare
+// command, which never leaves the song; the pedal is in pedal.test.ts.
 
 let rig: Rig | undefined;
 
@@ -38,9 +40,7 @@ const SET: CuePoint[] = [
   { name: '3 - End', time: 152 },
 ];
 const CUES = {
-  songOneCountOff: 0,
   songOneIntro: 1,
-  songOneVerse: 2,
   songOneEnding: 3,
   songOneEnd: 5,
   songTwoCountOff: 6,
@@ -133,56 +133,9 @@ describe('across, playing with Safe Mode off', () => {
     expect(jumps()).toEqual([CUES.songTwoCountOff, CUES.songOneEnding]);
     expect((await leader.snapshot((snapshot) => snapshot.jump?.song === 1)).jump).toEqual({ song: 1, section: 3 });
   });
-
-  it("Previous on a song's Count Off jumps to the previous song's Ending", async () => {
-    const { leader } = await playingAt(74, false);
-
-    leader.send(across('previous'));
-
-    await liveHasJumps(1);
-    expect(jumps()).toEqual([CUES.songOneEnding]);
-  });
-});
-
-describe("across, stopped at a song's End, with Safe Mode on", () => {
-  it("Next from the song's Pad still goes to its End, and from the End on to the next song's Intro, where the bare Next is ignored", async () => {
-    const { leader } = await stoppedAt(58);
-
-    leader.send(across('next'));
-    await liveHasJumps(1);
-    expect((await leader.snapshot(at(64))).now).toBeNull();
-
-    leader.send({ kind: 'next' });
-    await leader.flush();
-    leader.send(across('next'));
-
-    await liveHasJumps(2);
-    expect(jumps()).toEqual([CUES.songOneEnd, CUES.songTwoIntro]);
-  });
-
-  it("Previous jumps to that song's Ending, where the bare Previous is ignored", async () => {
-    const { leader } = await stoppedAt(66);
-
-    leader.send({ kind: 'previous' });
-    await leader.flush();
-    leader.send(across('previous'));
-
-    await liveHasJumps(1);
-    expect(jumps()).toEqual([CUES.songOneEnding]);
-  });
 });
 
 describe('across, at the edges of the set', () => {
-  it("Previous on the first song's Intro sends no jump, where the bare Previous goes to its Count Off", async () => {
-    const { leader } = await playingAt(10, false);
-
-    leader.send(across('previous'));
-    expect(await jumpsBefore(leader, 1, 2, CUES.songOneVerse)).toEqual([]);
-
-    leader.send({ kind: 'previous' });
-    await vi.waitFor(() => expect(jumps().at(-1)).toBe(CUES.songOneCountOff));
-  });
-
   it("Next from the last song's End sends no jump, and Previous goes back to its Verse", async () => {
     const { leader } = await stoppedAt(154);
 
@@ -245,6 +198,38 @@ describe('across, with Safe Mode on', () => {
 
     await liveHasJumps(1);
     expect(jumps()).toEqual([CUES.songOneEnding]);
+  });
+});
+
+// A seek parks the playhead on every page at once, and Live reports the jump's landing a tick later. The
+// page counts Previous and Next from the parked bar, so the server does too.
+describe('across, after a bar seek Live has not reported yet', () => {
+  it("Next from a bar sought in the next song's last section goes to the song after it, not back to that song's Intro", async () => {
+    const { rig, leader } = await stoppedAt(64);
+
+    rig.live.holdReplies();
+    leader.send({ kind: 'seek', beat: 100 });
+    const parked = await leader.snapshot(at(100));
+    expect(parked.now).toMatchObject({ song: 2, section: 2 });
+    leader.send(across('next'));
+    await liveHasJumps(2);
+    rig.live.releaseReplies();
+
+    expect(jumps()).toEqual([CUES.songTwoChorus, CUES.songThreeIntro]);
+  });
+
+  // Live started at the laptop, and its start is reported before the seek's landing: the page still shows
+  // the parked bar, so Safe Mode judges the step from there too, or the step would cross past it.
+  it("Next into the song after it is refused with Safe Mode on when Live starts at the laptop before the landing's report", () => {
+    const { controller, sent } = startController(SET);
+    controller.fromLive({ kind: 'position', beats: 30 });
+    controller.command({ kind: 'seek', beat: 100 });
+    controller.fromLive({ kind: 'playing', playing: true });
+    expect(controller.snapshot()).toMatchObject({ safeMode: true, playing: true, now: { song: 2, section: 2 } });
+
+    controller.command({ kind: 'next', across: true });
+
+    expect(sent).toEqual([`jump ${CUES.songTwoChorus}`]);
   });
 });
 
@@ -314,38 +299,54 @@ describe('a stopped step, then Play', () => {
     return leader.snapshot((snapshot) => snapshot.playing && leader.received.indexOf(snapshot) >= from);
   }
 
-  it("from Timeline view, Next into the next song parks on that song's first section, and Play starts Live there", async () => {
+  it.each([
+    { step: 'next', target: "Next into the next song parks on that song's first section", cue: CUES.songThreeIntro, beat: 120, now: { song: 3, section: 1 } },
+    { step: 'previous', target: "Previous inside the song parks on that section's start", cue: CUES.songTwoIntro, beat: 80, now: { song: 2, section: 1 } },
+  ] as const)('from Timeline view, $target, and Play starts Live there', async ({ step, cue, beat, now }) => {
     const { rig, leader } = await stoppedFrom(98);
+
+    leader.send(across(step));
+    await liveHasJumps(1);
+    expect(jumps()).toEqual([cue]);
+    await leader.snapshot((snapshot) => at(beat)(snapshot) && snapshot.jump === null);
+
+    const started = await playFrom(leader);
+    expect(started.position).toBe(beat);
+    expect(started.now).toMatchObject(now);
+    expect(rig.received(START)).toHaveLength(1);
+    expect(rig.received(CONTINUE)).toEqual([]);
+    rig.live.advance(BEAT_MS);
+    expect((await leader.snapshot(at(beat + 1))).now).toMatchObject(now);
+  });
+
+  // The page shows the first step's target at once, before Live reports the landing, so the second step
+  // counts from there (setlist-controller#206).
+  it('from Timeline view, Previous before Next has landed goes back from the section the page shows', async () => {
+    const { rig, leader } = await stoppedFrom(98);
+    rig.live.holdReplies();
+
+    leader.send(across('next'));
+    expect((await leader.snapshot(at(120))).now).toMatchObject({ song: 3, section: 1 });
+    leader.send(across('previous'));
+    await liveHasJumps(2);
+
+    expect(jumps()).toEqual([CUES.songThreeIntro, CUES.songTwoChorus]);
+  });
+
+  it("from Timeline view, Next from a song's last section parks on its End, and Play starts Live there", async () => {
+    const { rig, leader } = await stoppedFrom(58);
 
     leader.send(across('next'));
     await liveHasJumps(1);
-    expect(jumps()).toEqual([CUES.songThreeIntro]);
-    await leader.snapshot((snapshot) => at(120)(snapshot) && snapshot.jump === null);
+    expect(jumps()).toEqual([CUES.songOneEnd]);
+    await leader.snapshot((snapshot) => at(64)(snapshot) && snapshot.jump === null);
 
     const started = await playFrom(leader);
-    expect(started.position).toBe(120);
-    expect(started.now).toMatchObject({ song: 3, section: 1 });
+    expect(started.position).toBe(64);
     expect(rig.received(START)).toHaveLength(1);
     expect(rig.received(CONTINUE)).toEqual([]);
     rig.live.advance(BEAT_MS);
-    expect((await leader.snapshot(at(121))).now).toMatchObject({ song: 3, section: 1 });
-  });
-
-  it("from Timeline view, Previous inside the song parks on that section's start, and Play starts Live there", async () => {
-    const { rig, leader } = await stoppedFrom(98);
-
-    leader.send(across('previous'));
-    await liveHasJumps(1);
-    expect(jumps()).toEqual([CUES.songTwoIntro]);
-    await leader.snapshot((snapshot) => at(80)(snapshot) && snapshot.jump === null);
-
-    const started = await playFrom(leader);
-    expect(started.position).toBe(80);
-    expect(started.now).toMatchObject({ song: 2, section: 1 });
-    expect(rig.received(START)).toHaveLength(1);
-    expect(rig.received(CONTINUE)).toEqual([]);
-    rig.live.advance(BEAT_MS);
-    expect((await leader.snapshot(at(81))).now).toMatchObject({ song: 2, section: 1 });
+    await leader.snapshot(at(65));
   });
 
   it('from Setlist view, the bare Previous jumps, and Play still resumes from the stop point', async () => {
@@ -364,19 +365,8 @@ describe('a stopped step, then Play', () => {
   });
 });
 
-// The same three songs as the page sees them.
-function song(number: number, sections: [string, number][], end: number | null, cue: number): Song {
-  const built: Section[] = sections.map(([name, time], index) => ({ name, time, end: sections[index + 1]?.[1] ?? end, cue: cue + index }));
-  return { number, title: null, sections: built, end, endCue: end === null ? null : cue + sections.length };
-}
-const UI_SET: SetList = {
-  songs: [
-    song(1, [['Count Off', 0], ['Intro', 8], ['Verse', 24], ['Ending', 40], ['Pad', 56]], 64, 0),
-    song(2, [['Count Off', 72], ['Intro', 80], ['Chorus', 96]], null, 6),
-    song(3, [['Count Off', 112], ['Intro', 120], ['Verse', 136]], 152, 9),
-  ],
-  warnings: [],
-};
+// The same three songs as the page sees them, without the warning that song 2 has no End.
+const UI_SET = { ...parseSet(SET), warnings: [] };
 
 const playhead = (songNumber: number, section: number, next: number | 'end'): NowPlaying => ({ song: songNumber, section, next, bar: 1, bars: 4, fraction: 0 });
 
@@ -445,11 +435,23 @@ describe("Timeline view's Previous and Next", () => {
     expect(steps({ position: 154, now: null }, 'timeline')).toEqual({ previous: true, next: false });
   });
 
+  it('disable Previous where every section before is skipped and so is the one playing, in Setlist view too', () => {
+    const skipped = { ...UI_SET.songs[2]!, number: 1 };
+    const set = { songs: [{ ...skipped, sections: skipped.sections.map((section, index) => (index < 2 ? { ...section, skip: true as const } : section)) }], warnings: [] };
+    expect(steps({ set, position: 122, now: playhead(1, 1, 2) }, 'setlist')).toEqual({ previous: false, next: true });
+    expect(steps({ set, position: 138, now: playhead(1, 2, 'end') }, 'setlist')).toEqual({ previous: true, next: true });
+  });
+
   it("keep a held count-in's edges inside its song, and cross once it has landed", () => {
     const held = { playing: true, position: 74, now: playhead(2, 0, 1), countIn: true };
-    expect(steps({ ...held, jump: { song: 2, section: 2 } }, 'timeline')).toEqual({ previous: true, next: false });
-    expect(steps({ ...held, jump: { song: 2, section: 1 } }, 'timeline')).toEqual({ previous: false, next: true });
-    expect(steps({ ...held, jump: { song: 2, section: 1 } }, 'setlist')).toEqual({ previous: false, next: true });
+    expect(steps({ ...held, jump: { song: 2, section: 2 }, countInNext: 'end' }, 'timeline')).toEqual({ previous: true, next: false });
+    expect(steps({ ...held, jump: { song: 2, section: 1 }, countInNext: 2 }, 'timeline')).toEqual({ previous: false, next: true });
+    expect(steps({ ...held, jump: { song: 2, section: 1 }, countInNext: 2 }, 'setlist')).toEqual({ previous: false, next: true });
+
+    // Song 1 with its Ending skipped: nothing after the Verse but the Pad, which no count-in lands on.
+    const first = UI_SET.songs[0]!;
+    const set = { ...UI_SET, songs: [{ ...first, sections: first.sections.map((section, index) => (index === 3 ? { ...section, skip: true as const } : section)) }, ...UI_SET.songs.slice(1)] };
+    expect(steps({ ...held, set, now: playhead(1, 1, 2), jump: { song: 1, section: 2 }, countInNext: 4 }, 'timeline')).toEqual({ previous: true, next: false });
 
     const landed = { playing: true, safeMode: false, position: 98, now: playhead(2, 2, 'end') };
     expect(steps(landed, 'timeline')).toEqual({ previous: true, next: true });

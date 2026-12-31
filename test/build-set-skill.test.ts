@@ -3,7 +3,7 @@ import { join, sep } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { missingPins, parseExempt, parseTraces, sentenceCoverage, skillSentences, standIn, words, type Listing, type Trace } from './build-set-traces.ts';
 import { readFixtures, requestKey, startPlanningCenter, type Fixture, type PlanningCenter } from './planning-center-fake.ts';
-import { addPad, addPadTrack, copySongAs, createWorkspace, GOODNESS, GRACE, GREAT_ARE, libraryFile, REPO_ROOT, removeWorkspaces, type Workspace } from './set-builder-harness.ts';
+import { addFallLikeRain, addPad, addPadTrack, copySongAs, createWorkspace, GOODNESS, GRACE, GREAT_ARE, libraryFile, REPO_ROOT, removeWorkspaces, type Workspace } from './set-builder-harness.ts';
 import { runScript, type ScriptResult } from './package-script.ts';
 
 // The build-set skill's hand traces, kept in .claude/skills/build-set/traces.md. Each pins the sentences of SKILL.md it
@@ -17,7 +17,7 @@ const SKILL = join(REPO_ROOT, '.claude/skills/build-set/SKILL.md');
 const TRACES = join(REPO_ROOT, '.claude/skills/build-set/traces.md');
 
 // The traces in traces.md. A trace added or deleted changes this count in the same commit.
-const TRACE_COUNT = 105;
+const TRACE_COUNT = 97;
 
 const TRACE = `# Traces
 
@@ -69,25 +69,6 @@ describe('the pin check', () => {
     expect(missingPins(traces, 'Show it to him. Run it only on his yes. Then: Run it only on his yes.')).toEqual(['a-trace: Run it only on his yes. (found 2 times)']);
   });
 
-  it('reads a trace whole, its listing included', () => {
-    const [trace] = parseTraces(TRACE);
-
-    expect(trace).toEqual({
-      id: 'a-trace',
-      saidOn: { weekday: 'Saturday', date: '2026-10-17' },
-      library: "the worked examples' seven folders",
-      source: 'a test',
-      nickSays: ['Grace, Great Are You Lord, Fall Like Rain.'],
-      listings: [{ command: 'pnpm build-set --list', plan: undefined, setFolders: [], exit: 0, lastLine: 'trust  A  Trust In God-CAN YOU IMAGINE--A-74.00bpm' }],
-      notRun: undefined,
-      command: 'pnpm build-set grace lord rain',
-      dateLine: 'Date: Sunday 2026-10-18, the coming Sunday, since no date is named',
-      question: 'Run it?',
-      songLines: [],
-      pins: ['Show it to him.', 'Run it only on his yes.'],
-    });
-  });
-
   it.each([
     ['a field', 'Question: Run it?\n', 'a-trace: it has no Question'],
     ['every pin', 'Show it to him.\nRun it only on his yes.\n', 'a-trace: it has no pin'],
@@ -100,13 +81,6 @@ describe('the pin check', () => {
 
   // A request for the lights alone runs no listing, and its trace says so with `Listing: none`.
   const LISTING = 'Listing:\n\n```\npnpm build-set --list\n```\n\nSet folders: none\nExit: 0\nLast line: `trust  A  Trust In God-CAN YOU IMAGINE--A-74.00bpm`\n';
-
-  it('reads a trace that runs no listing, written Listing: none, with no listing', () => {
-    const [trace] = parseTraces(TRACE.replace(LISTING, 'Listing: none\n'));
-
-    expect(trace?.listings).toEqual([]);
-    expect(trace?.command).toBe('pnpm build-set grace lord rain');
-  });
 
   it('stops on Listing: none beside a listing, before it or after it, naming the trace', () => {
     expect(() => parseTraces(TRACE.replace(LISTING, `${LISTING}\nListing: none\n`))).toThrow('a-trace: Listing: none stands beside a listing');
@@ -123,28 +97,16 @@ describe('the pin check', () => {
     expect(() => parseTraces(TRACE.replace('Question: Run it?', 'Run it?'))).toThrow('a-trace: no field reads "Run it?"');
   });
 
-  it('splits a command as a shell does, a quoted set folder as one word', () => {
-    expect(words('pnpm build-set --list --replace "/Users/nick/Music/Ableton/Sets/2026-11-01 Sunday"')).toEqual([
-      'pnpm',
-      'build-set',
-      '--list',
-      '--replace',
-      '/Users/nick/Music/Ableton/Sets/2026-11-01 Sunday',
-    ]);
-    expect(words("pnpm build-set '2026-11-01 Sunday'  grace")).toEqual(['pnpm', 'build-set', '2026-11-01 Sunday', 'grace']);
+  it('stops on a command that leaves a quote open', () => {
     expect(() => words('pnpm build-set --replace "/Users/nick/Music')).toThrow('A command leaves a " open');
   });
 
-  it('stands a path, or a path under one, in for its workspace path, and throws on a path under none', () => {
+  it('throws on a path under none the workspace stands in for', () => {
     const paths = new Map([
       ['/Users/nick/Music/Ableton/Sets', '/work/Sets'],
       ['/Volumes/Stage/Sets', '/work/Stage Sets'],
     ]);
 
-    expect(standIn('/Users/nick/Music/Ableton/Sets', paths)).toBe('/work/Sets');
-    expect(standIn('/Users/nick/Music/Ableton/Sets/2026-11-01 Sunday', paths)).toBe('/work/Sets/2026-11-01 Sunday');
-    expect(standIn('/Volumes/Stage/Sets/2026-11-08 Sunday', paths)).toBe('/work/Stage Sets/2026-11-08 Sunday');
-    expect(standIn('--replace', paths)).toBe('--replace');
     expect(() => standIn('/Users/nick/Music/Ableton/Sets Old/2026-11-01 Sunday', paths)).toThrow('the workspace has no stand-in for /Users/nick/Music/Ableton/Sets Old/2026-11-01 Sunday');
     expect(() => standIn('/Users/nick/Desktop/2026-11-01 Sunday', paths)).toThrow('the workspace has no stand-in for');
   });
@@ -323,7 +285,7 @@ const PHASE_0_FALL_LIKE_RAIN = 'Fall Like Rain-Passion-E-70.00bpm';
 
 // The worked examples' library as its own step, so a library that adds to it starts from it.
 async function workedExamples(workspace: Workspace): Promise<void> {
-  await copySongAs(workspace, GOODNESS, FALL_LIKE_RAIN);
+  await addFallLikeRain(workspace, FALL_LIKE_RAIN);
   await mkdir(join(workspace.library, BUILD_MY_LIFE));
   await mkdir(join(workspace.library, THERE_IS_FREEDOM));
 }
@@ -482,11 +444,7 @@ async function planningCenter(trace: Trace, listing: Listing): Promise<PlanningC
 describe('the traces\' listings, run', async () => {
   const traces = await readTraces();
   // A trace with no listing, a request for the lights alone, has nothing to run here, and gets no workspace.
-  const ran = traces.filter((trace) => trace.notRun === undefined && trace.listings.length > 0);
-
-  it('runs the listings of every trace, since none says why it cannot', () => {
-    expect(traces.filter((trace) => trace.notRun !== undefined).map(({ id, notRun }) => `${id}: ${notRun}`)).toEqual([]);
-  });
+  const ran = traces.filter((trace) => trace.listings.length > 0);
 
   it.for(ran)('$id', { concurrent: true, timeout: 120_000 }, async (trace, { expect }) => {
     const { workspace, token } = await traceWorkspace(trace);

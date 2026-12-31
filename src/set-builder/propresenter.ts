@@ -14,6 +14,10 @@ export const PROPRESENTER_TIMEOUT_MS = 15_000;
 // take, so the 5 seconds the two make are Nick's choice (setlist-controller#502).
 export const PROPRESENTER_AGAIN_MS = 1000;
 export const PROPRESENTER_ASKS_AGAIN = 5;
+// A cold presentation read can answer with a server error (5xx) and answer 200 on the next read, so the lights step
+// asks again up to this many more times, PROPRESENTER_AGAIN_MS (1 s) apart, matching READ_RETRIES and READ_RETRY_MS in
+// src/server/propresenter.ts. Separate from PROPRESENTER_ASKS_AGAIN, which is for pictures.
+export const PROPRESENTER_READ_RETRIES = 2;
 
 export type ProPresenterAddress = { host: string; port: number };
 
@@ -42,9 +46,8 @@ export type ProPresenter = {
   // the first slide of its first group that has one, "" when that slide has no label or the presentation no slide.
   presentation(uuid: string): Promise<{ status: number; name?: string; backgroundFile?: string }>;
   // The picture of a presentation's first cue, as the recordings asked for it: the status of the answer, and for a 200
-  // the bytes of the PNG. One request, one answer: the lights mode asks again for the same presentation when the answer
-  // has no picture, since the first answer can be ProPresenter's grey placeholder for a picture it has not drawn yet,
-  // and a presentation this Mac is not authorized for answers 403 with no body.
+  // the bytes of the PNG. One request, one answer: the lights mode asks again when the answer has no picture
+  // (PROPRESENTER_ASKS_AGAIN). A presentation this Mac is not authorized for answers 403 with no body.
   thumbnail(uuid: string): Promise<{ status: number; png?: Buffer }>;
 };
 

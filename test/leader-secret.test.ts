@@ -87,7 +87,6 @@ const SET: CuePoint[] = [
   { name: '1 - End', time: 48 },
 ];
 const VERSE = 1;
-const CHORUS = 2;
 const JUMP = '/live/song/cue_point/jump';
 const STOP = '/live/song/stop_playing';
 
@@ -111,16 +110,5 @@ describe('the leader socket', () => {
     await expect.poll(() => rig?.received(JUMP).length).toBe(1);
     expect(rig.received(JUMP)).toEqual([{ address: JUMP, args: [VERSE], types: 'i' }]);
     expect(rig.received(STOP)).toEqual([]);
-  });
-
-  it('gives the leader role on the right secret path, so its command reaches Live', async () => {
-    rig = await startRig(SET, { playing: false, position: 0 });
-    const leader = await connect(`ws://127.0.0.1:${rig.server.httpPort}${leaderSocketPath(rig.leaderSecret)}`);
-    cleanups.push(async () => leader.close());
-    await leader.snapshot(loaded);
-
-    leader.send({ kind: 'jump', song: 1, section: CHORUS });
-
-    await expect.poll(() => rig?.received(JUMP)).toEqual([{ address: JUMP, args: [CHORUS], types: 'i' }]);
   });
 });

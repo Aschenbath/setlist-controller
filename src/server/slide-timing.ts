@@ -22,29 +22,20 @@ import { nameKey } from '../shared/match-name.ts';
 // counted, an unnamed one included; the section shows that group's slides, on the even split of its
 // bars when the entry gives no changes. Start is where the section's first sung line starts, for a line
 // sung on a pickup, in bars before the section's start, as a negative number counted as changes are:
-// slide 1 goes up that much before the section's start, and the normal lead on top of it. An entry
-// gives changes, a group, a start, or any of them.
+// slide 1 goes up that much before the section's start, and the normal lead on top of it. A start above
+// 0 holds slide 1 back that far from its lead, for a section whose first line comes after a held word of
+// the section before: at the lead itself, half a bar for the 2-beat lead in 4/4, slide 1 goes up on the
+// section's downbeat, played into, on a loop wrap on the section itself and on a crossing, and a jump
+// landing, Fire again and a start mid-section send it at once, as on beat 0. An entry gives changes, a
+// group, a start, or any of them.
 //
-// The rules, each checked against the set and the song's presentation by the ProPresenter check, in
-// this order: the section names a section of the song; the occurrence is a whole number from 1 and the
-// song has that many sections of the name; the entry gives changes, a group, a start, or any of them;
-// the group is a whole number from 1 to the presentation's count of groups; with no group, the section
-// has a group of its name for the changes or the start to move; changes is a list of numbers, one fewer
-// than the group's slides, going up, each after the section's start and before its end; start is a
-// number below 0; no earlier entry names the same section occurrence; and, once every entry is judged
-// by the rules before it, the start lands after the last change of the section before, as those
-// entries leave it, its last slide or its downbeat when it shows one slide or clears, or for a song's
-// first section after the end of the song before it in the set, its End, or for a song with no End the
-// last change of its last section, which runs to this song's first locator, and the set's start for
-// the first song. An entry that breaks one is a problem in the check, and is ignored whole, so its
-// section keeps the even split and the name match. Only entries of a song in the set are checked.
-// Each title is checked too, against the set's songs and the presentations in ProPresenter's
-// libraries, under the name rule: a title that matches neither is a problem, as a typo is, whether or
-// not the song it misspells plays this week.
+// The ProPresenter check judges each entry of a song in the set by the rules in docs/install.md, "The
+// slide timing file", which resolveTiming (propresenter.ts) applies. An entry that breaks one is a
+// problem in the check, and is ignored whole, so its section keeps the even split and the name match. A
+// title that matches no song of the set and no presentation in ProPresenter's libraries is a problem
+// too, as a typo is, whether or not the song it misspells plays this week.
 //
-// The file is read with the set and the presentations, on each ProPresenter check, so on Refresh too,
-// and an edit to the copy the server runs takes effect from the next Refresh with nothing to restart.
-// Production runs a release, so a change reaches the stage only through a merge to main and an install.
+// The file is read on each ProPresenter check, so on Refresh too.
 
 // A song whose value is not a list of entries: one entry that is this, so the check names the song.
 export const NOT_A_LIST = Symbol('not a list');

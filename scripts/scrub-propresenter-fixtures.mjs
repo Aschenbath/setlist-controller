@@ -12,34 +12,12 @@
 // invisible characters (ProPresenter's zero-width spaces) stays as it is, and zero-width spaces in a line are kept
 // at its end. The status stream's slide text gets the same stand-in as the slide it shows. The Mac's name and the
 // library path before Libraries/ go too. Times are made relative to the moment the status stream opened.
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
-import { parseArgs } from 'node:util';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { replaceFixtures, scrubFolders } from './scrub-folders.mjs';
 
-const { values } = parseArgs({
-  options: {
-    raw: { type: 'string', default: resolve(import.meta.dirname, '../dist/propresenter-raw') },
-    out: { type: 'string', default: resolve(import.meta.dirname, '../test/fixtures/propresenter') },
-  },
-});
-const RAW = resolve(values.raw);
-const OUT = resolve(values.out);
-
-function rawNames() {
-  try {
-    return readdirSync(RAW);
-  } catch (error) {
-    if (error.code === 'ENOENT') return [];
-    throw error;
-  }
-}
-
-const names = rawNames();
+const { RAW, OUT, names } = scrubFolders('dist/propresenter-raw', 'test/fixtures/propresenter');
 const responses = names.filter((name) => name.endsWith('.json'));
-if (responses.length === 0) {
-  console.error(`No recorded responses in ${RAW}. Record them first.`);
-  process.exit(1);
-}
 const read = (name) => readFileSync(join(RAW, name), 'utf8');
 const readLines = (name) => (names.includes(name) ? read(name).split('\n').filter(Boolean).map((line) => JSON.parse(line)) : []);
 
@@ -136,7 +114,5 @@ if (commands.length > 0) {
   );
 }
 
-mkdirSync(OUT, { recursive: true });
-for (const name of readdirSync(OUT).filter((name) => name.endsWith('.json'))) rmSync(join(OUT, name));
-for (const [name, fixture] of fixtures) writeFileSync(join(OUT, name), `${JSON.stringify(fixture, null, 2)}\n`);
+replaceFixtures(OUT, fixtures);
 console.log(`${fixtures.size} fixtures in ${OUT}`);

@@ -7,6 +7,9 @@ export type MidiInput = {
   readonly state: MidiInputState;
   // Every message from every source, claimed or not.
   onMessage(listener: (message: MidiMessage) => void): void;
+  // The names of the sources on the Mac, as last read, or null while they are not known: with no
+  // input, or when the last read of them failed.
+  sources(): string[] | null;
   close(): Promise<void>;
 };
 
@@ -18,36 +21,31 @@ export type MidiMessage = { source: string; bytes: number[] };
 export type ManualMidiInput = MidiInput & {
   // Delivers a message from the named source, as a pedal or other device would.
   send(source: string, bytes: number[]): void;
+  // Sets the sources the Mac has, as plugging a pedal in or out does. Not known until it is called.
+  setSources(names: string[] | null): void;
 };
 
 export function manualMidiInput(): ManualMidiInput {
   const listeners: ((message: MidiMessage) => void)[] = [];
+  let sources: string[] | null = null;
   return {
     state: { kind: 'ready' },
     onMessage: (listener) => void listeners.push(listener),
     send(source, bytes) {
       for (const listener of listeners) listener({ source, bytes: [...bytes] });
     },
+    sources: () => sources,
+    setSources: (names) => void (sources = names),
     close: async () => {},
   };
 }
 
-// A consumer's claim on one source: the listener hears each message from the source of exactly that
-// name, and nothing from any other. With no name, it hears nothing at all, so a device nobody named
-// can never reach it.
-export function onSource(input: MidiInput, name: string | null, listener: (bytes: number[]) => void): void {
-  if (name === null) return;
-  input.onMessage((message) => {
-    if (message.source === name) listener(message.bytes);
-  });
-}
-
 // No MIDI input at all, as in development and in a server started with none.
-export const noMidiInput: MidiInput = { state: { kind: 'none' }, onMessage: () => {}, close: async () => {} };
+export const noMidiInput: MidiInput = { state: { kind: 'none' }, onMessage: () => {}, sources: () => null, close: async () => {} };
 
 // An input that delivers nothing, and says why on the setup screen.
 export function unavailableMidiInput(message: string): MidiInput {
-  return { state: { kind: 'unavailable', message }, onMessage: () => {}, close: async () => {} };
+  return { state: { kind: 'unavailable', message }, onMessage: () => {}, sources: () => null, close: async () => {} };
 }
 
 // A message's bytes as the monitor prints them and the config file takes them, such as "B0 50 7F".

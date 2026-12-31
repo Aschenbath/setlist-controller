@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
-import { createSocket } from 'node:dgram';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createSocket, type Socket } from 'node:dgram';
+import { subscribe, unsubscribe } from 'node:diagnostics_channel';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { request } from 'node:http';
 import { join, resolve } from 'node:path';
 import WebSocket from 'ws';
@@ -10,6 +11,7 @@ import { PROBE_INTERVAL_MS } from '../src/server/live-bridge.ts';
 import { manualMidiInput, type ManualMidiInput } from '../src/server/midi-input.ts';
 import type { ManualPowerSource } from '../src/server/power.ts';
 import { startServer, type Server } from '../src/server/server.ts';
+import { parseSet } from '../src/server/set-parser.ts';
 import type { TargetKinds } from '../src/server/connections-config.ts';
 import type { FlagDefinition } from '../src/server/flags.ts';
 import type { Target } from '../src/server/target.ts';
@@ -18,6 +20,7 @@ import { isReload } from '../src/shared/devices.ts';
 import { readMessageFrame, type BandMessage } from '../src/shared/messages.ts';
 import { SET_MANIFEST_FILE, type ManifestSong } from '../src/shared/set-manifest.ts';
 import { isHeartbeat } from '../src/shared/heartbeat.ts';
+import { cueClipName, cueSlots, CUES_TRACK } from '../src/shared/spoken-cues.ts';
 import type { OscMessage } from '../src/shared/osc.ts';
 import { leaderSocketPath, producerSocketPath, SETUP_CONNECTIONS_API, SETUP_DEVICES_API, SETUP_FLAGS_API, SETUP_PEDAL_API, SOCKET_PATHS } from '../src/shared/routes.ts';
 import type { Device } from '../src/shared/devices.ts';
@@ -78,7 +81,8 @@ export type Rig = {
   // Every device in the hub's registry as the setup screen reads it, from the laptop itself. Resolves
   // with the first read that matches, asking again until one does. Rejects after WAIT_TIMEOUT_MS.
   devices(matches?: (devices: Device[]) => boolean): Promise<Device[]>;
-  // Stops the fake Live, as Live quitting does. It answers nothing until startLive().
+  // Stops the fake Live, as Live quitting does. It answers nothing until startLive(), and the server has
+  // read every reply it sent, so none reaches the server later as word from a Live that is gone.
   stopLive(): Promise<void>;
   // Starts a new fake Live on the same port with the same set and transport, and no listeners
   // registered, as a restarted Live has. It replies on the server's OSC receive port, where it sends
@@ -102,6 +106,8 @@ export type Client<S extends Snapshot = Snapshot> = {
   // Resolves with the first snapshot, received or still to come, that matches.
   // Rejects after WAIT_TIMEOUT_MS, so a server that stops answering fails the test plainly.
   snapshot(matches?: (snapshot: S) => boolean): Promise<S>;
+  // Resolves with the first snapshot received from now on that matches. One received before the call never counts.
+  next(matches: (snapshot: S) => boolean): Promise<S>;
   // Every snapshot this client has received, in order. Heartbeats are not snapshots and are left out.
   received: S[];
   // How many heartbeats this client has received.
@@ -117,8 +123,19 @@ export type Client<S extends Snapshot = Snapshot> = {
   close(): void;
 };
 
-// The fake Live's transport at startup, such as its tempo and time signature.
+// The fake Live's transport at startup, such as its tempo and time signature. A CUES track given no
+// clips holds the ones a build of the rig's locators lays out (builtCues), so a test reads a set as
+// built unless it gives the clips itself.
 export type LiveSetup = Omit<FakeLiveOptions, 'cuePoints' | 'host' | 'port' | 'replyPort' | 'clock'>;
+
+// The setup with a CUES track given no clips holding a clip per spoken cue of the locators, named and
+// in the slots a build gives them (cueSlots, cueClipName). A test's own expectations, such as the slot
+// a tap fires, stay written out, so they still catch a change to the build's layout.
+function builtCues(cuePoints: CuePoint[], setup: LiveSetup): LiveSetup {
+  if (!setup.tracks?.some((track) => track.name === CUES_TRACK && track.clips === undefined)) return setup;
+  const clips = cueSlots(parseSet(cuePoints).songs).map(({ song, name }) => cueClipName(song, name));
+  return { ...setup, tracks: setup.tracks.map((track) => (track.name === CUES_TRACK && track.clips === undefined ? { ...track, clips } : track)) };
+}
 
 export type RigOptions = {
   // False starts the server while Live is down, as when the app starts it before Live opens. Defaults to true.
@@ -145,6 +162,7 @@ export type RigOptions = {
   // Times the hub's position-only broadcast pacing (~20 Hz). Defaults to real time, matching
   // production, while tests of the pacing pass a manual clock they move by hand.
   hubClock?: Clock;
+  heartbeatMs?: number;
   // The playback Mac's power source, such as manualPowerSource() (power.ts), which the test sets by
   // hand. Given, the server adds the Playback Mac row after the others. None by default, so the power
   // is not known and no test's rows change.
@@ -154,28 +172,29 @@ export type RigOptions = {
 export async function startRig(
   cuePoints: CuePoint[],
   setup: LiveSetup = {},
-  { liveRunning = true, pedalConfig, targets, connectionsConfig = NO_CONNECTIONS, targetKinds, flags, latenessLog, setManifest, hubClock, power }: RigOptions = {},
+  { liveRunning = true, pedalConfig, targets, connectionsConfig = NO_CONNECTIONS, targetKinds, flags, latenessLog, setManifest, hubClock, heartbeatMs, power }: RigOptions = {},
 ): Promise<Rig> {
-  let live = await startFakeLive({ cuePoints, ...setup });
+  let live = await startFakeLive({ cuePoints, ...builtCues(cuePoints, setup) });
   let running = true;
-  const stopLive = async () => {
+  const closeLive = async () => {
     if (!running) return;
     running = false;
     await live.close();
   };
   // The port stays reserved for the fake Live that starts later.
-  if (!liveRunning) await stopLive();
+  if (!liveRunning) await closeLive();
   const clock = manualClock();
   const midi = manualMidiInput();
   const leaderSecret = randomBytes(16).toString('hex');
   const producerSecret = randomBytes(16).toString('hex');
-  const server = await startServer({
+  const { result: server, sockets } = await withUdpSockets(() => startServer({
     httpHost: '127.0.0.1',
     httpPort: 0,
     oscSendPort: live.port,
     oscReceivePort: 0,
     clock,
     hubClock,
+    heartbeatMs,
     midiInput: midi,
     pedalConfigPath: pedalConfig,
     targets,
@@ -187,7 +206,9 @@ export async function startRig(
     producerSecret,
     latenessLog,
     powerSource: power,
-  });
+  }));
+  const bridge = sockets.find((socket) => portOf(socket) === server.oscReceivePort);
+  if (!bridge) throw new Error("The harness found no UDP socket at the server's OSC receive port.");
   const clients: { close(): void }[] = [];
   const open = async <S extends Snapshot = Snapshot>(path: string) => {
     const client = await connect<S>(`ws://127.0.0.1:${server.httpPort}${path}`);
@@ -221,11 +242,16 @@ export async function startRig(
     connectionsStatus: (matches = any) => readUntil<ConnectionsStatus>(server.httpPort, SETUP_CONNECTIONS_API, 'a connections status', matches),
     flags: (matches = any) => readUntil<FlagsStatus>(server.httpPort, SETUP_FLAGS_API, 'the flags', matches),
     devices: (matches = any) => readUntil<Device[]>(server.httpPort, SETUP_DEVICES_API, 'the devices', matches),
-    stopLive,
+    async stopLive() {
+      if (!running) return;
+      await closeLive();
+      // A server that has closed reads nothing more.
+      if (portOf(bridge) !== null) await readAll(bridge);
+    },
     async startLive(changes = {}) {
       if (running) throw new Error('The fake Live is already running');
       await drain(live.port);
-      live = await startFakeLive({ cuePoints, ...setup, ...changes, port: live.port, replyPort: server.oscReceivePort });
+      live = await startFakeLive({ cuePoints, ...builtCues(cuePoints, { ...setup, ...changes }), port: live.port, replyPort: server.oscReceivePort });
       running = true;
     },
     connectViewer: () => open(SOCKET_PATHS.viewer),
@@ -235,12 +261,12 @@ export async function startRig(
       closeInOrder([
         { what: 'the harness clients', close: () => clients.forEach((client) => client.close()) },
         { what: 'the server', close: () => server.close() },
-        { what: 'the fake Live', close: stopLive },
+        { what: 'the fake Live', close: closeLive },
       ]),
   };
 }
 
-// The whole budget for a rig's close. Under Vitest's 5000ms test timeout and far under Playwright's
+// The whole budget for a rig's close. Far under Vitest's test timeout (vitest.config.ts) and Playwright's
 // 30s, so a close that cannot finish fails with what is still open, not with the test timeout. A
 // healthy close takes milliseconds.
 export const CLOSE_TIMEOUT_MS = 3000;
@@ -279,8 +305,9 @@ export async function closeInOrder(steps: CloseStep[], timeoutMs = CLOSE_TIMEOUT
   if (errors.length > 0) throw errors[0];
 }
 
-// Shorter than Vitest's own test timeout, so this error is the one a test reports.
-const WAIT_TIMEOUT_MS = 2000;
+// Long enough for the file rename in a save, which a busy Mac held up for more than 4.8 s (2026-12-29), and shorter than
+// Vitest's own test timeout (vitest.config.ts), so this error is the one a test reports.
+const WAIT_TIMEOUT_MS = 8000;
 
 // Resolves once condition holds. The harness serves Playwright too, so it polls without Vitest.
 async function until(condition: () => boolean, what: string): Promise<void> {
@@ -315,6 +342,48 @@ async function drain(port: number): Promise<void> {
     await until(() => marked, `the drain marker to come back on port ${port}`);
   } finally {
     await new Promise<void>((resolve) => sink.close(() => resolve()));
+  }
+}
+
+// Runs start and gives its result with every UDP socket this process made meanwhile, from the
+// diagnostics channel node:dgram reports each on.
+async function withUdpSockets<T>(start: () => Promise<T>): Promise<{ result: T; sockets: Socket[] }> {
+  const sockets: Socket[] = [];
+  const made = (message: unknown) => void sockets.push((message as { socket: Socket }).socket);
+  subscribe('udp.socket', made);
+  try {
+    return { result: await start(), sockets };
+  } finally {
+    unsubscribe('udp.socket', made);
+  }
+}
+
+// The port a UDP socket is bound to, or null for one not bound, such as a target's own.
+function portOf(socket: Socket): number | null {
+  try {
+    return socket.address().port;
+  } catch {
+    return null;
+  }
+}
+
+// Resolves once this process has read every datagram already sent to the bound socket: it sends the
+// socket a marker, which loopback delivers after them. The server's bridge drops the marker unseen,
+// since it is not OSC.
+async function readAll(socket: Socket): Promise<void> {
+  let marked = false;
+  const read = (message: Buffer) => {
+    if (message.equals(DRAIN_MARKER)) marked = true;
+  };
+  const { port } = socket.address();
+  const sender = createSocket('udp4');
+  socket.on('message', read);
+  try {
+    await new Promise<void>((resolve, reject) => sender.send(DRAIN_MARKER, port, '127.0.0.1', (error) => (error ? reject(error) : resolve())));
+    await until(() => marked, `the drain marker to come back on port ${port}`);
+  } finally {
+    socket.off('message', read);
+    sender.close();
   }
 }
 
@@ -396,28 +465,34 @@ export function connect<S extends Snapshot = Snapshot>(url: string): Promise<Cli
     }
   });
 
+  const snapshot = (matches: (snapshot: S) => boolean = any): Promise<S> => {
+    const found = received.find(matches);
+    if (found) return Promise.resolve(found);
+    return new Promise((resolve, reject) => {
+      const waiter = {
+        matches,
+        resolve(snapshot: S) {
+          clearTimeout(timer);
+          resolve(snapshot);
+        },
+      };
+      const timer = setTimeout(() => {
+        waiting.splice(waiting.indexOf(waiter), 1);
+        const wanted = matches.name || 'the given predicate';
+        reject(new Error(`Waited ${WAIT_TIMEOUT_MS}ms for a snapshot matching \`${wanted}\`; got ${received.length} that did not.`));
+      }, WAIT_TIMEOUT_MS);
+      waiting.push(waiter);
+    });
+  };
+
   return new Promise((resolve, reject) => {
     socket.once('error', reject);
     socket.once('open', () =>
       resolve({
-        snapshot(matches = any) {
-          const found = received.find(matches);
-          if (found) return Promise.resolve(found);
-          return new Promise((resolve, reject) => {
-            const waiter = {
-              matches,
-              resolve(snapshot: S) {
-                clearTimeout(timer);
-                resolve(snapshot);
-              },
-            };
-            const timer = setTimeout(() => {
-              waiting.splice(waiting.indexOf(waiter), 1);
-              const wanted = matches.name || 'the given predicate';
-              reject(new Error(`Waited ${WAIT_TIMEOUT_MS}ms for a snapshot matching \`${wanted}\`; got ${received.length} that did not.`));
-            }, WAIT_TIMEOUT_MS);
-            waiting.push(waiter);
-          });
+        snapshot,
+        next(matches) {
+          const start = received.length;
+          return snapshot((candidate) => received.indexOf(candidate) >= start && matches(candidate));
         },
         received,
         get heartbeats() {
@@ -459,3 +534,35 @@ export async function writeManifestFile(songs: ManifestSong[]): Promise<string> 
 export async function removeManifestFiles(): Promise<void> {
   await Promise.all(manifestFolders.splice(0).map((folder) => rm(folder, { recursive: true, force: true })));
 }
+
+const logFolders: string[] = [];
+
+// A new, empty folder for a test's lateness log, under dist/, never the OS temp folder.
+export async function newLogDir(): Promise<string> {
+  const dist = resolve(import.meta.dirname, '../dist');
+  await mkdir(dist, { recursive: true });
+  const folder = await mkdtemp(join(dist, 'lateness-'));
+  logFolders.push(folder);
+  return folder;
+}
+
+// Removes every folder newLogDir made, for a test's clean-up. Call it once the rig has closed, since an open rig still writes.
+export async function removeLogDirs(): Promise<void> {
+  await Promise.all(logFolders.splice(0).map((folder) => rm(folder, { recursive: true, force: true })));
+}
+
+// The options of a vi.waitFor on the lateness log: the server moves and writes the file, which a busy Mac holds up for longer
+// than Vitest's default of 1 s.
+export const LOG_WAIT = { timeout: WAIT_TIMEOUT_MS };
+
+// The lateness log's lines, each parsed, or none while there is no file.
+export async function linesOf(path: string): Promise<Record<string, unknown>[]> {
+  const text = await readFile(path, 'utf8').catch(() => '');
+  return text
+    .split('\n')
+    .filter((line) => line !== '')
+    .map((line) => JSON.parse(line) as Record<string, unknown>);
+}
+
+// The log's lines but for each one's wall-clock time.
+export const withoutTime = (lines: Record<string, unknown>[]) => lines.map((line) => Object.fromEntries(Object.entries(line).filter(([key]) => key !== 'time')));

@@ -1,31 +1,19 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import type { PageCommand } from '../../src/shared/command.ts';
 import type { Connection, ConnectionLateness, ConnectionPick, PauseReason } from '../../src/shared/snapshot.ts';
+import { useHold } from './hold.ts';
+import { onChoice, openQuestion } from './pick-question.ts';
 import { CheckResult } from './PreServiceCheck.tsx';
 
-// The producer's view of the connection targets, such as ProPresenter, on the producer page only.
-// One row per target: its label, whether it is online, whether it is armed, disarmed or paused and
-// why, Arm and Disarm, Fire again, the target's own manual buttons, then the choice it asks the
-// producer to pick, such as ProPresenter's playlist, as a labelled select with a line naming the pick,
-// enabled as its buttons are and only while the server knows a set, since a pick is kept for a set:
-// with none, the line says the pick waits for the set from Live. A pick that does not depend on the
-// set, such as the lights' Mac, is enabled whenever the page is connected, the row offline and no set
-// known included, so the producer can move the lights off a Mac that died. A choice that carries a
-// question, such as each of the lights' Macs, asks it before it is sent, and a cancel sends nothing;
-// any other choice, such as a playlist, is sent at once. Then under them any problem the target
-// reports reaching it, such as a connect that failed, online or offline, and then its pre-service
-// check. Arm is enabled while the target is disarmed or paused, Disarm while it is armed or paused.
-// Fire again and the target's own buttons are enabled while it is online, whatever its arm state,
-// since neither changes it. Under the check, whatever read-only state the target reports, such as its
-// live cue, in full, then the read-only list it reports under that, such as its cue list, capped in
-// height and scrolled, so a long list neither hides the state lines above it nor pushes the rows
-// below off the screen. The list line the target marks, such as its live cue's, is marked, and the
-// list scrolls itself, never the page, to put it at the top of the box. Under those, how late the cues reach it once one has: the last and the
-// median, and the same for when it acted on them, for a target that reports it. Every button is disabled while the
-// page is not connected. An offline row shows red, as Live not connected does. A target the
-// connections config file disabled shows red too, as not configured with its problems, and has no
-// buttons, since it can never follow the set. A problem with the file itself, which started no
-// target, stands where the rows would be.
+// The connection targets, one row each, on the producer page only. Fire again and the target's own
+// buttons are enabled while it is online, whatever its arm state, since neither changes it. A pick is
+// kept for a set, so it waits for one, except a pick that does not depend on the set, such as the
+// lights' Mac: that one is enabled with the row offline too, so the producer can move the lights off a
+// Mac that died. The list, such as the cue list, sits under the state lines and is capped in height,
+// so a long one neither hides those lines nor pushes the rows below off the screen. An
+// online row with a problem, such as a recording that could not start, shows red, as an offline row
+// does. A target the connections config file disabled has no buttons, since it can never follow the
+// set.
 export function ConnectionsPanel({
   connections,
   problems,
@@ -49,7 +37,7 @@ export function ConnectionsPanel({
         problems.length === 0 && <p className="status">No connections are configured.</p>
       ) : (
         <ul className="connection-list">
-          {connections.map(({ name, label, configured, problems, connection, arm, pause, movedTo, check, buttons, pick, state, list, listCurrent, lateness }) =>
+          {connections.map(({ name, label, configured, problems, connection, followsCues, arm, pause, movedTo, check, buttons, pick, state, list, listCurrent, indicator, lateness }) =>
             !configured ? (
               <li key={name} className="connection not-configured" aria-label={label}>
                 <span className="connection-label">{label}</span>
@@ -57,22 +45,33 @@ export function ConnectionsPanel({
                 <ConnectionProblems problems={problems} />
               </li>
             ) : (
-              <li key={name} className={connection === 'offline' ? 'connection offline' : 'connection'} aria-label={label}>
+              <li key={name} className={connection === 'offline' ? 'connection offline' : problems.length > 0 ? 'connection problem' : 'connection'} aria-label={label}>
                 <span className="connection-label">{label}</span>
                 <span className="connection-status">{connection === 'online' ? 'Online' : 'Offline'}</span>
-                <span className="connection-arm">{arm === 'armed' ? 'Armed' : arm === 'paused' ? pausedLine(pause, movedTo) : 'Disarmed'}</span>
+                {followsCues !== false && (
+                  <span className="connection-arm">{arm === 'armed' ? 'Armed' : arm === 'paused' ? pausedLine(pause, movedTo) : 'Disarmed'}</span>
+                )}
+                {indicator && <span className="connection-indicator">{indicator}</span>}
                 <span className="connection-buttons">
-                  <RowButton label="Arm" enabled={connected && arm !== 'armed'} onClick={() => send({ kind: 'arm', target: name })} />
-                  <RowButton label="Disarm" enabled={connected && arm !== 'disarmed'} onClick={() => send({ kind: 'disarm', target: name })} />
-                  <RowButton label="Fire again" enabled={connected && connection === 'online'} onClick={() => send({ kind: 'fire-again', target: name })} />
-                  {buttons.map((button) => (
-                    <RowButton
-                      key={button.id}
-                      label={button.label}
-                      enabled={connected && connection === 'online'}
-                      onClick={() => send({ kind: 'run-button', target: name, button: button.id })}
-                    />
-                  ))}
+                  {followsCues !== false && (
+                    <>
+                      <RowButton label="Arm" enabled={connected && arm !== 'armed'} onClick={() => send({ kind: 'arm', target: name })} />
+                      <RowButton label="Disarm" enabled={connected && arm !== 'disarmed'} onClick={() => send({ kind: 'disarm', target: name })} />
+                      <RowButton label="Fire again" enabled={connected && connection === 'online'} onClick={() => send({ kind: 'fire-again', target: name })} />
+                    </>
+                  )}
+                  {buttons.map((button) =>
+                    button.hold ? (
+                      <HoldRowButton key={button.id} target={name} button={button.id} label={button.label} enabled={connected && connection === 'online' && !button.disabled} send={send} />
+                    ) : (
+                      <RowButton
+                        key={button.id}
+                        label={button.label}
+                        enabled={connected && connection === 'online' && !button.disabled}
+                        onClick={() => send({ kind: 'run-button', target: name, button: button.id })}
+                      />
+                    ),
+                  )}
                 </span>
                 {pick && (
                   <PickField
@@ -149,10 +148,12 @@ const latenessLine = (lead: string, last: number, median: number | null) =>
 // on a prompt while nothing is picked, and a line naming the pick, or, while no set is known, saying
 // the pick waits for one, which a pick that does not depend on the set never says. A pick the target
 // no longer offers still shows as picked. A choice that carries a question, such as each of the
-// lights' Macs, is sent only once the producer confirms the browser's question; on cancel nothing is
-// sent and the select shows the pick unchanged. Any other choice is sent at once.
+// lights' Macs, asks it on the row first (PickQuestion): Move the lights sends it, and Cancel or Escape
+// sends nothing. The select shows the pick unchanged while the question is open, and takes the focus back
+// on either answer. Another choice made meanwhile takes the question's place. Any other choice is sent at
+// once.
 function PickField({
-  pick: { label, options, picked, anyTime },
+  pick,
   enabled,
   setKnown,
   onPick,
@@ -162,18 +163,71 @@ function PickField({
   setKnown: boolean;
   onPick(choice: string): void;
 }) {
+  const { label, options, picked, anyTime } = pick;
+  const select = useRef<HTMLSelectElement>(null);
+  // The choice whose question is open, an object of its own for each time it is made, so the same
+  // choice made again takes the focus to its question again.
+  const [asking, setAsking] = useState<{ choice: string } | null>(null);
+  const question = openQuestion(pick, asking?.choice ?? null);
+  // A question with nothing left to ask closes for good, so it never opens again by itself.
+  if (asking && question === null) setAsking(null);
+  const answer = (choice: string | null) => {
+    setAsking(null);
+    if (choice !== null) onPick(choice);
+    focusAfterTap(select.current);
+  };
+  // The place in the menu that Safari compares the next choice with: the one it showed when it last got the
+  // focus, or the last one chosen in it. While it is not the place of the pick, a choice made there is lost
+  // (refocus). A playlist is sent as its name is typed, and the rest of the name would go nowhere while the
+  // focus is away, so the menu keeps it until a second after the last key or choice. A key that chooses in that
+  // time leaves its choice in the menu when Safari says nothing of it, and it is sent as soon as the key has done
+  // its work: the page draws the row again many times a second while Live plays, which puts the pick back.
+  const compared = useRef(-1);
+  const drawn = useRef('');
+  const [uses, setUses] = useState(0);
+  useEffect(() => {
+    if (uses === 0) return;
+    const over = setTimeout(() => setUses(0), TYPING_MS);
+    return () => clearTimeout(over);
+  }, [uses]);
+  useLayoutEffect(() => {
+    drawn.current = picked?.id ?? '';
+    if (uses === 0 && select.current?.selectedIndex !== compared.current) refocus(select.current);
+  });
   const noun = label.toLowerCase();
   const shown = picked && !options.some(({ id }) => id === picked.id) ? [...options, picked] : options;
   const choose = (choice: string) => {
-    if (!choice) return;
-    const question = options.find(({ id }) => id === choice)?.question;
-    if (question === undefined || window.confirm(question)) onPick(choice);
+    const next = onChoice(options, choice);
+    if (next === 'nothing') return;
+    setAsking(next === 'ask' ? { choice } : null);
+    if (next === 'send') onPick(choice);
   };
   return (
     <>
       <label className="connection-pick">
         <span className="connection-pick-label">{label}</span>
-        <select className={enabled ? 'connection-pick-select' : 'connection-pick-select unavailable'} value={picked?.id ?? ''} disabled={!enabled} onChange={(event) => choose(event.target.value)}>
+        <select
+          ref={select}
+          className={enabled ? 'connection-pick-select' : 'connection-pick-select unavailable'}
+          value={picked?.id ?? ''}
+          disabled={!enabled}
+          onFocus={(event) => {
+            compared.current = event.target.selectedIndex;
+            setUses(0);
+          }}
+          onKeyDown={(event) => {
+            const menu = event.currentTarget;
+            setUses((before) => before + 1);
+            setTimeout(() => {
+              if (menu.value !== drawn.current) choose(menu.value);
+            });
+          }}
+          onChange={(event) => {
+            compared.current = event.target.selectedIndex;
+            setUses((before) => before + 1);
+            choose(event.target.value);
+          }}
+        >
           <option value="" disabled>
             {`Pick a ${noun}`}
           </option>
@@ -185,7 +239,86 @@ function PickField({
         </select>
       </label>
       <p className="connection-picked">{!setKnown && !anyTime ? `No ${noun} can be picked until the set is read from Live.` : picked ? `${label}: ${picked.label}` : `No ${noun} picked`}</p>
+      {asking && question !== null && (
+        <PickQuestion asking={asking} question={question} enabled={enabled} select={select} onConfirm={() => answer(asking.choice)} onCancel={() => answer(null)} />
+      )}
     </>
+  );
+}
+
+// How long the letters typed into a menu still join into one name, in the browsers.
+const TYPING_MS = 1000;
+
+// Takes the focus off a select that holds it and puts it back, once the pick under it has changed. Safari
+// compares a choice with the option the select held when it last got the focus, and says nothing when they are
+// the same. So with the lights moved off the iMac under the focus, a choice of the iMac would only show there,
+// with no question asked and nothing sent. A playlist another page changed is the same. The focus comes back a
+// moment later: given back at once, Safari on an iPhone opens no menu at the next tap.
+function refocus(select: HTMLSelectElement | null) {
+  if (!select || document.activeElement !== select) return;
+  select.blur();
+  setTimeout(() => {
+    if (document.activeElement === document.body) select.focus({ preventScroll: true });
+  });
+}
+
+// Focuses a select once the tap that asked for it is over. Safari on an iPad or iPhone opens the menu of a
+// select focused during a tap, which would put the Macs back over the row the producer just answered.
+function focusAfterTap(select: HTMLSelectElement | null) {
+  setTimeout(() => select?.focus());
+}
+
+// The question a choice asks before it is sent, on the row under its pick, and not in the browser's own
+// box, which stops the page: the page keeps hearing the server while it is open. It is no <dialog>, which
+// Safari before iPadOS 15.4 does not have. The words are the server's. The focus goes to Cancel, so a
+// screen reader reads the question and a stray press sends nothing. Escape cancels wherever the focus is,
+// since a tap in Safari leaves it on no button. Move the lights is off while the pick cannot be made, as
+// while the page is not connected, when the choice would be lost. A question that closes by itself with
+// the focus in it gives the focus back to the select. The lights' Macs are the only choices that ask, so
+// the button names their move.
+export function PickQuestion({
+  asking,
+  question,
+  enabled,
+  select,
+  onConfirm,
+  onCancel,
+}: {
+  asking: { choice: string };
+  question: string;
+  enabled: boolean;
+  select: RefObject<HTMLSelectElement | null>;
+  onConfirm(): void;
+  onCancel(): void;
+}) {
+  const id = useId();
+  const box = useRef<HTMLDivElement>(null);
+  const cancel = useRef<HTMLButtonElement>(null);
+  useEffect(() => cancel.current?.focus(), [asking]);
+  useLayoutEffect(() => {
+    const element = box.current;
+    const back = select.current;
+    return () => {
+      if (element?.contains(document.activeElement)) focusAfterTap(back);
+    };
+  }, [select]);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onCancel();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [onCancel]);
+  return (
+    <div ref={box} className="connection-question" role="dialog" aria-labelledby={id}>
+      <p id={id} className="connection-question-text">
+        {question}
+      </p>
+      <button ref={cancel} type="button" className="connection-button" onClick={onCancel}>
+        Cancel
+      </button>
+      <RowButton label="Move the lights" enabled={enabled} onClick={onConfirm} />
+    </div>
   );
 }
 
@@ -201,7 +334,7 @@ function pausedLine(pause: PauseReason | null, movedTo: string | null): string {
   return 'Paused';
 }
 
-function RowButton({ label, enabled, onClick }: { label: string; enabled: boolean; onClick(): void }) {
+export function RowButton({ label, enabled, onClick }: { label: string; enabled: boolean; onClick(): void }) {
   return (
     <button type="button" className={enabled ? 'connection-button' : 'connection-button unavailable'} disabled={!enabled} onClick={onClick}>
       {label}
@@ -209,11 +342,30 @@ function RowButton({ label, enabled, onClick }: { label: string; enabled: boolea
   );
 }
 
-// What is wrong with the connections config file, with one target's section of it, or with reaching
-// a configured target, as the target reported it.
-export function ConnectionProblems({ problems }: { problems: string[] }) {
+// A target's button that runs only on press-and-hold, as the leader's Stop does, such as the ATEM's
+// Stop recording: a tap, or letting go early, sends nothing, and a bar fills over the hold.
+function HoldRowButton({ target, button, label, enabled, send }: { target: string; button: string; label: string; enabled: boolean; send(command: PageCommand): void }) {
+  const { holding, handlers } = useHold(enabled, () => send({ kind: 'run-button', target, button }));
   return (
-    <ul className="connection-problems">
+    <button
+      type="button"
+      className={['connection-button', 'hold-required', holding && 'holding', !enabled && 'unavailable'].filter(Boolean).join(' ')}
+      disabled={!enabled}
+      {...handlers}
+    >
+      <span className="stop-fill" aria-hidden="true" />
+      <span className="connection-button-label">{label}</span>{' '}
+      <span className="connection-button-hint">Hold to stop</span>
+    </button>
+  );
+}
+
+// What is wrong with the connections config file, with one target's section of it, or with reaching
+// a configured target, as the target reported it. The setup screen's flags and pedal list theirs the
+// same way.
+export function ConnectionProblems({ problems, className = 'connection-problems' }: { problems: string[]; className?: string }) {
+  return (
+    <ul className={className}>
       {problems.map((problem, index) => (
         <li key={index} className="connection-problem">
           {problem}

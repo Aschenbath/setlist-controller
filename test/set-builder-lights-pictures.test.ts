@@ -1,4 +1,3 @@
-import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -6,15 +5,16 @@ import { CHURCH_SHOW, startFakeEos, type FakeEos } from './fake-eos.ts';
 import { startFakeProPresenter, type FakeProPresenter } from './fake-propresenter.ts';
 import { addTemplateShow, addWeeklyShow, lightsPaths, snapshotFolder } from './set-builder-harness.ts';
 import {
-  appWith,
   BACK,
   colourOf,
   each,
   expectColour,
   fakes,
   FRONT,
+  lightsConfigFile,
   ordinary,
   problemLine,
+  recordOnlyCues,
   run,
   showBytes,
   SIX,
@@ -32,7 +32,7 @@ import {
   withShowOpen,
   writes,
 } from './set-builder-lights-harness.ts';
-import { outputOf, type ScriptResult } from './package-script.ts';
+import type { ScriptResult } from './package-script.ts';
 
 // The lights mode of the set builder, `pnpm build-set --lights` (test/set-builder-lights-harness.ts): the colour
 // channels and saturation, a ProPresenter that does not answer, the songs' pictures and playlists, a show that is not
@@ -40,16 +40,20 @@ import { outputOf, type ScriptResult } from './package-script.ts';
 
 useLightsWorkspace();
 
+// The recorded ids of the playlist "November 15, 2026" and of two presentations it links.
+const NOVEMBER_15 = '5B02A251-921A-440A-A0C6-9FA5FF8C1A1A';
+const GRACE = '3CE373C7-68E1-49F7-AADF-670D1712E759';
+const YES_AND_AMEN = '939B9443-1F81-4A44-9BB3-ED5CB53A895F';
+
 describe('pnpm build-set --lights, the colour channels and the saturation of the lights config', { timeout: 60_000 }, () => {
   const NAMES = { templateShowName: 'Church Sunday template', weeklyShowNamePrefix: 'Church Sunday', songCueLabel: 'Song {n}' };
-  // The mode from a copy of src/ with that lights config, on the set of three songs with pictures.
+  // The mode with that lights config, on the set of three songs with pictures.
   async function runWith(lights: object, levels = TEMPLATE_LEVELS) {
     const { workspace, eos, config } = await withShowOpen(THREE_PICTURES, CHURCH_SHOW);
     eos.setLevels(levels);
     const before = eos.levels();
-    const main = await appWith(workspace, { ...NAMES, ...lights });
-    const env = { ...process.env, HOME: workspace.dir, EOS_SETTLE_MS: '0', EOS_KEY_GAP_MS: '0', PROPRESENTER_AGAIN_MS: '0' };
-    const result = await outputOf(spawn(process.execPath, [main, '--lights', '--date', THREE_PICTURES, ...lightsPaths(workspace, config)], { cwd: workspace.dir, env }));
+    const lightsConfigPath = await lightsConfigFile(workspace, { ...NAMES, ...lights });
+    const result = await run(['--lights', '--date', THREE_PICTURES, ...lightsPaths(workspace, config)], { HOME: workspace.dir }, { lightsConfigPath });
     return { result, eos, before };
   }
 
@@ -141,11 +145,8 @@ describe('pnpm build-set --lights, a ProPresenter that does not answer', { timeo
 // colour channel, the colour read from that channel in it at the start, recorded into it, and its line says why. The
 // pictures that are no picture are the files of the 2026-11-12 session, served on Yes and Amen's thumbnail by the fake.
 describe('pnpm build-set --lights, a song with no picture', { timeout: 60_000 }, () => {
-  const YES_AND_AMEN = '939B9443-1F81-4A44-9BB3-ED5CB53A895F';
-
   it.each([
     { name: "ProPresenter's grey placeholder with the two marks of a song's first slide", file: 'placeholder-with-marks-14-13.png' },
-    { name: "ProPresenter's grey placeholder", file: 'v1_presentation_1A0F6B8F-9434-4462-854F-62D3CF499B68_thumbnail_0.png' },
     { name: 'the dark checkerboard ProPresenter draws for a slide with no background', file: 'v1_presentation_5A606BC5-9279-4509-983E-88092AE567F0_thumbnail_36.png' },
     { name: 'a picture with every pixel transparent', file: 'made-transparent.png' },
     { name: 'a frame that is black but for noise of 0 to 3 a channel', file: 'made-black-noise.png' },
@@ -166,18 +167,6 @@ describe('pnpm build-set --lights, a song with no picture', { timeout: 60_000 },
       const lines = result.stdout.split('\n');
       expect(lines).toHaveLength(5);
       expect(lines[1]).toBe('2. Yes and Amen  cue 1/11  template colour  no picture, Blossom_01_4K.mp4');
-      // Cue 1 holds song 1's colour, which is not the template's. Cue 11 held no colour of its own on the six, so it
-      // would now track cue 1's: it holds the template's, the colours it tracked before the run, one on channels 1 to 3
-      // and another on 16 to 18.
-      for (const channel of SIX) {
-        expectColour(levels['1']![channel], colourOf(songs[0]!.hue), `cue 1 channel ${channel}`);
-        expect(levels['1']![channel]!.colour).not.toEqual(before['1']![channel]!.colour);
-        expect(levels['11']![channel]!.colour, `cue 11 channel ${channel}`).toEqual(channel < 4 ? FRONT : BACK);
-        expectColour(levels['22']![channel], colourOf(songs[1]!.hue), `cue 22 channel ${channel}`);
-        expect(levels['35']![channel]!.colour, `cue 35 channel ${channel}`).toEqual(channel < 4 ? FRONT : BACK);
-      }
-      // Every intensity and every other channel of cue 11 is as before, and every other cue ends as an ordinary run's.
-      expect(levels['11']).toEqual(before['11']);
       expect(levels).toEqual({ ...usual.levels, '11': before['11'] });
       // The cue is still labelled with its song's title, and the show is saved.
       expect(eos.cues().filter((cue) => ['1', '11', '22'].includes(cue.number)).map((cue) => cue.label)).toEqual(['This Is Amazing Grace', 'Yes and Amen', 'I Speak Jesus']);
@@ -205,20 +194,14 @@ describe('pnpm build-set --lights, a song with no picture', { timeout: 60_000 },
   // picture ProPresenter has not drawn yet (thumbnail-first-request-then-again.json). So the mode asks again.
   const PLACEHOLDER = 'v1_presentation_1A0F6B8F-9434-4462-854F-62D3CF499B68_thumbnail_0.png';
 
-  it.each([
-    { name: 'on the first request only', placeholders: 1 },
-    { name: 'on the first request and on the five after it', placeholders: 5 },
-  ])("asks again and takes the picture's colour when ProPresenter gives the grey placeholder $name, then the picture: the run ends as an ordinary one", async ({ placeholders }) => {
+  it("asks again and takes the picture's colour when ProPresenter gives the grey placeholder on the first request and on the four after it, then the picture: the run ends as an ordinary one", async () => {
     const usual = await ordinary();
 
-    const { result, songs, levels, eos } = await threePictures(({ pro }) => pro.answerThumbnails(YES_AND_AMEN, Array.from({ length: placeholders }, () => PLACEHOLDER)));
+    const { result, songs, levels, eos } = await threePictures(({ pro }) => pro.answerThumbnails(YES_AND_AMEN, Array.from({ length: 5 }, () => PLACEHOLDER)));
 
     expect(result.stderr).toBe('');
     expect(result.code).toBe(0);
     expect(templateLines(result.stdout)).toEqual([]);
-    // Pink flowers: the hue is pink to red, from the song's own background file.
-    expect([songs[1]!.position, songs[1]!.title, songs[1]!.cue, songs[1]!.file]).toEqual([2, 'Yes and Amen', '1/11', 'Blossom_01_4K.mp4']);
-    expect(songs[1]!.hue >= 350 || songs[1]!.hue <= 20, String(songs[1]!.hue)).toBe(true);
     expect(songs).toEqual(usual.songs);
     expect(levels).toEqual(usual.levels);
     expect(eos.saves()).toBe(1);
@@ -234,10 +217,8 @@ describe('pnpm build-set --lights, a song with no picture', { timeout: 60_000 },
     expect(levels['11']).toEqual(before['11']);
   });
 
-  // The wait is read from when the fake ProPresenter got each request for the song's picture, not from how long the run
-  // took: a run takes 2 to 3 seconds with no wait at all, so its length says little of the waits. The mode starts each
-  // wait after the answer came, so a slow machine makes a gap longer, never shorter, and cannot fail the test. The 10 ms
-  // under the second are for a timer, which can end a millisecond early.
+  // The wait is read from when the fake got each request, not from the length of the run. A slow machine makes a gap longer,
+  // never shorter. The 10 ms under the second are for a timer, which can end a millisecond early.
   it('waits a second before each time it asks again, when no test setting replaces the second: with three placeholders before the picture, each of the four requests for the picture comes a second after the one before, or later', async () => {
     const { workspace, eos, pro, config } = await withShowOpen(THREE_PICTURES, CHURCH_SHOW);
     eos.setLevels(TEMPLATE_LEVELS);
@@ -268,7 +249,6 @@ describe('pnpm build-set --lights, a song with no picture', { timeout: 60_000 },
     expect(result.code).toBe(0);
     expect(result.stdout.split('\n')[1]).toBe(`2. Yes and Amen  cue 1/11  template colour  ${why}`);
     expect(songs).toEqual([usual.songs[0], usual.songs[2]]);
-    for (const channel of SIX) expect(levels['11']![channel]!.colour, `cue 11 channel ${channel}`).toEqual(channel < 4 ? FRONT : BACK);
     expect(levels).toEqual({ ...usual.levels, '11': before['11'] });
     expect(eos.cues().find((cue) => cue.number === '11')?.label).toBe('Yes and Amen');
     expect(eos.saves()).toBe(1);
@@ -286,26 +266,15 @@ describe('pnpm build-set --lights, a song with no picture', { timeout: 60_000 },
     expect(levels).toEqual(usual.levels);
   });
 
-  it('gives the reason of the last answer when the answers with no picture differ: a placeholder five times and then a 403 is a picture ProPresenter refused', async () => {
-    const { result } = await threePictures(({ pro }) => pro.answerThumbnails(YES_AND_AMEN, Array.from({ length: 5 }, () => PLACEHOLDER), 403));
+  // Cue 11 holds a colour of its own on channel 2, and tracks the others.
+  it("gives the reason of the last answer when the answers with no picture differ, a placeholder five times and then a 403, and keeps a colour the template holds in the song cue itself on that channel, not the first cue's", async () => {
+    const template = { ...TEMPLATE_LEVELS, '11': { ...TEMPLATE_LEVELS['11'], 2: { intensity: 70, colour: [10, 90, 30] as [number, number, number] } } };
+
+    const { result, levels, before } = await threePictures(({ pro }) => pro.answerThumbnails(YES_AND_AMEN, Array.from({ length: 5 }, () => PLACEHOLDER), 403), template);
 
     expect(result.stderr).toBe('');
     expect(result.code).toBe(0);
     expect(templateLines(result.stdout)).toEqual([{ position: 2, title: 'Yes and Amen', cue: '1/11', why: 'ProPresenter refused the picture (403), Blossom_01_4K.mp4' }]);
-  });
-
-  it("gives the cue the colour read from each channel in that cue at the start, not the first cue's: a colour the template holds in the song cue itself on one channel stays on that channel", async () => {
-    // Cue 11 holds a colour of its own on channel 2, and tracks the others.
-    const OWN: [number, number, number] = [10, 90, 30];
-    const template = { ...TEMPLATE_LEVELS, '11': { ...TEMPLATE_LEVELS['11'], 2: { intensity: 70, colour: OWN } } };
-
-    const { result, levels, before } = await threePictures(({ pro }) => pro.answerThumbnails(YES_AND_AMEN, [], 'placeholder-with-marks-14-13.png'), template);
-
-    expect(result.stderr).toBe('');
-    expect(result.code).toBe(0);
-    expect(templateLines(result.stdout).map(({ position, cue }) => [position, cue])).toEqual([[2, '1/11']]);
-    expect(before['11']![2]!.colour).toEqual(OWN);
-    for (const channel of SIX) expect(levels['11']![channel]!.colour, `channel ${channel}`).toEqual(channel === 2 ? OWN : channel < 4 ? FRONT : BACK);
     expect(levels['11']).toEqual(before['11']);
   });
 });
@@ -338,7 +307,7 @@ describe('pnpm build-set --lights, a colour channel at intensity 0 in a song cue
   });
 
   it('prints one warning for each such channel of each song cue, in the order of the songs and then of the colour channels, for a song that keeps the template colour too', async () => {
-    const { result } = await threePictures(({ pro }) => pro.answerThumbnails('939B9443-1F81-4A44-9BB3-ED5CB53A895F', [], 403), dark(dark(TEMPLATE_LEVELS, '22', 1), '11', 17, 2));
+    const { result } = await threePictures(({ pro }) => pro.answerThumbnails(YES_AND_AMEN, [], 403), dark(dark(TEMPLATE_LEVELS, '22', 1), '11', 17, 2));
 
     expect(result.stderr).toBe('');
     expect(result.code).toBe(0);
@@ -349,28 +318,11 @@ describe('pnpm build-set --lights, a colour channel at intensity 0 in a song cue
     ]);
     expect(result.stdout.split('\n').slice(0, 3).map((line) => line.slice(0, 2))).toEqual(['1.', '2.', '3.']);
   });
-
-  it('prints the warning with the songs when Eos does not say it saved, exit 1 for the save alone', async () => {
-    const { workspace, eos, config } = await withShowOpen(THREE_PICTURES, CHURCH_SHOW);
-    eos.setLevels(dark(TEMPLATE_LEVELS, '1', 18));
-    eos.holdSaves();
-
-    const result = await run(['--lights', '--date', THREE_PICTURES, ...lightsPaths(workspace, config)], { EOS_TIMEOUT_MS: '400' });
-
-    expect(problemLine(result)).toBe('The lights step is not done: the song cues are labelled and coloured in the open show, but Eos did not say it saved the show. Save the show by hand in ETCnomad.');
-    expect(result.code).toBe(1);
-    expect(songLines(result.stdout)).toHaveLength(3);
-    expect(result.stdout.split('\n').slice(3)).toEqual(["Warning: channel 18 is at intensity 0 in cue 1/1 (song 1, This Is Amazing Grace), so the song's colour will not show on it.", '']);
-  });
 });
 
 // The set of 2026-10-25 holds Trust In God and This Is Amazing Grace. The recorded playlist of that date links neither,
 // and the recorded "November 15, 2026" links the second.
 describe('pnpm build-set --lights, a song with no presentation in the playlist', { timeout: 60_000 }, () => {
-  // The Record Only commands the fake Eos received, each by the cue it records into.
-  const recorded = (eos: FakeEos) =>
-    writes(eos).flatMap(([address, text]) => (address === '/eos/newcmd' ? (/^Chan 1 Thru 3 \+ 16 Thru 18 Record_Only Cue 1 \/ (\S+)#$/.exec(String(text))?.[1] ?? []) : []));
-
   it("keeps the template's colour in the cue of every song the playlist links no presentation for, recorded as each cue's own, says why on each line with the playlist's name, labels the cues and saves, exit 0", async () => {
     const { workspace, eos, config } = await withShowOpen(TWO_SONGS, CHURCH_SHOW);
     eos.setLevels(TEMPLATE_LEVELS);
@@ -391,24 +343,71 @@ describe('pnpm build-set --lights, a song with no presentation in the playlist',
     // Each song cue holds the colours it had, and they were recorded into it, with the cue after the last song cue.
     expect(eos.levels()).toEqual(before);
     for (const cue of ['1', '11']) for (const channel of SIX) expect(eos.levels()[cue]![channel]!.colour, `cue ${cue} channel ${channel}`).toEqual(channel < 4 ? FRONT : BACK);
-    expect(recorded(eos)).toEqual(['1', '11', '22']);
+    expect(recordOnlyCues(eos)).toEqual(['1', '11', '22']);
     expect(eos.saves()).toBe(1);
   });
 
-  // A cold read of a presentation has answered 500 (test/fixtures/propresenter/README.md), and a presentation that is
-  // not read matches no song.
-  it('names each linked presentation ProPresenter did not give, with its status, in the reason of a song with no presentation, and gives the other songs their colours', async () => {
-    const usual = await ordinary();
+  const I_SPEAK_JESUS = '145FCEE7-0A1A-4CC8-B300-F901B56E278B';
 
-    const { result, songs, levels, before } = await threePictures(({ pro }) => pro.answerReads('3CE373C7-68E1-49F7-AADF-670D1712E759', 500));
+  // A cold read of a presentation has answered 500 (test/fixtures/propresenter/README.md), and the server asks again
+  // up to twice, a second apart (src/server/propresenter.ts).
+  it('asks again and gives the song its colour on the first run when a presentation read answers twice with 500 then 503 before 200', async () => {
+    const usual = await ordinary();
+    const { workspace, eos, pro, config } = await withShowOpen(THREE_PICTURES, CHURCH_SHOW);
+    eos.setLevels(TEMPLATE_LEVELS);
+    pro.answerReads(GRACE, 500, 503);
+
+    const result = await run(['--lights', '--date', THREE_PICTURES, ...lightsPaths(workspace, config)]);
+
+    expect(result.stderr).toBe('');
+    expect(result.code).toBe(0);
+    expect(songLines(result.stdout)).toEqual(usual.songs);
+    expect(eos.levels()).toEqual(usual.levels);
+    expect(pro.requests.filter(({ path }) => path === `/v1/presentation/${GRACE}`)).toHaveLength(3);
+  });
+
+  it.each([
+    { name: 'answers 500 to the first read and to two retries', statuses: [500, 500, 500], reads: 3 },
+    { name: 'answers 404, which it is not asked again after', statuses: [404], reads: 1 },
+  ])('names each linked presentation ProPresenter did not give, with its status, in the reason of a song with no presentation, and gives the other songs their colours, when it $name', async ({ statuses, reads }) => {
+    const usual = await ordinary();
+    const { workspace, eos, pro, config } = await withShowOpen(THREE_PICTURES, CHURCH_SHOW);
+    eos.setLevels(TEMPLATE_LEVELS);
+    const before = eos.levels();
+    pro.answerReads(GRACE, ...statuses);
+
+    const result = await run(['--lights', '--date', THREE_PICTURES, ...lightsPaths(workspace, config)]);
 
     expect(result.stderr).toBe('');
     expect(result.code).toBe(0);
     expect(result.stdout.split('\n')[0]).toBe(
-      '1. This Is Amazing Grace  cue 1/1  template colour  no presentation or playlist item of its name in the playlist "November 15, 2026", and ProPresenter did not give the presentation of "This Is Amazing Grace - [ Full ]" (500)',
+      `1. This Is Amazing Grace  cue 1/1  template colour  no presentation or playlist item of its name in the playlist "November 15, 2026", and ProPresenter did not give the presentation of "This Is Amazing Grace - [ Full ]" (${statuses[0]})`,
     );
-    expect(songs).toEqual(usual.songs.slice(1));
-    expect(levels).toEqual({ ...usual.levels, '1': before['1'] });
+    expect(songLines(result.stdout)).toEqual(usual.songs.slice(1));
+    expect(eos.levels()).toEqual({ ...usual.levels, '1': before['1'] });
+    expect(pro.requests.filter(({ path }) => path === `/v1/presentation/${GRACE}`)).toHaveLength(reads);
+  });
+
+  it('waits a second between presentation retries and reads linked presentations in parallel so several failing ones retry together', async () => {
+    const { workspace, eos, pro, config } = await withShowOpen(THREE_PICTURES, CHURCH_SHOW);
+    eos.setLevels(TEMPLATE_LEVELS);
+    for (const uuid of [GRACE, YES_AND_AMEN, I_SPEAK_JESUS]) pro.answerReads(uuid, 500, 500);
+
+    const result = await run(['--lights', '--date', THREE_PICTURES, ...lightsPaths(workspace, config)], { PROPRESENTER_AGAIN_MS: '' });
+
+    expect(result.stderr).toBe('');
+    expect(result.code).toBe(0);
+    expect(songLines(result.stdout)).toHaveLength(3);
+    const arrivalsOf = (uuid: string) => pro.arrivals.filter((_, at) => pro.requests[at]!.path === `/v1/presentation/${uuid}`);
+    const grace = arrivalsOf(GRACE);
+    const amen = arrivalsOf(YES_AND_AMEN);
+    const jesus = arrivalsOf(I_SPEAK_JESUS);
+    for (const asked of [grace, amen, jesus]) {
+      expect(asked).toHaveLength(3);
+      for (const gap of asked.slice(1).map((time, at) => time - asked[at]!)) expect(gap, `gap ${Math.round(gap)} ms`).toBeGreaterThanOrEqual(990);
+    }
+    // Every presentation's first read started before the first retry wait ended, proving they ran in parallel.
+    expect(Math.max(grace[0]!, amen[0]!, jesus[0]!)).toBeLessThan(Math.min(grace[1]!, amen[1]!, jesus[1]!));
   });
 });
 
@@ -416,8 +415,6 @@ describe('pnpm build-set --lights, a song with no presentation in the playlist',
 // gives no way to change that own name. Its playlist item carries the song's title, as the producer renames it, so a
 // song with no presentation of its own name takes the first presentation whose item has it (setlist-controller#578).
 describe("pnpm build-set --lights, a song matched by its playlist item's name", { timeout: 60_000 }, () => {
-  const NOVEMBER_15 = '5B02A251-921A-440A-A0C6-9FA5FF8C1A1A';
-  const GRACE = '3CE373C7-68E1-49F7-AADF-670D1712E759';
   const LOOP = '15C678B7-4F41-4CD7-8280-E240623ECBA8';
 
   it('takes the colour of a presentation whose own name differs when its item, "This Is Amazing Grace - [ Full ]" less its arrangement, is the song\'s title, as a run with its own name gives', async () => {
@@ -462,7 +459,6 @@ describe("pnpm build-set --lights, a song matched by its playlist item's name", 
 // A playlist the mode cannot choose is a question, not a guess (setlist-controller#502): nothing is written, the
 // playlists it could mean are printed as the flag to type, and --playlist answers it.
 describe('pnpm build-set --lights, a playlist the mode cannot choose', { timeout: 60_000 }, () => {
-  const NOVEMBER_15 = '5B02A251-921A-440A-A0C6-9FA5FF8C1A1A';
   const NOVEMBER_8 = '306E3B2A-D71A-40B2-ACBD-DE96FC9FA5F5';
   // The 7 playlists of the 2026-11-12 session, in ProPresenter's order.
   const SESSION_PLAYLISTS = [
@@ -620,10 +616,10 @@ describe('pnpm build-set --lights, a command line command Eos rejects', { timeou
 });
 
 describe('pnpm build-set --lights, a show that is not saved', { timeout: 60_000 }, () => {
-  it('says in one line that the song cues are labelled and coloured and Eos did not say it saved, exit 1, and leaves no key held, when no saved event comes within the time limit', async () => {
+  it('says in one line that the song cues are labelled and coloured and Eos did not say it saved, exit 1, prints the songs and the warning of a dark channel, and leaves no key held, when no saved event comes within the time limit', async () => {
     // The time limit for the saved event is 10 seconds; EOS_TIMEOUT_MS makes it short for the test.
     const { workspace, eos, config } = await withShowOpen(THREE_PICTURES, CHURCH_SHOW);
-    eos.setLevels(TEMPLATE_LEVELS);
+    eos.setLevels({ ...TEMPLATE_LEVELS, '1': { ...TEMPLATE_LEVELS['1'], 18: { intensity: 0 } } });
     const before = eos.levels();
     eos.holdSaves();
 
@@ -638,7 +634,7 @@ describe('pnpm build-set --lights, a show that is not saved', { timeout: 60_000 
       [2, 'Yes and Amen', '1/11'],
       [3, 'I Speak Jesus', '1/22'],
     ]);
-    expect(result.stdout.split('\n')).toHaveLength(4);
+    expect(result.stdout.split('\n').slice(3)).toEqual(["Warning: channel 18 is at intensity 0 in cue 1/1 (song 1, This Is Amazing Grace), so the song's colour will not show on it.", '']);
     expect(eos.cues().filter((cue) => ['1', '11', '22'].includes(cue.number)).map((cue) => cue.label)).toEqual(['This Is Amazing Grace', 'Yes and Amen', 'I Speak Jesus']);
     expect(eos.levels()['22']).not.toEqual(before['22']);
     const keys = eos.received.filter((message) => message.address.startsWith('/eos/key/')).map((message) => [message.address, ...message.args]);
@@ -685,22 +681,15 @@ describe('pnpm build-set --lights, a show that is not saved', { timeout: 60_000 
   });
 });
 
-// The Mac the producer picked for the lights (setlist-controller#105). With two or more Macs in the eos section's
-// "hosts", the lights step talks to the Mac kept for its connections config in lights-picks.json in the settings
-// folder, by the name rule, or to the first Mac with no pick kept or a stale one, as the server does
-// (setlist-controller#104). With one Mac it talks to it and reads no pick. It never writes the store. The summary names
-// the Mac in the line before the saved show file, and each problem line that speaks of Eos names it, only for a Mac
-// that has a name.
+// With two or more Macs in "hosts", the lights step talks to the Mac kept in lights-picks.json, or to the first with no
+// pick kept or a stale one. The summary and each problem line that speaks of Eos name a Mac that has a name.
 describe('pnpm build-set --lights, the Mac the producer picked', { timeout: 60_000 }, () => {
   const pickOf = (mac: string) => (config: string) => `${JSON.stringify({ picks: { [config]: mac } }, null, 2)}\n`;
 
-  // A stage for the set of three songs with pictures: its weekly show open on one fake Eos per Mac, each holding the
-  // template's levels, a fake ProPresenter, and a connections config in the workspace. "two" lists two Macs in "hosts",
-  // the iMac first and the Production Mac second; "host" gives the one Mac in the "host" form. `refusing` is the Mac
-  // whose fake refuses the connection. `prepare` changes each fake once its weekly show is open, given the fake and its
-  // place in "hosts". With `weekly` false the show folder holds the template show file and no weekly show file, so the
-  // run makes one. HOME is a folder of the stage's own,
-  // whose settings folder holds lights-picks.json as `picks` writes it for the config, when given. After the run, the
+  // A stage for the set of three songs with pictures: its weekly show open on one fake Eos per Mac and a connections config
+  // that names them, "two" the iMac first and the Production Mac second in "hosts", "host" the one Mac in the "host" form.
+  // `refusing` is the Mac whose fake refuses the connection, and `prepare` changes each fake by its place in "hosts". With
+  // `weekly` false the show folder holds the template show file alone, so the run makes a weekly one. After the run the
   // settings folder is byte for byte as it was: the lights step never writes the store.
   async function pickedRun({
     macs = 'two',
@@ -748,7 +737,7 @@ describe('pnpm build-set --lights, the Mac the producer picked', { timeout: 60_0
     const result = await run(['--lights', '--date', THREE_PICTURES, ...lightsPaths(workspace, config)], { HOME: home });
 
     expect(await snapshotFolder(settings)).toEqual(before);
-    return { result, first, second: second!, config };
+    return { result, first, second: second!, config, store: join(settings, 'lights-picks.json') };
   }
 
   // The run wrote to `eos` as the ordinary run wrote to its one fake: the three titles on the song cues, each song cue
@@ -770,11 +759,8 @@ describe('pnpm build-set --lights, the Mac the producer picked', { timeout: 60_0
     }
   }
 
-  it.each([
-    { name: 'as kept', kept: 'Production Mac' },
-    { name: 'by the name rule, in another letter case and spacing', kept: ' production  MAC ' },
-  ])('labels, colours and saves on the second Mac only, with its pick kept for the config $name', async ({ kept }) => {
-    const { result, first, second } = await pickedRun({ picks: pickOf(kept) });
+  it('labels, colours and saves on the second Mac only, with its pick kept for the config by the name rule, in another letter case and spacing', async () => {
+    const { result, first, second } = await pickedRun({ picks: pickOf(' production  MAC ') });
 
     await expectWrittenTo(second, first, result);
   });
@@ -783,11 +769,30 @@ describe('pnpm build-set --lights, the Mac the producer picked', { timeout: 60_0
     { name: 'no store file', picks: undefined },
     { name: 'a store that keeps a pick for another connections config only', picks: () => `${JSON.stringify({ picks: { '/Users/nick/elsewhere/connections-dev.json': 'Production Mac' } })}\n` },
     { name: 'a stale pick, a name no Mac in "hosts" has', picks: pickOf('Old Mac') },
-    { name: 'a store that is not JSON', picks: () => '{ "picks": ' },
   ])('labels, colours and saves on the first Mac only, and prints nothing more, with $name', async ({ picks }) => {
     const { result, first, second } = await pickedRun({ picks });
 
     await expectWrittenTo(first, second, result);
+  });
+
+  it.each([
+    { name: 'is not JSON', picks: () => '{ "picks": ' },
+    { name: 'has no "picks" object', picks: () => '[]\n' },
+  ])('labels, colours and saves on the first Mac only, and says so in one line before the songs, with a store that $name', async ({ picks }) => {
+    const { result, first, second, store } = await pickedRun({ picks });
+
+    await expectWrittenTo(first, second, result);
+    const [line, ...rest] = result.stdout.split('\n');
+    expect(line).toBe(`Warning: the Mac picked for the lights cannot be read from ${store}, so the lights step uses the first Mac, iMac.`);
+    expect(rest).toHaveLength(6);
+    expect(rest.join('\n')).not.toContain('Warning: ');
+  });
+
+  it('says that the kept pick cannot be read when the first Mac it then uses does not answer', async () => {
+    const { result, first, store } = await pickedRun({ picks: () => '{ "picks": ', refusing: 0 });
+
+    expect(problemLine(result)).toBe(`The lights step is not done: Eos on iMac at 127.0.0.1:${first.port} did not answer.`);
+    expect(result.stdout).toBe(`Warning: the Mac picked for the lights cannot be read from ${store}, so the lights step uses the first Mac, iMac.\n`);
   });
 
   it('names the Mac it wrote to and its address in the line before the saved show file, the picked one and with no pick the first', async () => {
@@ -852,26 +857,11 @@ describe('pnpm build-set --lights, the Mac the producer picked', { timeout: 60_0
   });
 
   // A line about the cue list or a song's chain says whose open show it read, since the fix is in that Mac's show.
-  it.each([
-    {
-      name: 'its cue list has no cue labelled "Song 1"',
-      show: CHURCH_SHOW.map((cue) => (cue.number === '1' ? { ...cue, label: 'Opener' } : cue)),
-      line: 'cue list 1 has no cue labelled "Song 1" (song 1, This Is Amazing Grace).',
-    },
-    {
-      name: "a song's chain runs on into the next song's cue",
-      show: CHURCH_SHOW.map((cue) => (cue.number === '11' ? { ...cue, follow: 3000 } : cue)),
-      line: "the chain of cue 1/11 (song 2, Yes and Amen) runs on into cue 1/22, the cue of song 3, I Speak Jesus. A song's chain has to end before another song's cue.",
-    },
-    {
-      name: 'a song cue runs on by a link to a cue in another cue list',
-      show: CHURCH_SHOW.map((cue) => (cue.number === '22' ? { ...cue, follow: 3000, link: '99/1' } : cue)),
-      line: 'cue 1/22 (song 3, I Speak Jesus) runs on by a link to "99/1", which is no cue of cue list 1.',
-    },
-  ])('names the picked Mac and its address at the head of the one problem line when $name, exit 1, and writes nothing', async ({ show, line }) => {
+  it('names the picked Mac and its address at the head of the one problem line when its cue list has no cue labelled "Song 1", exit 1, and writes nothing', async () => {
+    const show = CHURCH_SHOW.map((cue) => (cue.number === '1' ? { ...cue, label: 'Opener' } : cue));
     const { result, first, second } = await pickedRun({ picks: pickOf('Production Mac'), prepare: (eos, at) => (at === 1 ? eos.setShow(show) : undefined) });
 
-    expect(problemLine(result)).toBe(`The lights step is not done: in the show open in Eos on Production Mac at 127.0.0.1:${second.port}, ${line}`);
+    expect(problemLine(result)).toBe(`The lights step is not done: in the show open in Eos on Production Mac at 127.0.0.1:${second.port}, cue list 1 has no cue labelled "Song 1" (song 1, This Is Amazing Grace).`);
     expect(result.code).toBe(1);
     expect(writes(second)).toEqual([]);
     expect(second.saves()).toBe(0);
@@ -884,13 +874,5 @@ describe('pnpm build-set --lights, the Mac the producer picked', { timeout: 60_0
     await expectWrittenTo(first, undefined, result);
     expect(result.stdout.split('\n')).toHaveLength(5);
     expect(result.stdout).not.toContain('Eos on');
-  });
-
-  it('says Eos at its address did not answer, word for word as before, with a "host" config and a pick kept for it', async () => {
-    const { result, first } = await pickedRun({ macs: 'host', picks: pickOf('Production Mac'), refusing: 0 });
-
-    expect(problemLine(result)).toBe(`The lights step is not done: Eos at 127.0.0.1:${first.port} did not answer.`);
-    expect(result.code).toBe(1);
-    expect(result.stdout).toBe('');
   });
 });

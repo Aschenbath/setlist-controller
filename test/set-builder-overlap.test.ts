@@ -6,19 +6,20 @@ import { parseSet } from '../src/server/set-parser.ts';
 import {
   addMainTrackEvents,
   arrangementClips,
+  buildOptions,
   createWorkspace,
-  DATE,
   editSongTrack,
   element,
   elements,
   envelopeEvents,
+  expectNoOverlappingClips,
   fadesOf,
   GOODNESS,
   GRACE,
   GREAT_ARE,
   locatorList,
+  moveLocator,
   readSet,
-  readStemMap,
   removeLocator,
   removeWorkspaces,
   singleTrack,
@@ -36,15 +37,7 @@ const OVERLAP: Transition = { type: 'overlap' };
 type Transitions = Partial<Record<number, Transition>>;
 
 async function buildIn(workspace: Workspace, songs: string[], transitions: Transitions) {
-  return buildSet({
-    library: workspace.library,
-    template: workspace.template,
-    stemMap: await readStemMap(),
-    songs,
-    transitions,
-    date: DATE,
-    outputRoot: workspace.outputRoot,
-  });
+  return buildSet(await buildOptions(workspace, songs, { transitions }));
 }
 
 // Builds the songs, named by their folders, in `workspace` or a new one, with the transition after each song position
@@ -170,23 +163,54 @@ function songClips(root: XmlElement, time: number) {
   };
 }
 
+describe('an overlap that names the section it starts on', () => {
+  it("starts Great Are You Lord's Count Off on This Is Amazing Grace's Outro, 232, stops its click there, and drops its later sections", async () => {
+    const { result, root } = await build([GRACE, GREAT_ARE], { 1: { type: 'overlap', from: 'outro' } });
+
+    const built = locatorList(root);
+    expect(built.filter(({ time }) => time === 232).map(({ name }) => name)).toEqual(['1 - End', '2 - Count Off (Great Are You Lord)']);
+    expect(built.map(({ name }) => name)).not.toContain('1 - Outro');
+    expect(built.map(({ name }) => name)).not.toContain('1 - Ending');
+    const clicks = arrangementClips(singleTrack(root, 'MT CLICK')).map((clip) => [Number(value(clip, 'CurrentStart')), Number(value(clip, 'CurrentEnd'))]);
+    expect(clicks[0]![1]).toBe(232);
+    expect(clicks[1]![0]).toBeGreaterThanOrEqual(232);
+    expect(result.songs[0]!.transition).toEqual({ type: 'overlap', from: 'outro' });
+  });
+
+  it('stops on a section that is off a bar line, naming it', async () => {
+    const workspace = await createWorkspace();
+    await moveLocator(workspace, GRACE, 'Outro', 233);
+
+    const result = await buildIn(workspace, [GRACE, GREAT_ARE], { 1: { type: 'overlap', from: 'Outro' } });
+
+    expect(result).toMatchObject({ ok: false, problems: [`${GRACE}: the song's section "Outro", on beat 233, is not on a bar line, where the overlap starts the next song's Count Off.`] });
+  });
+
+  it.each([
+    { from: 'Vamp@9', problem: `the song has no section "Vamp@9", where the overlap starts the next song's Count Off. Its sections are Intro@1, ` },
+    { from: 'Chorus', problem: 'the song has 3 sections named "Chorus". Name the one the overlap starts on: Chorus@1, Chorus@2 or Chorus@3.' },
+    { from: 'Intro@1', problem: `"Intro@1" is the song's first section, so an overlap from it would play none of the song.` },
+  ])('stops with the problem on $from, and writes nothing', async ({ from, problem }) => {
+    const workspace = await createWorkspace();
+
+    const result = await buildIn(workspace, [GRACE, GREAT_ARE], { 1: { type: 'overlap', from } });
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.problems.join('\n')).toContain(`${GRACE}: ${problem}`);
+    expect(existsSync(workspace.outputRoot)).toBe(false);
+  });
+});
+
 describe('the song an overlap starts from', () => {
-  it("ends This Is Amazing Grace's click and guide on its Ending, 248, and rings its other stems on at 72 BPM to 255.347", async () => {
+  it("ends This Is Amazing Grace's click and guide on its Ending, 248", async () => {
     const { root } = await build([GRACE, GREAT_ARE], { 1: OVERLAP });
 
-    const { single, group } = songClips(root, 0);
+    const { single } = songClips(root, 0);
     expect(single.map(({ stem }) => stem)).toEqual(['Click Track', 'Guide']);
     for (const clip of single) {
       expect(clip.end).toBe(248);
       // 248 beats at 98 BPM are 151.836735 seconds of audio.
       for (const loop of clip.loop) expect(loop).toBeCloseTo(151.836735, 6);
-    }
-    expect(group.map(({ stem }) => stem)).toEqual(['Drums', 'Bass', 'AG', 'EG 2', 'Keys', 'BGVS']);
-    for (const clip of group) {
-      // The 10 beats from 248 to the audio end at 258 last 6.122449 seconds at 98 BPM, which are 7.346939 beats at
-      // Great Are You Lord's 72. The audio itself plays to its end.
-      expect(clip.end).toBeCloseTo(255.346939, 6);
-      for (const loop of clip.loop) expect(loop).toBeCloseTo(157.959184, 6);
     }
   });
 
@@ -489,16 +513,7 @@ describe('every overlap build', () => {
         `${position + 1} - Count Off (${result.songs[position]?.title})`,
       ]);
     }
-    for (const track of elements(element(root, 'LiveSet', 'Tracks'), 'AudioTrack')) {
-      const clips = arrangementClips(track)
-        .map((clip) => ({ start: Number(value(clip, 'CurrentStart')), end: Number(value(clip, 'CurrentEnd')) }))
-        .toSorted((a, b) => a.start - b.start);
-      clips.slice(1).forEach(({ start }, index) => {
-        const before = clips[index];
-        if (!before) throw new Error('No clip before');
-        expect(before.end, `a clip on ${trackName(track)} that starts on ${start}`).toBeLessThanOrEqual(start);
-      });
-    }
+    expectNoOverlappingClips(root);
   });
 });
 

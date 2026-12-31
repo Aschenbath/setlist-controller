@@ -1,41 +1,22 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import { eosKind } from '../src/server/eos.ts';
-import { startFakeEos, type FakeEos, type FakeEosCue } from '../test/fake-eos.ts';
-import { SET, startE2eRig, type E2eRig } from './rig.ts';
+import { startFakeEos, type FakeEosCue } from '../test/fake-eos.ts';
+import { closeAfterTest, SET, startE2eRig, test, writeConnections } from './rig.ts';
 
 // The lights' row on the producer page, against the fake Eos (test/fake-eos.ts) on a port the OS
 // assigns, never Eos's default 3032. The connections config is written at test time, inside the
 // worktree's dist, with the fake's port, and removed after.
 
-const REPO_ROOT = resolve(import.meta.dirname, '..');
+// A show of a few hundred cues, as the whole library in one cue list, each labelled.
+const LIBRARY: FakeEosCue[] = Array.from({ length: 300 }, (_, index) => ({ number: String(index + 1), label: `Song ${Math.floor(index / 10) + 1} / Look ${(index % 10) + 1}` }));
 
-let e2e: E2eRig | undefined;
-let eos: FakeEos | undefined;
-let configDir: string | undefined;
-
-test.afterEach(async () => {
-  await e2e?.close();
-  e2e = undefined;
-  await eos?.close();
-  eos = undefined;
-  if (configDir) await rm(configDir, { recursive: true, force: true });
-  configDir = undefined;
-});
-
-// Starts the fake Eos, holding that show when one is given and the recorded show otherwise, and
-// the rig with the lights following it, then opens the producer page. Resolves with the fake and the
-// lights' row.
-async function lightsRow(page: Page, show?: FakeEosCue[]) {
-  const fake = await startFakeEos();
-  eos = fake;
-  if (show) fake.setShow(show);
-  await mkdir(join(REPO_ROOT, 'dist'), { recursive: true });
-  configDir = await mkdtemp(join(REPO_ROOT, 'dist/eos-e2e-'));
-  const connectionsConfig = join(configDir, 'connections.json');
-  await writeFile(connectionsConfig, JSON.stringify({ targets: { eos: { host: '127.0.0.1', port: fake.port, cueList: 1 } } }));
-  e2e = await startE2eRig({}, SET, { connectionsConfig, targetKinds: { eos: eosKind() } });
+// Starts the fake Eos holding that show and the rig with the lights following it, then opens the producer
+// page. Resolves with the fake and the lights' row.
+async function lightsRow(page: Page) {
+  const fake = closeAfterTest('the fake Eos', await startFakeEos());
+  fake.setShow(LIBRARY);
+  const connectionsConfig = await writeConnections({ eos: { host: '127.0.0.1', port: fake.port, cueList: 1 } });
+  const e2e = await startE2eRig({}, SET, { connectionsConfig, targetKinds: { eos: eosKind() } });
 
   await page.goto(e2e.producerUrl);
   const row = page.getByRole('region', { name: 'Connections' }).getByRole('listitem', { name: 'Lights' });
@@ -43,43 +24,8 @@ async function lightsRow(page: Page, show?: FakeEosCue[]) {
   return { fake, row };
 }
 
-// A show of a few hundred cues, as the whole library in one cue list, each labelled.
-const LIBRARY: FakeEosCue[] = Array.from({ length: 300 }, (_, index) => ({ number: String(index + 1), label: `Song ${Math.floor(index / 10) + 1} / Look ${(index % 10) + 1}` }));
-
-test("the lights' row shows the cue Eos is on when the lights connect and the cue list it holds, then each cue fired at the console", async ({ page }) => {
+test("a cue list of a few hundred cues scrolls inside the lights' row, which keeps its pre-service check and the rows after it on screen, and Go and Back reach Eos with the lights armed", async ({ page }) => {
   const { fake, row } = await lightsRow(page);
-  const live = row.locator('.connection-state li');
-  const lines = row.locator('.connection-state-list li');
-  // The recorded show is on cue 8, which has no label.
-  await expect(live).toHaveText(['Live cue 8']);
-  await expect(lines).toHaveText([
-    'Cue 1: Goodness of God / Intro',
-    'Cue 2: Goodness of God / Verse 1',
-    'Cue 3: Goodness of God / Chorus',
-    'Cue 3.5: Goodness of God / Bridge',
-    'Cue 4: Goodness of God / End',
-    'Cue 5: Great Are You Lord / Count Off',
-    'Cue 6: Great Are You Lord / Verse 1',
-    'Cue 7: Great Are You Lord / Chorus',
-    'Cue 8',
-  ]);
-
-  // The line of the cue Eos is on is marked, and no other.
-  const marked = row.locator('.connection-state-list [aria-current]');
-  await expect(lines.nth(8)).toHaveAttribute('aria-current', 'true');
-  await expect(marked).toHaveCount(1);
-
-  // Go To Cue 6 at the console.
-  fake.fireByHand('6');
-  await expect(live).toHaveText(['Live cue 6: Great Are You Lord / Verse 1']);
-  await expect(lines).toHaveCount(9);
-  // The mark moves to cue 6's line.
-  await expect(lines.nth(6)).toHaveAttribute('aria-current', 'true');
-  await expect(marked).toHaveCount(1);
-});
-
-test("a cue list of a few hundred cues scrolls inside the lights' row, which keeps its pre-service check and the rows after it on screen", async ({ page }) => {
-  const { row } = await lightsRow(page, LIBRARY);
   const list = row.locator('.connection-state-list');
   await expect(list.locator('li')).toHaveCount(300);
   await expect(list.locator('li').last()).toHaveText('Cue 300: Song 30 / Look 10');
@@ -95,10 +41,16 @@ test("a cue list of a few hundred cues scrolls inside the lights' row, which kee
   // list, is still on it.
   await next.evaluate((element) => window.scrollBy(0, element.getBoundingClientRect().top - (window.innerHeight - 40)));
   await expect(row.locator('.check')).toBeInViewport();
+
+  await row.getByRole('button', { name: 'Arm', exact: true }).click();
+  await expect(row.locator('.connection-arm')).toHaveText('Armed');
+  await row.getByRole('button', { name: 'Go', exact: true }).click();
+  await row.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect.poll(() => fake.received.map(({ address }) => address).filter((address) => address.startsWith('/eos/cues/'))).toEqual(['/eos/cues/1/fire', '/eos/cues/1/stop']);
 });
 
 test('the live cue line stays in view above the cue list once the list is scrolled to its end', async ({ page }) => {
-  const { fake, row } = await lightsRow(page, LIBRARY);
+  const { fake, row } = await lightsRow(page);
   const list = row.locator('.connection-state-list');
   await expect(list.getByText('Cue 300: Song 30 / Look 10', { exact: true })).toHaveCount(1);
 
@@ -120,7 +72,7 @@ test('the live cue line stays in view above the cue list once the list is scroll
 });
 
 test("a cue fired far down a long cue list brings its line into view inside the list, marked, and leaves the page where it was", async ({ page }) => {
-  const { fake, row } = await lightsRow(page, LIBRARY);
+  const { fake, row } = await lightsRow(page);
   const list = row.locator('.connection-state-list');
   await expect(list.locator('li')).toHaveCount(300);
   // Scroll the page so the list box starts a few lines above the bottom of the screen and runs on

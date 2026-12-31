@@ -32,19 +32,11 @@ import { createMessageBoard } from './messages.ts';
 // A message frame is the one exception: a device shows one message at a time, so a newer message
 // frame replaces one still waiting, and a stale message never shows before its replacement.
 //
-// The producer's messages (messages.ts) go to each socket that said hello and that a message reaches,
-// by the socket's role and the client ID of its hello. Every hello is answered with the device's
-// active message, or a frame that clears it, so a page shows the right one after a reload, a
-// reconnect or a wake, and after a Clear it missed while it was away. Every socket that said hello may
-// send a Dismiss of the message it shows, and every hello carries the IDs the device dismissed, so the
-// producer page sees which devices dismissed each message (setlist-controller#33). A send, a Clear or a
-// Dismiss goes to the producer sockets alone as a new producer snapshot, at once and outside the
-// position pacing: it changes no playback socket's snapshot, so it must not flush a position held for
-// the trailing flush to one.
-//
-// Every socket may introduce itself with a hello (devices.ts), the view-only one included, and the
-// hub keeps the devices that did in its registry. The socket's role goes in the registry, never one
-// the hello claims.
+// Every hello is answered with the device's active message (messages.ts), or a frame that clears it, so
+// a page shows the right one after a reload, a reconnect or a wake, and after a Clear it missed while it
+// was away. A send, a Clear or a Dismiss goes to the producer sockets alone, outside the position
+// pacing: it changes no playback socket's snapshot, so it must not flush a position held for the trailing
+// flush to one. The device registry takes the socket's role, never one the hello claims.
 //
 // Between snapshots it sends every idle client a heartbeat (see heartbeat.ts), so a page can tell a
 // dead socket from a quiet one. The heartbeat runs on real time, not the server's clock: a page's
@@ -61,6 +53,11 @@ import { createMessageBoard } from './messages.ts';
 // Minimum interval between position-only broadcasts on the server's clock (~20 Hz).
 export const POSITION_BROADCAST_MS = 50;
 
+// Give a phone a minute from the first unanswered ping. Count ticks so a stall on the
+// playback Mac cannot use up that minute before the server has read the replies.
+const PING_MS = 10_000;
+const MISSED_PINGS = 6;
+
 export type Hub = {
   publish(snapshot: Snapshot, connections: ConnectionsPart): void;
   // Every device in the registry, as the producer's snapshot carries it.
@@ -76,6 +73,7 @@ type ClientState = {
   role: Role;
   // The client ID of the socket's last hello, or null before one.
   client: string | null;
+  unanswered: number;
   inFlight: boolean;
   // Frames for this socket alone, sent in order ahead of the next snapshot.
   frames: string[];
@@ -90,6 +88,7 @@ export function startHub(
   onCommand: (command: Command) => void,
   onConnectionCommand: (command: ConnectionCommand) => void,
   clock: Clock = realClock,
+  heartbeatMs = HEARTBEAT_MS,
 ): Hub {
   const sockets = new WebSocketServer({ server });
   const roleOf = roleFor(secrets);
@@ -206,6 +205,7 @@ export function startHub(
     const state: ClientState = {
       role,
       client: null,
+      unanswered: 0,
       inFlight: false,
       frames: [],
       dirty: false,
@@ -217,7 +217,11 @@ export function startHub(
       if (devices.leave(socket)) devicesChanged();
     });
     socket.on('error', (error) => console.error('Setlist server: WebSocket client error', error));
+    socket.on('pong', () => {
+      state.unanswered = 0;
+    });
     socket.on('message', (data) => {
+      state.unanswered = 0;
       const hello = parseHello(data);
       if (hello) {
         state.client = hello.client;
@@ -273,7 +277,19 @@ export function startHub(
   // ws forwards the HTTP server's errors here, and an error with no listener throws. The HTTP
   // server's owner handles them, such as a port that is taken.
   sockets.on('error', () => {});
-  const stopHeartbeat = realClock.every(HEARTBEAT_MS, () => {
+  // A busy socket needs checking too, even while a snapshot is still in flight.
+  const stopPings = realClock.every(PING_MS, () => {
+    for (const [socket, state] of clients) {
+      if (socket.readyState !== WebSocket.OPEN) continue;
+      if (state.unanswered >= MISSED_PINGS) {
+        socket.terminate();
+        continue;
+      }
+      state.unanswered++;
+      socket.ping();
+    }
+  });
+  const stopHeartbeat = realClock.every(heartbeatMs, () => {
     for (const [socket, state] of clients) {
       if (socket.readyState !== WebSocket.OPEN || state.inFlight) continue;
       send(socket, state, HEARTBEAT);
@@ -329,6 +345,7 @@ export function startHub(
       closed = true;
       cancelFlush();
       stopHeartbeat();
+      stopPings();
       for (const socket of clients.keys()) socket.terminate();
       clients.clear();
       return new Promise((resolve, reject) => sockets.close((error) => (error ? reject(error) : resolve())));

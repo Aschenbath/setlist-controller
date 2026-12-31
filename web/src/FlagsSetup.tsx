@@ -1,4 +1,5 @@
 import type { FlagStatus, FlagsStatus } from '../../src/shared/setup.ts';
+import { ConnectionProblems } from './ConnectionsPanel.tsx';
 
 // The setup screen's Flags section: every feature flag in the server's registry, its kind and
 // whether it is on, from the connections config file's "features" block, and each problem with that
@@ -26,15 +27,7 @@ export function FlagsSetup({ status }: { status: FlagsStatus }) {
           ))}
         </ul>
       )}
-      {problems.length > 0 && (
-        <ul className="flag-problems">
-          {problems.map((problem, index) => (
-            <li key={index} className="flag-problem">
-              {problem}
-            </li>
-          ))}
-        </ul>
-      )}
+      {problems.length > 0 && <ConnectionProblems problems={problems} />}
     </section>
   );
 }

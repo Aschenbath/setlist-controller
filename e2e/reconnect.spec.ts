@@ -1,22 +1,14 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import type { Snapshot } from '../src/shared/snapshot.ts';
 import { loaded } from '../test/harness.ts';
-import { CHORUS, startProxiedE2eRig, VERSE, type ProxiedE2eRig } from './rig.ts';
-
-let e2e: ProxiedE2eRig | undefined;
-
-test.afterEach(async () => {
-  await e2e?.close();
-  e2e = undefined;
-});
+import { CHORUS, startProxiedE2eRig, test, VERSE, type ProxiedE2eRig } from './rig.ts';
 
 const JUMP = '/live/song/cue_point/jump';
 // The page shows the current section here.
 const currentSection = (page: Page) => page.locator('.now-section-name');
 
 // Moves the playhead while the page is away: Live is stopped, so a jump lands at once.
-async function jumpWhileAway(section: number, beats: number) {
-  if (!e2e) throw new Error('Start the rig first');
+async function jumpWhileAway(e2e: ProxiedE2eRig, section: number, beats: number) {
   const leader = await e2e.rig.connectLeader();
   leader.send({ kind: 'jump', song: 1, section });
   await leader.snapshot((snapshot: Snapshot) => loaded(snapshot) && snapshot.position === beats);
@@ -34,13 +26,13 @@ async function watchForReload(page: Page) {
 }
 
 test('after the connection drops and returns, the page shows the current state without a reload', async ({ page }) => {
-  e2e = await startProxiedE2eRig({ playing: false, position: 0 });
+  const e2e = await startProxiedE2eRig({ playing: false, position: 0 });
   await page.goto(e2e.viewerUrl);
   await expect(currentSection(page)).toHaveText('Intro');
   const notReloaded = await watchForReload(page);
 
   e2e.proxy.drop();
-  await jumpWhileAway(CHORUS, 32);
+  await jumpWhileAway(e2e, CHORUS, 32);
   e2e.proxy.restore();
 
   await expect(currentSection(page)).toHaveText('Chorus', { timeout: 5000 });
@@ -48,7 +40,7 @@ test('after the connection drops and returns, the page shows the current state w
 });
 
 test('says the server is out of reach while the connection is down, and stops saying so once it is back', async ({ page }) => {
-  e2e = await startProxiedE2eRig({ playing: false, position: 0 });
+  const e2e = await startProxiedE2eRig({ playing: false, position: 0 });
   await page.goto(e2e.leaderUrl);
   await expect(currentSection(page)).toHaveText('Intro');
   await expect(page.getByText('Reconnecting to the server.')).toHaveCount(0);
@@ -63,7 +55,7 @@ test('says the server is out of reach while the connection is down, and stops sa
 });
 
 test('after the device sleeps and wakes, the page shows the current state without a reload', async ({ page }) => {
-  e2e = await startProxiedE2eRig({ playing: false, position: 0 });
+  const e2e = await startProxiedE2eRig({ playing: false, position: 0 });
   await page.goto(e2e.viewerUrl);
   await expect(currentSection(page)).toHaveText('Intro');
   const notReloaded = await watchForReload(page);
@@ -71,7 +63,7 @@ test('after the device sleeps and wakes, the page shows the current state withou
   // Asleep: the page is hidden, and its connection goes half-open, so no close ever reaches it.
   await setVisibility(page, 'hidden');
   e2e.proxy.freeze();
-  await jumpWhileAway(CHORUS, 32);
+  await jumpWhileAway(e2e, CHORUS, 32);
   // Longer than the longest wait between tries: the page has not noticed on its own.
   await page.waitForTimeout(2000);
   await expect(currentSection(page)).toHaveText('Intro');
@@ -83,19 +75,19 @@ test('after the device sleeps and wakes, the page shows the current state withou
 });
 
 test('the leader page comes back as the leader', async ({ page }) => {
-  e2e = await startProxiedE2eRig({ playing: false, position: 0 });
+  const e2e = await startProxiedE2eRig({ playing: false, position: 0 });
   await page.goto(e2e.leaderUrl);
   await expect(currentSection(page)).toHaveText('Intro');
 
   e2e.proxy.drop();
-  await jumpWhileAway(VERSE, 16);
+  await jumpWhileAway(e2e, VERSE, 16);
   e2e.proxy.restore();
   await expect(currentSection(page)).toHaveText('Verse', { timeout: 5000 });
   const jumpsBefore = e2e.rig.received(JUMP).length;
 
   await page.getByRole('button', { name: 'Chorus', exact: true }).click();
 
-  await expect.poll(() => e2e?.rig.received(JUMP).slice(jumpsBefore)).toEqual([{ address: JUMP, args: [CHORUS], types: 'i' }]);
+  await expect.poll(() => e2e.rig.received(JUMP).slice(jumpsBefore)).toEqual([{ address: JUMP, args: [CHORUS], types: 'i' }]);
   await expect(currentSection(page)).toHaveText('Chorus');
 });
 

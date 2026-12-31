@@ -1,8 +1,9 @@
 import { Fragment } from 'react';
 import type { PedalAction, PedalStatus } from '../../src/shared/setup.ts';
+import { ConnectionProblems } from './ConnectionsPanel.tsx';
 
 // The foot pedal on the setup screen: what the server made of the pedal config file, which switch
-// does what, the MIDI source the pedal hears, and the MIDI monitor, which lists each message from
+// does what, the MIDI source the pedal hears and whether the Mac has it, and the MIDI monitor, which lists each message from
 // every source as it arrives, so the operator can read the pedal's source name off it and fill in
 // the file by pressing each switch.
 
@@ -18,7 +19,11 @@ const CONFIG_LABELS: Record<PedalStatus['config'], string> = {
   invalid: 'Pedal config rejected.',
 };
 
+// The line the source's problems end on while the Mac's MIDI sources do not hold the one the pedal hears.
+const sourceNotFound = (source: string) => `The server cannot find the pedal source ${source}. Plug the pedal in, or check its name in the connections config.`;
+
 export function PedalSetup({ pedal }: { pedal: PedalStatus }) {
+  const sourceProblems = [...pedal.sourceProblems, ...(pedal.sourceMissing && pedal.source !== null ? [sourceNotFound(pedal.source)] : [])];
   return (
     <section className="setup-section" aria-labelledby="pedal">
       <h2 id="pedal">Foot pedal</h2>
@@ -28,13 +33,7 @@ export function PedalSetup({ pedal }: { pedal: PedalStatus }) {
           File: <code>{pedal.configPath}</code>
         </p>
       )}
-      {pedal.problems.length > 0 && (
-        <ul className="pedal-problems">
-          {pedal.problems.map((problem, index) => (
-            <li key={index}>{problem}</li>
-          ))}
-        </ul>
-      )}
+      {pedal.problems.length > 0 && <ConnectionProblems problems={pedal.problems} className="pedal-problems" />}
       {pedal.mappings.length > 0 && (
         <ul className="pedal-mappings">
           {pedal.mappings.map((mapping) => (
@@ -60,19 +59,13 @@ export function PedalSetup({ pedal }: { pedal: PedalStatus }) {
       <p className="status pedal-source">
         {pedal.source === null ? 'No pedal source is named in the connections config, so the pedal hears nothing.' : `Pedal source: ${pedal.source}.`}
       </p>
-      {pedal.sourceProblems.length > 0 && (
-        <ul className="pedal-source-problems">
-          {pedal.sourceProblems.map((problem, index) => (
-            <li key={index}>{problem}</li>
-          ))}
-        </ul>
-      )}
+      {sourceProblems.length > 0 && <ConnectionProblems problems={sourceProblems} className="pedal-source-problems" />}
       <h3 className="midi-monitor-heading">MIDI monitor</h3>
       {pedal.monitor.length === 0 ? (
         <p className="status">Press a pedal switch to see its message.</p>
       ) : (
         <ul className="midi-monitor">
-          {pedal.monitor.toReversed().map((entry) => (
+          {[...pedal.monitor].reverse().map((entry) => (
             <li key={entry.id}>
               <span className="midi-source">{entry.source}</span> <code>{entry.message}</code> <span>{entry.description}</span>{' '}
               <MonitorLabel action={entry.action} heard={entry.source === pedal.source} />

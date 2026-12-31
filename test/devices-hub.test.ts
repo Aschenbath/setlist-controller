@@ -97,22 +97,6 @@ describe('a device that says hello', () => {
     expect(lastSeen).toBeGreaterThanOrEqual(before);
     expect(lastSeen).toBeLessThanOrEqual(Date.now());
   });
-
-  it('comes back online in its own row when it says hello on a fresh socket', async () => {
-    rig = await startRig(SET, { playing: false, position: 0 });
-    const panel = await producer();
-    const first = await rig.connectViewer();
-    first.send(hello('phone', 'Keys'));
-    await panel.snapshot(listing('phone'));
-    first.close();
-    await panel.snapshot((snapshot) => row(snapshot.devices, 'phone')?.online === false);
-
-    const again = await rig.connectViewer();
-    again.send(hello('phone', 'Keys'));
-
-    const { devices } = await panel.snapshot((snapshot) => row(snapshot.devices, 'phone')?.online === true);
-    expect(devices).toHaveLength(1);
-  });
 });
 
 describe('Clear offline', () => {

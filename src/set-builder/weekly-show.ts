@@ -1,5 +1,5 @@
 import { open, readdir, readFile, rm } from 'node:fs/promises';
-import { basename, join } from 'node:path';
+import { basename, join, win32 } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import type { LightsConfig } from './lights-config.ts';
 
@@ -55,6 +55,18 @@ export async function newestWeeklyShow({ showFolder, config, date }: { showFolde
   return name === undefined ? undefined : join(showFolder, name);
 }
 
+// Whether `open`, the path of the show open in an Eos on another computer, is the weekly show file `weekly` or a later
+// save of it. That computer has a show folder of its own, and a save there makes no file here, so the paths can never be
+// the same and the name alone decides: a weekly show file of the date, saved at the time of `weekly` or after it. An
+// older one is last build's, and any other name is another show. The path is the other computer's, so its separators
+// can be Windows's.
+export function isWeeklyShowElsewhere(open: string, weekly: string, { config, date }: { config: LightsConfig; date: string }): boolean {
+  const wanted = `${config.weeklyShowNamePrefix} ${date}`.toLowerCase();
+  const openTime = saveTimeOf(win32.basename(open), wanted);
+  const weeklyTime = saveTimeOf(basename(weekly), wanted);
+  return openTime !== undefined && weeklyTime !== undefined && openTime >= weeklyTime;
+}
+
 // The lines that name a weekly show file and the three steps that open it in ETCnomad, for the build to print after the
 // set's summary.
 export function weeklyShowLines(path: string): string[] {
@@ -68,21 +80,34 @@ export function noTemplateLine(showFolder: string, templateShowName: string): st
 }
 
 // The name of the newest show file of a show name in the show folder, the template show file's for the template show
-// name: of the files directly in it named `<show name> <save time>.esf3d`, the one with the latest save time, which is
-// the greatest name, since the time is written at a fixed width from the year down. The show name is compared whole, by
-// string operations, so a name with a character a pattern would read as its own still matches itself and nothing else.
+// name: of the files directly in it named `<show name> <save time>.esf3d`, the one with the latest save time. The show
+// name is compared whole, ignoring letter case as the Mac's file system does, by string operations, so a name with a
+// character a pattern would read as its own still matches itself and nothing else. Because two saves can differ in
+// capitals, the newest is picked by the save time itself (written at a fixed width from the year down), not by the
+// whole file name, and keeps the name it has on disk.
 async function newestShow(showFolder: string, showName: string): Promise<string | undefined> {
   const entries = await readdir(showFolder, { withFileTypes: true }).catch((error: unknown) => {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
     throw error;
   });
-  const start = `${showName} `;
+  const wanted = showName.toLowerCase();
   return entries
     .filter((entry) => entry.isFile())
-    .map((entry) => entry.name)
-    .filter((name) => name.startsWith(start) && name.endsWith(EXTENSION) && SAVE_TIME.test(name.slice(start.length, -EXTENSION.length)))
-    .toSorted()
-    .at(-1);
+    .flatMap((entry) => {
+      const time = saveTimeOf(entry.name, wanted);
+      return time === undefined ? [] : [{ name: entry.name, time }];
+    })
+    .toSorted((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+    .at(-1)?.name;
+}
+
+// The save time in a show file's name `<show name> <save time>.esf3d`, when its show name matches `wanted` (already
+// lower-cased) ignoring letter case, or undefined for any other file name.
+function saveTimeOf(name: string, wanted: string): string | undefined {
+  const lower = name.toLowerCase();
+  if (!lower.startsWith(`${wanted} `) || !lower.endsWith(EXTENSION)) return undefined;
+  const time = lower.slice(wanted.length + 1, -EXTENSION.length);
+  return SAVE_TIME.test(time) ? time : undefined;
 }
 
 // A time as Eos writes it in a show file's name: YYYY-MM-DD HH-MM-SS, in local time.
