@@ -76,24 +76,24 @@ type Wire = ['opened', number] | [number, 'closed'] | [number, string, unknown[]
 // of `bursts`: the chunks it hands over on a recv, an entry of null as a timeout, and it times out once they run out.
 // Each chunk is a list of OSC messages as [address, ...args], sent in one TCP read with their length prefixes. A
 // connection answers each /eos/ping with /eos/out/ping and the same arguments, after the chunks before it. `wire` is
-// every connection opened, every packet sent with the connection it went on, and every close, in order. A command line
-// in `rejects` gets an /eos/out/cmd echo with an error, as Eos echoes a command it rejects, and a command line in
-// `echoes` gets the messages given for it. Any other address in `replies` gets the next entry of its list, and the last
-// entry again once the list runs out; an empty entry is no reply. The clock steps a quarter second each time it is
-// read, so a 1 s wait still reads the socket.
+// every connection opened, every packet sent with the connection it went on, and every close, in order. `sentAt` is the
+// clock's time at each packet sent, in seconds. A command line in `rejects` gets an /eos/out/cmd echo with an error, as
+// Eos echoes a command it rejects, and a command line in `echoes` gets the messages given for it. Any other address in
+// `replies` gets the next entry of its list, and the last entry again once the list runs out; an empty entry is no
+// reply. The clock steps a quarter second each time it is read, so a 1 s wait still reads the socket.
 function record(
   argv: string[],
   bursts: (unknown[][] | null)[][],
   rejects: string[] = [],
   echoes: Record<string, unknown[][]> = {},
   replies: Record<string, unknown[][][]> = {},
-): { wire: Wire[]; stdout: string; exit: unknown } {
+): { wire: Wire[]; sentAt: number[]; stdout: string; exit: unknown } {
   return pythonJson(`
 import contextlib, importlib.util, io, socket, struct
 from eososc import msg, parse
 spec = importlib.util.spec_from_file_location("record_eos_fixtures", ${JSON.stringify(RECORDER)})
 recorder = importlib.util.module_from_spec(spec); spec.loader.exec_module(recorder)
-wire = []; bursts = json.loads(${JSON.stringify(JSON.stringify(bursts))}); rejects = json.loads(${JSON.stringify(JSON.stringify(rejects))})
+wire = []; sent_at = []; bursts = json.loads(${JSON.stringify(JSON.stringify(bursts))}); rejects = json.loads(${JSON.stringify(JSON.stringify(rejects))})
 echoes = json.loads(${JSON.stringify(JSON.stringify(echoes))})
 replies = json.loads(${JSON.stringify(JSON.stringify(replies))})
 
@@ -107,7 +107,7 @@ class FakeSocket:
     def sendall(self, data):
         assert not self.closed, "send on a closed connection"
         assert struct.unpack(">i", data[:4])[0] == len(data) - 4, "a packet without its length prefix"
-        address, args = parse(data[4:]); wire.append([self.index, address, args])
+        address, args = parse(data[4:]); wire.append([self.index, address, args]); sent_at.append(clock.now)
         if address == "/eos/ping": self.chunks.append([["/eos/out/ping", *args]])
         if address == "/eos/newcmd" and args[0] in rejects: self.chunks.append([["/eos/out/cmd", "LIVE: Error: Syntax", 0]])
         if address == "/eos/newcmd" and args[0] in echoes: self.chunks.append(echoes[args[0]])
@@ -124,12 +124,12 @@ class SteppingClock:
     def __init__(self): self.now = 0.0
     def __call__(self): self.now += 0.25; return self.now
 
-stdout = io.StringIO(); exit = None
+clock = SteppingClock(); stdout = io.StringIO(); exit = None
 with contextlib.redirect_stdout(stdout):
-    try: recorder.main(json.loads(${JSON.stringify(JSON.stringify(argv))}), connect=connect, clock=SteppingClock())
+    try: recorder.main(json.loads(${JSON.stringify(JSON.stringify(argv))}), connect=connect, clock=clock)
     except SystemExit as e: exit = str(e.code)
-print(json.dumps({"wire": wire, "stdout": stdout.getvalue(), "exit": exit}))
-`) as { wire: Wire[]; stdout: string; exit: unknown };
+print(json.dumps({"wire": wire, "sentAt": sent_at, "stdout": stdout.getvalue(), "exit": exit}))
+`) as { wire: Wire[]; sentAt: number[]; stdout: string; exit: unknown };
 }
 
 describe('record-eos-fixtures.py --edge-cases, the scenarios setlist-controller#259 records', () => {
@@ -217,6 +217,18 @@ describe('record-eos-fixtures.py --before-wrap, the setlist-controller#286 scena
       newcmd('Delete Cue 99 / Enter Enter'),
       [0, 'closed'],
     ]);
+  });
+
+  // 99/1's follow of 1 s is due 1 s after its fire. The stepping clock adds a quarter second for each read around the
+  // wait, so a 1 s wait reads as 1.5 s here, and a 0.5 s or 2 s wait falls outside.
+  it('fires the follow target by number 1 s after the cue with the follow, when the follow is due', async () => {
+    const { wire, sentAt } = record(['--before-wrap', await emptyOutput()], [[LIVE]]);
+
+    const sent = wire.filter((x) => x[0] !== 'opened' && x[1] !== 'closed');
+    const firedAt = (address: string) => sentAt[sent.findIndex((x) => x[1] === address)]!;
+    const wait = firedAt('/eos/cue/99/2/fire') - firedAt('/eos/cue/99/1/fire');
+    expect(wait).toBeGreaterThan(1);
+    expect(wait).toBeLessThanOrEqual(1.5);
   });
 
   it.for([
@@ -786,5 +798,16 @@ describe('record-eos-fixtures.py --lights-chain, a song cue with a follow or a h
 
     expect(exit).toBe(NOT_THE_TEST_COPY);
     expect(wire).toEqual([['opened', 0], PATH, [0, 'closed']]);
+  });
+});
+
+describe('record-eos-fixtures.py with no flag', () => {
+  it('parks on the last cue first, and sends nothing while it waits for a cue fired by hand', async () => {
+    const { wire, exit } = record([await emptyOutput()], [[]]);
+
+    expect(exit).toBe('NO FIRE SEEN: fire-by-hand.json left as it was');
+    expect(wire.slice(0, 2)).toEqual([['opened', 0], newcmd('Go_To_Cue 1 / 8 Time 0#')]);
+    // The two Backs of the last scenario before the wait.
+    expect(wire.slice(-3)).toEqual([[0, '/eos/cues/1/stop', []], [0, '/eos/cues/1/stop', []], [0, 'closed']]);
   });
 });
