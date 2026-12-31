@@ -4,7 +4,7 @@ A browser setlist controller for Ableton Live, for a band's Sunday playback. A l
 
 ## Development
 
-You need Node 24.3 or later and pnpm. Install the dependencies once:
+You need Node 24 or later and pnpm. Install the dependencies once:
 
 ```sh
 pnpm install

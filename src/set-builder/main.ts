@@ -1,7 +1,8 @@
-import { existsSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parseArgs, type ParseArgsOptionsConfig } from 'node:util';
 import { LIGHTS_PICKS_FILE } from '../server/lights-picks.ts';
 import { SET_MANIFEST_FILE } from '../shared/set-manifest.ts';
@@ -1012,7 +1013,16 @@ function songPosition(flag: string, text: string, value: string, songs: number):
 
 }
 
-if (import.meta.main) {
+function isDirectEntry(argv1: string | undefined): boolean {
+  if (argv1 === undefined) return false;
+  try {
+    return realpathSync(argv1) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return resolve(argv1) === fileURLToPath(import.meta.url);
+  }
+}
+
+if (isDirectEntry(process.argv[1])) {
   const result = await runBuildSetCli(process.argv.slice(2), { onStdout: console.log, onStderr: console.error });
   process.exitCode = result.code;
 }
