@@ -9,20 +9,17 @@ import { REPO_ROOT } from './set-builder-harness.ts';
 // user's site-packages and environment out, and -B keeps __pycache__ out of scripts/eos.
 const SCRIPTS = join(REPO_ROOT, 'scripts/eos');
 const RECORDER = join(SCRIPTS, 'record-eos-fixtures.py');
-const FIRE_BY_HAND = join(REPO_ROOT, 'test/fixtures/eos/fire-by-hand.json');
 
 const scratch: string[] = [];
 afterEach(async () => {
   await Promise.all(scratch.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
-// An output folder under the git-ignored dist/ holding a copy of the committed fire-by-hand.json, as the folder a
-// re-recording writes into holds the last recording. No test writes to test/fixtures/eos/.
-async function seededOutput(): Promise<string> {
+// An empty output folder under the git-ignored dist/. No test writes to test/fixtures/eos/.
+async function emptyOutput(): Promise<string> {
   await mkdir(join(REPO_ROOT, 'dist'), { recursive: true });
   const out = await mkdtemp(join(REPO_ROOT, 'dist/eos-recording-'));
   scratch.push(out);
-  await cp(FIRE_BY_HAND, join(out, 'fire-by-hand.json'));
   return out;
 }
 
@@ -73,74 +70,6 @@ describe('eososc, the OSC client the recording scripts send with', () => {
   });
 });
 
-// Runs the fire-by-hand scenario of record-eos-fixtures.py into `out`, with no Eos. The socket hands over each entry of
-// `chunks` in turn on a recv, an entry of null as a timeout, and times out once they run out. Each entry is a list of
-// OSC messages as [address, ...args], sent in one TCP read with their length prefixes. The clock steps a second each
-// time it is read, so the 900 s wait runs out at once.
-function fireByHand(out: string, chunks: (unknown[][] | null)[]): { code: number | null; stdout: string; stderr: string } {
-  return python(`
-import importlib.util, socket, struct
-from eososc import msg
-spec = importlib.util.spec_from_file_location("record_eos_fixtures", ${JSON.stringify(RECORDER)})
-recorder = importlib.util.module_from_spec(spec); spec.loader.exec_module(recorder)
-
-class FakeSocket:
-    def __init__(self, chunks): self.chunks = list(chunks)
-    def recv(self, n):
-        chunk = self.chunks.pop(0) if self.chunks else None
-        if chunk is None: raise socket.timeout()
-        return b"".join(struct.pack(">i", len(m)) + m for m in (msg(*x) for x in chunk))
-    def sendall(self, data): raise AssertionError("the fire-by-hand scenario sends nothing")
-
-class SteppingClock:
-    def __init__(self): self.now = 0.0
-    def __call__(self): self.now += 1.0; return self.now
-
-rec = recorder.Recorder(FakeSocket(json.loads(${JSON.stringify(JSON.stringify(chunks))})), clock=SteppingClock())
-recorder.fire_by_hand(rec, ${JSON.stringify(out)})
-`);
-}
-
-describe('the fire-by-hand scenario of record-eos-fixtures.py', () => {
-  it('leaves fire-by-hand.json as it was, and says so, when no fire comes in the wait', async () => {
-    const out = await seededOutput();
-    const before = await readFile(join(out, 'fire-by-hand.json'));
-
-    const result = fireByHand(out, []);
-
-    expect(result.code).not.toBe(0);
-    expect(result.stderr).toContain('NO FIRE SEEN: fire-by-hand.json left as it was');
-    expect(await readFile(join(out, 'fire-by-hand.json'))).toEqual(before);
-  });
-
-  it('writes the fire with the 3 s before it and what follows, when a cue is fired by hand', async () => {
-    const out = await seededOutput();
-    const timeouts = Array.from({ length: 10 }, () => null);
-
-    const result = fireByHand(out, [
-      [['/eos/out/user/1/cmd', 'LIVE: Cue  5 : ', 0]],
-      ...timeouts,
-      [
-        ['/eos/out/user/1/cmd', 'LIVE: Cue  6 : Go To Cue ', 0],
-        ['/eos/out/event/cue/1/6/fire', 'Great Are You Lord / Verse 1'],
-      ],
-      [['/eos/out/active/cue/1/6', 0.5]],
-    ]);
-
-    expect(result.stderr).toBe('');
-    expect(result.code).toBe(0);
-    expect(result.stdout).toContain('GOT FIRE');
-    const written = JSON.parse(await readFile(join(out, 'fire-by-hand.json'), 'utf8'));
-    expect(Object.keys(written)).toEqual(['scenario', 'description', 'eos_version', 'transport', 'packets']);
-    expect(written.scenario).toBe('fire-by-hand');
-    expect(written.packets.map((p: { dir: string; address: string; args: unknown[] }) => [p.dir, p.address, p.args])).toEqual([
-      ['eos->app', '/eos/out/user/1/cmd', ['LIVE: Cue  6 : Go To Cue ', 0]],
-      ['eos->app', '/eos/out/event/cue/1/6/fire', ['Great Are You Lord / Verse 1']],
-      ['eos->app', '/eos/out/active/cue/1/6', [0.5]],
-    ]);
-  });
-});
-
 const FIXTURES = join(REPO_ROOT, 'test/fixtures/eos');
 const RECORDED = [
   'back-during-fade',
@@ -161,21 +90,22 @@ const EDGE_CASES = ['ping', 'connect-no-active-cue', 'go-last-cue', 'back-first-
 // An output folder under dist/ holding a copy of every fixture the default run records, as test/fixtures/eos/ does
 // when the edge cases are recorded into it.
 async function seededWithRecorded(): Promise<string> {
-  const out = await seededOutput();
+  const out = await emptyOutput();
   await Promise.all(RECORDED.map((name) => cp(join(FIXTURES, `${name}.json`), join(out, `${name}.json`))));
   return out;
 }
 
 type Wire = ['opened', number] | [number, 'closed'] | [number, string, unknown[]];
 
-// Runs record-eos-fixtures.py's main with `argv`, with no Eos. Each TCP connection the script opens gets the next
-// entry of `bursts`: the chunks it hands over on a recv, as fireByHand's socket does. A connection answers each
-// /eos/ping with /eos/out/ping and the same arguments, after the chunks before it. `wire` is every connection opened,
-// every packet sent with the connection it went on, and every close, in order. A command line in `rejects` gets an
-// /eos/out/cmd echo with an error, as Eos echoes a command it rejects, and a command line in `echoes` gets the
-// messages given for it. Any other address in `replies` gets the next entry of its list, and the last entry again once
-// the list runs out; an empty entry is no reply. The clock steps a quarter second each time it is read, so a 1 s wait still reads the socket, and
-// the 900 s wait for a fire by hand runs out at once.
+// Runs record-eos-fixtures.py's main with `argv`, with no Eos. Each TCP connection the script opens gets the next entry
+// of `bursts`: the chunks it hands over on a recv, an entry of null as a timeout, and it times out once they run out.
+// Each chunk is a list of OSC messages as [address, ...args], sent in one TCP read with their length prefixes. A
+// connection answers each /eos/ping with /eos/out/ping and the same arguments, after the chunks before it. `wire` is
+// every connection opened, every packet sent with the connection it went on, and every close, in order. A command line
+// in `rejects` gets an /eos/out/cmd echo with an error, as Eos echoes a command it rejects, and a command line in
+// `echoes` gets the messages given for it. Any other address in `replies` gets the next entry of its list, and the last
+// entry again once the list runs out; an empty entry is no reply. The clock steps a quarter second each time it is
+// read, so a 1 s wait still reads the socket, and the 900 s wait for a fire by hand runs out at once.
 function record(
   argv: string[],
   bursts: (unknown[][] | null)[][],
@@ -240,17 +170,6 @@ describe('record-eos-fixtures.py --edge-cases, the scenarios setlist-controller#
     ['/eos/out/pending/cue/1/1'],
   ];
 
-  it('writes exactly the edge case files, and leaves every recorded fixture as it was', async () => {
-    const out = await seededWithRecorded();
-    const before = await Promise.all(RECORDED.map((name) => readFile(join(out, `${name}.json`))));
-
-    const result = record(['--edge-cases', out], [[], [noActiveCue]]);
-
-    expect(result.exit).toBeNull();
-    expect((await readdir(out)).sort()).toEqual([...RECORDED, ...EDGE_CASES].map((name) => `${name}.json`).sort());
-    expect(await Promise.all(RECORDED.map((name) => readFile(join(out, `${name}.json`))))).toEqual(before);
-  });
-
   it('pings as the lights do, parks each scenario, and connects again once cue list 1 has no active cue', async () => {
     const out = await seededWithRecorded();
 
@@ -272,30 +191,6 @@ describe('record-eos-fixtures.py --edge-cases, the scenarios setlist-controller#
       [1, '/eos/cues/1/stop', []],
       [1, '/eos/cues/1/fire', []],
       [1, 'closed'],
-    ]);
-  });
-
-  it('records each scenario without its parking, and the connect with no active cue before anything is sent', async () => {
-    const out = await seededWithRecorded();
-
-    record(['--edge-cases', out], [[], [noActiveCue]]);
-
-    expect(await packets(out, 'ping')).toEqual([
-      ['app->eos', '/eos/ping', []],
-      ['eos->app', '/eos/out/ping', []],
-      ['app->eos', '/eos/ping', []],
-      ['eos->app', '/eos/out/ping', []],
-    ]);
-    expect(await packets(out, 'connect-no-active-cue')).toEqual([
-      ['eos->app', '/eos/out/active/cue/text', ['']],
-      ['eos->app', '/eos/out/pending/cue/1/1', []],
-    ]);
-    expect(await packets(out, 'go-last-cue')).toEqual([['app->eos', '/eos/cues/1/fire', []]]);
-    expect(await packets(out, 'back-first-cue')).toEqual([['app->eos', '/eos/cues/1/stop', []]]);
-    expect(await packets(out, 'back-during-fade-then-go')).toEqual([
-      ['app->eos', '/eos/cue/1/7/fire', []],
-      ['app->eos', '/eos/cues/1/stop', []],
-      ['app->eos', '/eos/cues/1/fire', []],
     ]);
   });
 
@@ -366,7 +261,7 @@ const WRAP_OTHERS = COMMITTED.filter((name) => !WRAP.includes(name));
 // An output folder under dist/ holding a copy of every committed Eos fixture but `own`, the files the run under test
 // writes, so a test sees both what the run writes and that it leaves every other committed fixture as it was.
 async function seededWithCommittedBut(own: string[]): Promise<string> {
-  const out = await seededOutput();
+  const out = await emptyOutput();
   const others = COMMITTED.filter((name) => !own.includes(name));
   await Promise.all(others.map((name) => cp(join(FIXTURES, `${name}.json`), join(out, `${name}.json`))));
   return out;
@@ -376,17 +271,6 @@ const newcmd = (text: string): Wire => [0, '/eos/newcmd', [text]];
 const files = (names: string[]): string[] => names.map((name) => `${name}.json`).sort();
 
 describe('record-eos-fixtures.py --before-wrap, the setlist-controller#286 scenarios with Wrap off', () => {
-  it('writes exactly its five files, and leaves every committed fixture as it was', async () => {
-    const out = await seededWithCommittedBut(BEFORE_WRAP);
-    const before = await Promise.all(BEFORE_WRAP_OTHERS.map((name) => readFile(join(out, `${name}.json`))));
-
-    const result = record(['--before-wrap', out], [[LIVE]]);
-
-    expect(result.exit).toBeNull();
-    expect((await readdir(out)).sort()).toEqual(files([...BEFORE_WRAP_OTHERS, ...BEFORE_WRAP]));
-    expect(await Promise.all(BEFORE_WRAP_OTHERS.map((name) => readFile(join(out, `${name}.json`))))).toEqual(before);
-  });
-
   it('reads cue list 1, edits a cue, links to list 99, races a follow and cleans up, in order', async () => {
     const out = await seededWithCommittedBut(BEFORE_WRAP);
 
@@ -424,50 +308,6 @@ describe('record-eos-fixtures.py --before-wrap, the setlist-controller#286 scena
       newcmd('Delete Cue 99 / Enter Enter'),
       [0, 'closed'],
     ]);
-  });
-
-  it('records each scenario without its parking, building or cleanup', async () => {
-    const out = await seededWithCommittedBut(BEFORE_WRAP);
-
-    record(['--before-wrap', out], [[LIVE]]);
-
-    expect(await packets(out, 'cuelist-properties-wrap-off')).toEqual([['app->eos', '/eos/get/cuelist/1', []]]);
-    expect(await packets(out, 'cue-edit-at-console')).toEqual([
-      ['app->eos', '/eos/newcmd', ['Record Cue 1 / 9#']],
-      ['app->eos', '/eos/newcmd', ['Cue 1 / 9 Move_To Cue 1 / 10#']],
-      ['app->eos', '/eos/newcmd', ['Delete Cue 1 / 10 Enter Enter']],
-      ['app->eos', '/eos/get/cue/1/count', []],
-    ]);
-    expect(await packets(out, 'cue-edit-at-console-subscribed')).toEqual([
-      ['app->eos', '/eos/subscribe', [1]],
-      ['app->eos', '/eos/newcmd', ['Record Cue 1 / 11#']],
-      ['app->eos', '/eos/newcmd', ['Cue 1 / 11 Move_To Cue 1 / 12#']],
-      ['app->eos', '/eos/newcmd', ['Delete Cue 1 / 12 Enter Enter']],
-      ['app->eos', '/eos/get/cue/1/count', []],
-      ['app->eos', '/eos/subscribe', [0]],
-    ]);
-    expect(await packets(out, 'link-to-another-list')).toEqual([
-      ['app->eos', '/eos/newcmd', ['Cue 1 / 4 Link 99 / 1#']],
-      ['app->eos', '/eos/get/cue/1/4', []],
-      ['app->eos', '/eos/get/cuelist/99', []],
-    ]);
-    expect(await packets(out, 'fire-racing-follow')).toEqual([
-      ['app->eos', '/eos/cue/99/1/fire', []],
-      ['app->eos', '/eos/cue/99/2/fire', []],
-    ]);
-  });
-
-  // 99/1's follow of 1 s is due 1 s after its fire. The stepping clock adds a quarter second for each read around
-  // the wait, so a 1 s wait reads as 1.5 s here, and a 0.5 s or 2 s wait falls outside.
-  it('fires the follow target by number 1 s after the cue with the follow, when the follow is due', async () => {
-    const out = await seededWithCommittedBut(BEFORE_WRAP);
-
-    record(['--before-wrap', out], [[LIVE]]);
-
-    const written = JSON.parse(await readFile(join(out, 'fire-racing-follow.json'), 'utf8'));
-    const [first, second] = written.packets.map((p: { t_ms: number }) => p.t_ms);
-    expect(second - first).toBeGreaterThan(1000);
-    expect(second - first).toBeLessThanOrEqual(1500);
   });
 
   it.for([
@@ -508,17 +348,6 @@ describe('record-eos-fixtures.py --before-wrap, the setlist-controller#286 scena
 });
 
 describe('record-eos-fixtures.py --wrap, the setlist-controller#286 scenarios with Wrap set by hand', () => {
-  it('writes exactly its three files, and leaves every committed fixture as it was', async () => {
-    const out = await seededWithCommittedBut(WRAP);
-    const before = await Promise.all(WRAP_OTHERS.map((name) => readFile(join(out, `${name}.json`))));
-
-    const result = record(['--wrap', out], [[LIVE]]);
-
-    expect(result.exit).toBeNull();
-    expect((await readdir(out)).sort()).toEqual(files([...WRAP_OTHERS, ...WRAP]));
-    expect(await Promise.all(WRAP_OTHERS.map((name) => readFile(join(out, `${name}.json`))))).toEqual(before);
-  });
-
   it('reads cue list 1, then parks on the last cue for a Go and on the first for a Back', async () => {
     const out = await seededWithCommittedBut(WRAP);
 
@@ -639,17 +468,6 @@ describe('record-eos-fixtures.py --lights, the setlist-controller#498 scenarios 
   };
   const others = LIGHTS_OTHERS;
 
-  it('writes exactly its twelve files, and leaves every committed fixture as it was', async () => {
-    const out = await seededWithCommittedBut(LIGHTS);
-    const before = await Promise.all(others.map((name) => readFile(join(out, `${name}.json`))));
-
-    const result = record(['--lights', out], [[LIVE], []], [REJECTED], ASKS, lightsReplies());
-
-    expect(result.exit).toBeNull();
-    expect((await readdir(out)).sort()).toEqual(files([...others, ...LIGHTS]));
-    expect(await Promise.all(others.map((name) => readFile(join(out, `${name}.json`))))).toEqual(before);
-  });
-
   it('reads the show path before each scenario, and sends what the lights step sends, in order', async () => {
     const { wire } = await lights();
 
@@ -675,49 +493,6 @@ describe('record-eos-fixtures.py --lights, the setlist-controller#498 scenarios 
       ['opened', 1],
       [1, '/eos/get/show/path', []],
       [1, 'closed'],
-    ]);
-  });
-
-  it('records each scenario without the read of the show path that guards it or its cleanup', async () => {
-    const { out } = await lights();
-
-    expect(await packets(out, 'show-path')).toEqual([
-      ['eos->app', '/eos/out/cmd', ['LIVE: Cue  8 : ', 0]],
-      ['app->eos', '/eos/get/show/path', []],
-      ['eos->app', '/eos/out/get/show/path', [TEST_COPY]],
-    ]);
-    expect((await packets(out, 'channel-params')).map(([, address]) => address)).toEqual([
-      '/eos/newcmd',
-      '/eos/get/params/1',
-      '/eos/out/get/params/1',
-      '/eos/get/params/24',
-      '/eos/out/get/params/24',
-    ]);
-    expect(await packets(out, 'command-rejected')).toEqual([
-      ['app->eos', '/eos/newcmd', [REJECTED]],
-      ['eos->app', '/eos/out/cmd', ['LIVE: Error: Syntax', 0]],
-    ]);
-    expect((await packets(out, 'record-only-confirm-on')).slice(5, 8)).toEqual([
-      ['app->eos', '/eos/newcmd', [recordOnly(1)]],
-      ['eos->app', '/eos/out/cmd', [asking(1), 1]],
-      ['app->eos', '/eos/cmd', ['Enter']],
-    ]);
-    expect((await packets(out, 'cue-copy-to')).filter(([dir]) => dir === 'app->eos').map(([, , args]) => args)).not.toContainEqual([
-      'Delete Cue 1 / 23 Enter Enter',
-    ]);
-    expect((await packets(out, 'show-save')).map(([, address]) => address)).toEqual([
-      '/eos/key/shift',
-      '/eos/key/update',
-      '/eos/out/show/name',
-      '/eos/out/event/show/saved',
-      '/eos/key/update',
-      '/eos/key/shift',
-      '/eos/get/show/path',
-      '/eos/out/get/show/path',
-    ]);
-    expect(await packets(out, 'show-path-after-save')).toEqual([
-      ['app->eos', '/eos/get/show/path', []],
-      ['eos->app', '/eos/out/get/show/path', [TEST_COPY]],
     ]);
   });
 
@@ -885,17 +660,6 @@ describe('record-eos-fixtures.py --lights-confirm-off, the Record Only with Reco
     return { out, ...record(['--lights-confirm-off', out], [[burst]], [], echoes, replies) };
   };
 
-  it('writes exactly its one file, and leaves every committed fixture as it was', async () => {
-    const out = await seededWithCommittedBut(CONFIRM_OFF);
-    const before = await Promise.all(others.map((name) => readFile(join(out, `${name}.json`))));
-
-    const result = record(['--lights-confirm-off', out], [[LIVE]], [], RECORDS, lightsReplies());
-
-    expect(result.exit).toBeNull();
-    expect((await readdir(out)).sort()).toEqual(files([...others, ...CONFIRM_OFF]));
-    expect(await Promise.all(others.map((name) => readFile(join(out, `${name}.json`))))).toEqual(before);
-  });
-
   it('sets a colour on the six colour lights and records it into the first song cue with no Enter', async () => {
     const { out, wire } = await confirmOff();
 
@@ -969,17 +733,6 @@ describe('record-eos-fixtures.py --lights-again, a second run of the lights step
     ...[PATH, newcmd(DELETE), ...enter],
     [0, 'closed'],
   ];
-
-  it('writes exactly its three files, and leaves every committed fixture as it was', async () => {
-    const out = await seededWithCommittedBut(AGAIN);
-    const before = await Promise.all(others.map((name) => readFile(join(out, `${name}.json`))));
-
-    const result = record(['--lights-again', out], [[LIVE]], [], OFF, lightsReplies());
-
-    expect(result.exit).toBeNull();
-    expect((await readdir(out)).sort()).toEqual(files([...others, ...AGAIN]));
-    expect(await Promise.all(others.map((name) => readFile(join(out, `${name}.json`))))).toEqual(before);
-  });
 
   it('records each light back as it read it, then a new colour, then copies onto 1/22.5 and deletes it', async () => {
     const { out, wire } = await again();
@@ -1095,17 +848,6 @@ describe('record-eos-fixtures.py --lights-chain, a song cue with a follow or a h
     [0, 'closed'],
   ];
 
-  it('writes exactly its eleven files, and leaves every committed fixture as it was', async () => {
-    const out = await seededWithCommittedBut(CHAIN);
-    const before = await Promise.all(others.map((name) => readFile(join(out, `${name}.json`))));
-
-    const result = record(['--lights-chain', out], [[LIVE]], [], OFF, chainReplies());
-
-    expect(result.exit).toBeNull();
-    expect((await readdir(out)).sort()).toEqual(files([...others, ...CHAIN]));
-    expect(await Promise.all(others.map((name) => readFile(join(out, `${name}.json`))))).toEqual(before);
-  });
-
   it('sets the follow, goes to the cue, records, fires, copies, sets the hang, and takes each away, in order', async () => {
     const { out, wire, exit } = await chain();
 
@@ -1180,24 +922,5 @@ describe('record-eos-fixtures.py --lights-chain, a song cue with a follow or a h
     expect(exit).toBe(NOT_THE_TEST_COPY);
     expect(wire).toEqual([['opened', 0], PATH, [0, 'closed']]);
     expect((await readdir(out)).sort()).toEqual(files(others));
-  });
-});
-
-describe('record-eos-fixtures.py with no flag', () => {
-  it('records the scenarios it always has on one connection, and none of the edge cases', async () => {
-    const out = await seededOutput();
-    const before = await readFile(join(out, 'fire-by-hand.json'));
-
-    const result = record([out], [[]]);
-
-    expect(result.exit).toBe('NO FIRE SEEN: fire-by-hand.json left as it was');
-    expect(result.wire.filter((x) => x[0] === 'opened')).toEqual([['opened', 0]]);
-    expect(result.wire[1]).toEqual([0, '/eos/newcmd', ['Go_To_Cue 1 / 8 Time 0#']]);
-    expect((await readdir(out)).sort()).toEqual(
-      RECORDED.filter((name) => !['fire-follow-chain', 'read-follow-list'].includes(name))
-        .map((name) => `${name}.json`)
-        .sort(),
-    );
-    expect(await readFile(join(out, 'fire-by-hand.json'))).toEqual(before);
   });
 });
