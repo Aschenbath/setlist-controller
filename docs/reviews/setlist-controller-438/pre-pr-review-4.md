@@ -75,3 +75,13 @@ Keep #438's minimum and use a thin JavaScript module as the executable. Guard it
 ## Verdict
 
 0 CRITICAL, 1 HIGH, 0 MEDIUM, 0 LOW in this re-check. Finding 1 blocks merge under #438 as written.
+
+## Remediation — 2026-12-30
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (HIGH) | `9b48cceb` leave the entry check and the lowest Node version as they were | red→green: `repro/set-builder-24.2.sh` exits 0, with the set, the manifest and exit 2 for `--bogus`; `repro/set-builder.sh` on 24.3.0 stays green. `git diff origin/main -- src README.md docs/install.md` is empty | 0 | proved by execution |
+
+## Approach decisions
+
+- The Node change is out of this branch and out of #438, in place of a JavaScript entry file. It was there to save 10 lines, and a second entry file would not. This replaces the decision in review 3 to need Node 24.3.
