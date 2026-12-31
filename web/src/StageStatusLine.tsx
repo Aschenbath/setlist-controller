@@ -2,14 +2,12 @@ import { stageStatus, type StageSnapshot } from './stage-status.ts';
 
 // The stage status line: one line pinned to the top of the leader page while it scrolls. On the
 // leader page it also says the server is out of reach, in the Reconnecting banner's colours, in
-// place of the banner, so the page says it once. Not sticky, it is the module that the configurable
-// layout (setlist-controller#7) puts on the producer and view-only pages.
-export function StageStatusLine({ snapshot, connected, sticky = true }: { snapshot: StageSnapshot; connected: boolean; sticky?: boolean }) {
+// place of the banner, so the page says it once.
+export function StageStatusLine({ snapshot, connected }: { snapshot: StageSnapshot; connected: boolean }) {
   const status = stageStatus(snapshot, connected);
-  const classes = ['stage-status', sticky && 'sticky', `stage-status-${status.kind}`].filter(Boolean).join(' ');
 
   return (
-    <section className={classes} aria-label="Stage status">
+    <section className={`stage-status stage-status-${status.kind}`} aria-label="Stage status">
       {/* An element of its own, so a screen reader hears it: a role="status" is read out as it enters the page. */}
       {status.kind === 'server-lost' && (
         <span className="stage-status-message" role="status">

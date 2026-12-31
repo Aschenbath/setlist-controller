@@ -98,6 +98,7 @@ test('the status line says Live is not connected, and that the playhead is betwe
   await expect(statusLine(page)).toHaveText('Live not connected');
   // In the Live not connected panel's warning colours.
   await expect(statusLine(page)).toHaveCSS('background-color', 'rgb(42, 18, 21)');
+  await expect(statusLine(page)).toHaveCSS('border-bottom-color', 'rgb(229, 72, 77)');
   await expect(statusLine(page).locator('.stage-status-message')).toHaveCSS('color', 'rgb(255, 99, 105)');
 });
 
@@ -115,6 +116,7 @@ test('the status line says the server is out of reach while the page reconnects'
   // The line says it once, in the banner's colours, and nothing covers it.
   await expect(page.getByText('Reconnecting to the server.')).toHaveCount(1);
   await expect(statusLine(page)).toHaveCSS('background-color', 'rgb(42, 31, 5)');
+  await expect(statusLine(page)).toHaveCSS('border-bottom-color', 'rgb(240, 180, 41)');
   await expect(statusLine(page).getByRole('status')).toHaveCSS('color', 'rgb(240, 180, 41)');
   await expectPinned(page);
   expect(await topmostAtCentre(page, statusLine(page))).toBe('stage-status');
