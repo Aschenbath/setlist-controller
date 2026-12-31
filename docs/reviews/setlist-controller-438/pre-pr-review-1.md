@@ -116,3 +116,14 @@ None.
 ## Verdict
 
 **Not ready to open a PR.** Remediate Finding 1 (MEDIUM) in `test/eos-recording-scripts.test.ts` (and sweep Finding 2's one-line comment cleanup alongside it), then re-run `pnpm lint`, `pnpm typecheck`, `pnpm test:scripts`, and `pnpm check:private --range origin/main..HEAD`.
+
+## Remediation — 2026-12-30
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `b8fa1235` the staying recording tests still read the files the script writes | red→green: the brief's `grep` gives 57 lines before and 0 after; `pnpm test:scripts` passes 74 tests, as before. A script that sends a cue fire after a rejected command line turns the `--edge-cases` stop test red, and one that never releases Shift turns the late saved event test red. | 0 | proved by execution |
+| 2 (LOW) | `b8fa1235`, with finding 1 | the clause on the 900 s wait is gone | 0 | read |
+
+## Approach decisions
+
+- The recording suite reads only what is sent and why a run stops, from `wire` and `exit`, as the staying stop tests already did. `sentHex` still reads two written files, for the float encoding of a key and a colour.
