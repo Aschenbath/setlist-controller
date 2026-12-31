@@ -12,6 +12,5 @@ else
 fi
 
 rm -rf "$APP" "$RELEASES"
-# The old login agent and the old one definition too, in case the install script never ran over them.
-rm -f "$PRODUCTION_PLIST" "$DEV_PLIST" "$OLD_JOB_PLIST" "$OLD_PLIST"
+rm -f "$PRODUCTION_PLIST" "$DEV_PLIST"
 echo "Removed $APP, $RELEASES, $PRODUCTION_PLIST and $DEV_PLIST."
