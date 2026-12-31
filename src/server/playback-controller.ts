@@ -976,21 +976,25 @@ export function startPlaybackController(
     const previous = starts.findLast(({ from }) => from <= at + EPSILON);
     const next = starts.find(({ from }) => from > at + EPSILON);
     if (previous && next && previous.song.end !== null) {
-      // The outgoing audio can ring past End. Live changes meter at the handoff, so match its
-      // current bar length to the songs. With a common meter the two grids line up. Only use the
-      // manifest before Live has visited either song: the file can be older than the set.
+      // The outgoing audio can ring past End. Live changes meter at the handoff, so two different meters
+      // say which side of it Live plays on. A song Live has played gives its own, and only one it has not
+      // takes the manifest's, since the file can be older than the set.
       const bar = barLength();
-      const visited = meters.has(previous.song.number) || meters.has(next.song.number);
-      const meter = (song: Song) => visited ? meters.get(song.number) : manifestMeter?.(song.title);
-      const outgoing = meter(previous.song);
-      const incoming = meter(next.song);
-      if (incoming === bar) return next.from;
-      if (outgoing === bar) return previous.from;
-      // With only one meter known, a different one puts us on the other side of the handoff.
-      if (outgoing != null && incoming == null) return next.from;
-      if (incoming != null && outgoing == null) return previous.from;
-      // Neither meter known, or both disagree with Live: keep the first bar line at or after End as the estimate.
-      const earliest = previous.from + Math.ceil((previous.song.end - previous.from - EPSILON) / bar) * bar;
+      const heardOutgoing = meters.get(previous.song.number);
+      const heardIncoming = meters.get(next.song.number);
+      const outgoing = heardOutgoing ?? manifestMeter?.(previous.song.title) ?? null;
+      const incoming = heardIncoming ?? manifestMeter?.(next.song.title) ?? null;
+      if (outgoing !== null && incoming !== null && outgoing !== incoming) {
+        if (incoming === bar) return next.from;
+        if (outgoing === bar) return previous.from;
+      }
+      // With one song heard, a meter that is not its own puts Live on the other side of the handoff.
+      if (heardIncoming === undefined && heardOutgoing !== undefined && heardOutgoing !== bar) return next.from;
+      if (heardOutgoing === undefined && heardIncoming !== undefined && heardIncoming !== bar) return previous.from;
+      // The meters cannot tell: take the first bar line at or after End as the handoff. With one meter in both songs
+      // that matters too, since an odd bar inside the song before moves the handoff off its first locator's bar lines.
+      const step = heardOutgoing ?? bar;
+      const earliest = previous.from + Math.ceil((previous.song.end - previous.from - EPSILON) / step) * step;
       if (at + EPSILON < earliest) return previous.from;
     }
     return next?.from ?? previous?.from ?? 0;
