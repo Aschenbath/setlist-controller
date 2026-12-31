@@ -17,12 +17,3 @@ the epic reaches `main` through one pull request.
 
 **The merge owner** runs in the main checkout and merges every pull request into `main`, one at a time, by
 `docs/merge-rules.md`.
-
-**No production flip before #54 and #56.** The first per-ticket epic's production flip ticket, the one that turns its
-release flag on in the production connections config, is blocked by setlist-controller#54 (run production from a
-release copy) and setlist-controller#189 (the config in the repository), with native blocked-by links. #189 is the one
-ticket of setlist-controller#56 (keep the runtime config in the repo and the secrets in SOPS) that blocks the flip, since
-the flip is an edit of the repository's config that the install script copies to the Mac. The session that writes that
-epic's tickets adds the links. Until then, production runs with every flag off.
-
-**First per-ticket epic: setlist-controller#98.**

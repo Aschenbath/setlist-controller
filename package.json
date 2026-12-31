@@ -21,7 +21,6 @@
     "test:scripts": "vitest run test/eos-recording-scripts.test.ts test/install-launcher-scripts.test.ts",
     "test:timings": "pnpm test --reporter=json --outputFile=dist/test-report.json && node scripts/shard-timings.mjs dist/test-report.json",
     "test:e2e": "pnpm build && playwright test",
-    "test:e2e:fast": "pnpm build && playwright test --project=webkit-ipad",
     "build": "vite build",
     "start": "node src/server/main.ts --connections-config \"$HOME/Library/Application Support/setlist-controller/connections-production.json\"",
     "build-set": "node src/set-builder/main.ts",
